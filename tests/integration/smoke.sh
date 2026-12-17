@@ -191,6 +191,8 @@ done
 PATH="${systemctl_dir}:${PATH}" MODE=join SERVER_URL=https://1.2.3.4:6443 TOKEN=dummytoken \
   ./bin/netcup-kube join > /dev/null
 echo "  ✓ join passes when k3s.service is neither enabled nor active"
+STUB_SYSTEMCTL_OK=is-enabled PATH="${systemctl_dir}:${PATH}" ./bin/netcup-kube bootstrap > /dev/null
+echo "  ✓ bootstrap runs when k3s.service is enabled"
 rm -rf "${systemctl_dir:?}"
 
 echo ""
