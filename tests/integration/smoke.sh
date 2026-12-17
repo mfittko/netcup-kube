@@ -167,5 +167,31 @@ echo "==== Testing join path ===="
 # Join path (requires dummy server/token but DRY_RUN avoids real calls)
 MODE=join SERVER_URL=https://1.2.3.4:6443 TOKEN=dummytoken ./bin/netcup-kube join
 
+echo "==== Testing join refusal on a host with a k3s server unit ===="
+# A stub systemctl answers success only for the query named in STUB_SYSTEMCTL_OK.
+systemctl_dir="$(mktemp -d)"
+cat > "${systemctl_dir}/systemctl" << 'STUB'
+#!/usr/bin/env bash
+[[ "$1" == "${STUB_SYSTEMCTL_OK:-none}" && "$3" == "k3s" ]]
+STUB
+chmod +x "${systemctl_dir}/systemctl"
+for state in is-enabled is-active; do
+  if output=$(STUB_SYSTEMCTL_OK="${state}" PATH="${systemctl_dir}:${PATH}" \
+    MODE=join SERVER_URL=https://1.2.3.4:6443 TOKEN=dummytoken ./bin/netcup-kube join 2>&1); then
+    echo "Error: join should refuse when k3s.service reports ${state}" >&2
+    exit 1
+  fi
+  if [[ "$output" != *"systemctl disable --now k3s"* || "$output" == *"[DRY_RUN]"* ]]; then
+    echo "Error: join refusal (${state}) lacks the cleanup command or ran a step first" >&2
+    echo "Output: $output" >&2
+    exit 1
+  fi
+  echo "  ✓ join refuses when k3s.service reports ${state}"
+done
+PATH="${systemctl_dir}:${PATH}" MODE=join SERVER_URL=https://1.2.3.4:6443 TOKEN=dummytoken \
+  ./bin/netcup-kube join > /dev/null
+echo "  ✓ join passes when k3s.service is neither enabled nor active"
+rm -rf "${systemctl_dir:?}"
+
 echo ""
 echo "==== All smoke tests passed! ===="
