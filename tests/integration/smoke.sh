@@ -167,5 +167,43 @@ echo "==== Testing join path ===="
 # Join path (requires dummy server/token but DRY_RUN avoids real calls)
 MODE=join SERVER_URL=https://1.2.3.4:6443 TOKEN=dummytoken ./bin/netcup-kube join
 
+echo "==== Testing join refusal on a host with a k3s server unit ===="
+# A stub systemctl for k3s: is-enabled prints STUB_UNIT_FILE_STATE and exits 0 for the states
+# systemd reports that way (static included); is-active succeeds when STUB_ACTIVE=true.
+# --env-file /dev/null keeps a local config/netcup-kube.env from changing DRY_RUN or PATH.
+systemctl_dir="$(mktemp -d)"
+cat > "${systemctl_dir}/systemctl" << 'STUB'
+#!/usr/bin/env bash
+[[ "${@: -1}" == "k3s" ]] || exit 1
+state="${STUB_UNIT_FILE_STATE:-disabled}"
+case "$1" in
+  is-enabled) echo "$state" && [[ "$state" =~ ^(enabled|enabled-runtime|static)$ ]] ;;
+  is-active) [[ "${STUB_ACTIVE:-false}" == "true" ]] ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "${systemctl_dir}/systemctl"
+for stub in STUB_UNIT_FILE_STATE=enabled STUB_UNIT_FILE_STATE=enabled-runtime STUB_ACTIVE=true; do
+  if output=$(env "${stub}" PATH="${systemctl_dir}:${PATH}" \
+    MODE=join SERVER_URL=https://1.2.3.4:6443 TOKEN=dummytoken ./bin/netcup-kube join --env-file /dev/null 2>&1); then
+    echo "Error: join should refuse when k3s.service has ${stub}" >&2
+    exit 1
+  fi
+  if [[ "$output" != *"systemctl disable --now k3s"* || "$output" == *"[DRY_RUN]"* ]]; then
+    echo "Error: join refusal (${stub}) lacks the cleanup command or ran a step first" >&2
+    echo "Output: $output" >&2
+    exit 1
+  fi
+  echo "  ✓ join refuses when k3s.service has ${stub}"
+done
+for state in disabled static; do
+  STUB_UNIT_FILE_STATE="${state}" PATH="${systemctl_dir}:${PATH}" \
+    MODE=join SERVER_URL=https://1.2.3.4:6443 TOKEN=dummytoken ./bin/netcup-kube join --env-file /dev/null > /dev/null
+  echo "  ✓ join passes when k3s.service is ${state} and inactive"
+done
+STUB_UNIT_FILE_STATE=enabled PATH="${systemctl_dir}:${PATH}" ./bin/netcup-kube bootstrap --env-file /dev/null > /dev/null
+echo "  ✓ bootstrap runs when k3s.service is enabled"
+rm -rf "${systemctl_dir:?}"
+
 echo ""
 echo "==== All smoke tests passed! ===="

@@ -34,12 +34,6 @@ func smokeWithClient(client Client, cfg *Config, opts GitOptions, projectRoot st
 	}
 	defer func() { _ = os.Remove(tmpEnv) }()
 
-	tmpEnvJoin, err := createSmokeJoinEnvFile()
-	if err != nil {
-		return fmt.Errorf("failed to create smoke join env file: %w", err)
-	}
-	defer func() { _ = os.Remove(tmpEnvJoin) }()
-
 	fmt.Printf("[local] Running DRY_RUN smoke test on %s@%s (non-interactive)\n", cfg.User, cfg.Host)
 
 	// Run smoke tests with --no-tty so they don't block on prompts
@@ -67,11 +61,6 @@ func smokeWithClient(client Client, cfg *Config, opts GitOptions, projectRoot st
 			name:    "bootstrap",
 			envFile: tmpEnv,
 			args:    []string{"bootstrap"},
-		},
-		{
-			name:    "join",
-			envFile: tmpEnvJoin,
-			args:    []string{"join"},
 		},
 	}
 
@@ -107,31 +96,6 @@ CONFIRM=true
 		return "", err
 	}
 	defer func() { _ = tmpFile.Close() }()
-	if _, err := tmpFile.WriteString(content); err != nil {
-		_ = os.Remove(tmpFile.Name())
-		return "", err
-	}
-
-	return tmpFile.Name(), nil
-}
-
-func createSmokeJoinEnvFile() (string, error) {
-	content := `DRY_RUN=true
-DRY_RUN_WRITE_FILES=false
-ENABLE_UFW=false
-EDGE_PROXY=none
-DASH_ENABLE=false
-CONFIRM=true
-SERVER_URL=https://1.2.3.4:6443
-TOKEN=dummytoken
-`
-
-	tmpFile, err := os.CreateTemp("", "netcup-kube-smoke-join-*.env")
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = tmpFile.Close() }()
-
 	if _, err := tmpFile.WriteString(content); err != nil {
 		_ = os.Remove(tmpFile.Name())
 		return "", err

@@ -310,6 +310,7 @@ netcup-kube target verify  [selection flags] --fingerprint sha256:<64 lowercase 
 
 **Behavior:**
 - Equivalent to `MODE=join netcup-kube bootstrap`
+- Refuses with a nonzero exit, before any change, when `k3s.service` (a K3s server) is enabled or active on the host; when the host is the intended worker and its K3s server is no longer needed, run `systemctl disable --now k3s`, then re-run `join`
 - Automatically sets `EDGE_PROXY=none` and `DASH_ENABLE=false` (unless explicitly overridden)
 - Skips dashboard and Caddy prompts
 - Does not configure NAT gateway or write Traefik manifest

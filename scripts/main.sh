@@ -191,6 +191,9 @@ resolve_inputs() {
 # =========================
 cmd_bootstrap() {
   require_root
+  if [[ "${MODE}" == "join" ]]; then
+    k3s_refuse_server_unit_on_join
+  fi
 
   log "Installing base packages"
   system_pkg_install
