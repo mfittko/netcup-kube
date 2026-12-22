@@ -29,6 +29,8 @@ Set `CLOUDROOM_NODE` in `config/netcup-kube.env`, so that reruns keep the node s
 
 A rerun is safe. It keeps the token, the PVC and the sign-ins. After an interrupted install, run the same command again.
 
+A rerun replaces the pod and interrupts running agents if the node selection or an image changed since the last install. Omitting an earlier `--node` value also changes the node selection.
+
 The sidecar uses the auth key only while it has no valid login. It reads a replaced key when it starts:
 
 ```bash
@@ -41,6 +43,7 @@ This restart interrupts running agents.
 
 - All agents share one pod and one account with Core. Each agent can read the Core token, the Claude Code sign-in and the files of the other agents. Use this install for one trusted user.
 - The NetworkPolicy blocks egress to private, link-local and CGNAT addresses. The public addresses of the cluster nodes stay reachable from the agents, with every port that is open there.
+- The sidecar runs in userspace mode. It serves Core on port 443 and forwards every other port of its tailnet address to the same port on `127.0.0.1` in the pod. A port that an agent opens, for example for a development server, is therefore reachable from the tailnet without the Core token. The default tailnet policy allows all ports. Replace that rule in the tailnet policy, so that your devices can reach only TCP port 443 of this machine.
 - The `local-path` storage class does not enforce the PVC size. Agents can fill the disk of the node. Core pauses agents below 2 GB of free space.
 - The desktop app can install its own Claude Code version in the agent home (`~/.local/bin/claude`). Core prefers that version to the version in the image, and an image upgrade does not change it.
 

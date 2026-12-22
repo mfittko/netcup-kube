@@ -157,7 +157,9 @@ reset
 refuse "Set TS_AUTHKEY or pass --ts-authkey-file" --
 printf '%s\n' "${AUTHKEY}" > "${TMP}/authkey"
 : > "${TMP}/empty"
-refuse "Tailscale auth key file is not readable" -- --ts-authkey-file "${TMP}/missing"
+TS_AUTHKEY=$' \n' refuse "Set TS_AUTHKEY or pass --ts-authkey-file" --
+# An operator can pass the key by mistake. "expect" checks that the message does not repeat it.
+refuse "--ts-authkey-file must name a readable file" -- --ts-authkey-file "${AUTHKEY}"
 refuse "Tailscale auth key file is empty" -- --ts-authkey-file "${TMP}/empty"
 expect 0 "Cloudroom is ready" -- --ts-authkey-file "${TMP}/authkey"
 expect_writes "apply namespace-cloudroom
@@ -165,6 +167,7 @@ create secret-cloudroom-token
 create secret-cloudroom-tailscale
 ${workload}"
 [[ "${OUT}" == *"get secret cloudroom-token -o jsonpath="* ]] || fail "the output lacks the command that reads the token"
+[[ "${OUT}" == *"kubectl -n cloudroom logs deployment/cloudroom -c tailscale"* ]] || fail "the output lacks the sidecar log command"
 grep -Fqx "  TS_AUTHKEY: $(b64 "${AUTHKEY}")" "${STATE}/secret-cloudroom-tailscale" || fail "the auth key is not stored"
 stored_token | base64 -d | grep -Eqx '[0-9a-f]{64}' || fail "the token is not 64 hexadecimal characters"
 if grep -q nodeSelector "${STATE}/manifests"; then fail "a node selector without --node"; fi
@@ -200,13 +203,87 @@ if grep -Fq "CLOUDROOM_TOKEN" <<< "${sidecar}"; then fail "the sidecar has the t
 manifest_has '"Proxy": "http://127.0.0.1:9840"'
 manifest_has "policyTypes: [Ingress, Egress]"
 if grep -q 'ingress:' "${STATE}/manifests"; then fail "the NetworkPolicy allows ingress"; fi
-for range in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10; do
-  manifest_has "- ${range}"
-done
+egress="    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10"
+[[ "$(awk '/^---$/{on=0} on; /^  egress:$/{on=1}' "${STATE}/manifests")" == "${egress}" ]] || fail "unexpected egress rules"
 # The probe reads the token inside its own process.
 probe="$(grep -A 12 'readinessProbe:' <<< "${core}")"
 [[ "${probe}" == *'os.environ["CLOUDROOM_TOKEN"]'* && "${probe}" != *'$'* ]] || fail "the probe command expands the token"
 if grep -q livenessProbe "${STATE}/manifests"; then fail "a liveness probe"; fi
+
+# Start commands. Agents can write to the home, so its content must not block the pod.
+# script <container>: the shell script in the command of this container.
+script() { container "$1" | awk 'on==1 && !/^              /{on=2} on==1{print substr($0, 15)} !on && /^            - \|$/{on=1}'; }
+init="$(script volume)"
+# run_init <case>: runs the init script on the volume ${TMP}/<case>.
+run_init() {
+  mkdir -p "${TMP}/$1/home"
+  OUT="$(sh -c "${init/\/data/${TMP}/$1}" 2>&1)" || fail "the init container fails with .claude as: $1"
+}
+run_init absent
+run_init absent
+for directory in code home/.claude history cache tmp tailscale; do
+  [[ -d "${TMP}/absent/${directory}" ]] || fail "the init container does not create ${directory}"
+done
+mkdir -p "${TMP}/link/home" "${TMP}/file/home"
+ln -s missing "${TMP}/link/home/.claude"
+echo keep > "${TMP}/file/home/.claude"
+run_init link
+run_init file
+[[ "$(readlink "${TMP}/link/home/.claude")" == missing ]] || fail "the init container replaced a link"
+[[ "$(cat "${TMP}/file/home/.claude")" == keep ]] || fail "the init container replaced a file"
+
+mkdir -p "${TMP}/core-bin"
+# One skill fails after a part of its output.
+cat > "${TMP}/core-bin/room-cli" << 'EOF'
+#!/bin/sh
+echo "skill $1"
+[ "$1" != --mac-skill ]
+EOF
+printf '#!/bin/sh\necho "Core started"\n' > "${TMP}/core-bin/cloudroom"
+chmod +x "${TMP}/core-bin/room-cli" "${TMP}/core-bin/cloudroom"
+# run_core <case>: runs the start script of Core with the home and history of ${TMP}/<case>.
+run_core() {
+  OUT="$(HOME="${TMP}/$1/home" CLOUDROOM_STATE_DIR="${TMP}/$1/history" PATH="${TMP}/core-bin:${PATH}" \
+    sh -c "$(script cloudroom)" 2>&1)" || fail "the start script fails: $1"
+  [[ "${OUT}" == *"Core started" ]] || fail "Core does not start: $1"
+}
+skills="${TMP}/absent/home/.claude/skills"
+mkdir -p "${skills}/room-cli" "${skills}/cloud-mac"
+echo keep | tee "${skills}/room-cli/SKILL.md" > "${skills}/cloud-mac/SKILL.md"
+run_core absent
+[[ "$(cat "${TMP}/absent/history/previews/setup.json")" == '{"host":null,"socket":"/run/cloudroom/preview.sock","agent_uid":1000,"tunnel":true}' ]] ||
+  fail "unexpected preview setup"
+[[ "$(cat "${TMP}/absent/home/.agents/skills/room-cli/SKILL.md")" == "skill --room-cli-skill" ]] || fail "a skill is missing"
+[[ "$(cat "${skills}/room-cli/SKILL.md")" == keep ]] || fail "an existing skill was replaced"
+[[ "$(cat "${skills}/cloud-mac/SKILL.md")" == "skill --mac-skill-stub" ]] || fail "cloud-mac was not replaced"
+[[ "${OUT}" == *"could not write ${skills}/user-computer/SKILL.md"* ]] || fail "no warning for the failed skill"
+[[ ! -e "${skills}/user-computer/SKILL.md" ]] || fail "a truncated skill is in place"
+for name in link file; do
+  # A file in place of the state directory makes the preview step fail too.
+  rmdir "${TMP}/${name}/history"
+  : > "${TMP}/${name}/history"
+  run_core "${name}"
+  [[ "${OUT}" == *"could not write ${TMP}/${name}/history/previews/setup.json"*"could not write ${TMP}/${name}/home/.claude/"* ]] ||
+    fail "no warnings for the unusable paths: ${name}"
+done
 
 # Reruns keep the token, the key and the claim.
 token="$(stored_token)"
@@ -215,7 +292,7 @@ expect_writes "apply namespace-cloudroom
 ${workload}"
 manifest_has 'storage: "20Gi"'
 [[ "${OUT}" == *"keeps its size of 20Gi"* ]] || fail "the output does not name the kept size"
-TS_AUTHKEY="${AUTHKEY2}" expect 0 "" --
+TS_AUTHKEY=" ${AUTHKEY2}"$'\n' expect 0 "" --
 expect_writes "apply namespace-cloudroom
 replace secret-cloudroom-tailscale
 ${workload}"
@@ -239,10 +316,18 @@ ${workload}"
 [[ "$(stored_token)" == "${token}" ]] || fail "the rerun after an interruption changed the token"
 STUB_FAIL="rollout status" expect 1 "logs deployment/cloudroom" --
 
-# A dry run reads the cluster and writes nothing.
+# A dry run reads the cluster and writes nothing. It generates a token, which must not appear.
+# expect_dry_run <install.sh args...>
+expect_dry_run() {
+  DRY_RUN=true CONFIRM=true TS_AUTHKEY="${AUTHKEY}" expect 0 "Dry run: nothing was changed" -- "$@"
+  expect_writes ""
+  [[ "${OUT}" == *"[DRY_RUN]"* ]] || fail "the dry run shows no commands"
+  if [[ "${OUT}" == *"is ready"* || "${OUT}" == *"is uninstalled"* ]]; then fail "the dry run reports a result"; fi
+  if grep -Eq '[0-9a-f]{64}' <<< "${OUT}"; then fail "the dry run prints a token"; fi
+}
 reset
-DRY_RUN=true TS_AUTHKEY="${AUTHKEY}" expect 0 "[DRY_RUN]" --
-expect_writes ""
+expect_dry_run
+expect_dry_run --uninstall
 
 # Option values. An unsafe value refuses before any cluster call.
 reset

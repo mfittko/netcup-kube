@@ -38,7 +38,7 @@ EOF
 NAMESPACE="${NAMESPACE_CLOUDROOM}"
 STORAGE="${STORAGE:-${DEFAULT_STORAGE_CLOUDROOM}}"
 NODE="${CLOUDROOM_NODE:-}"
-AUTHKEY="${TS_AUTHKEY:-}"
+AUTHKEY="$(printf '%s' "${TS_AUTHKEY:-}" | tr -d '[:space:]')"
 AUTHKEY_FILE=""
 UNINSTALL="false"
 
@@ -48,6 +48,12 @@ require_form() {
 }
 require_node_form() {
   require_form --node "${NODE}" '^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$' "a lowercase node name, for example node-1"
+}
+exit_if_dry_run() {
+  if [[ "${DRY_RUN:-false}" == "true" ]]; then
+    log "Dry run: nothing was changed."
+    exit 0
+  fi
 }
 
 while [[ $# -gt 0 ]]; do
@@ -73,7 +79,9 @@ while [[ $# -gt 0 ]]; do
     --ts-authkey-file)
       shift
       AUTHKEY_FILE="${1:-}"
-      [[ -f "${AUTHKEY_FILE}" && -r "${AUTHKEY_FILE}" ]] || die "Tailscale auth key file is not readable: ${AUTHKEY_FILE}"
+      # The message omits the value, because it can be the key itself.
+      [[ -f "${AUTHKEY_FILE}" && -r "${AUTHKEY_FILE}" ]] ||
+        die "--ts-authkey-file must name a readable file that contains the Tailscale auth key."
       AUTHKEY="$(tr -d '[:space:]' < "${AUTHKEY_FILE}")"
       [[ -n "${AUTHKEY}" ]] || die "Tailscale auth key file is empty: ${AUTHKEY_FILE}"
       ;;
@@ -102,7 +110,8 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   # Foreground deletion waits for the pod, so that the pod never runs without its NetworkPolicy.
   run recipe_kdelete --cascade=foreground deployment/cloudroom -n "${NAMESPACE}"
   run recipe_kdelete networkpolicy/cloudroom configmap/cloudroom-serve -n "${NAMESPACE}"
-  log "Cloudroom is uninstalled. The PVC and the Secrets stay, and a new install uses them again."
+  exit_if_dry_run
+  log "Cloudroom is uninstalled.The PVC and the Secrets stay, and a new install uses them again."
   echo "Delete the history, the sign-ins, the token and the auth key (this cannot be undone):"
   echo "  kubectl -n ${NAMESPACE} delete pvc/cloudroom secret/cloudroom-token secret/cloudroom-tailscale"
   echo "Delete the namespace too, if nothing else uses it:"
@@ -188,12 +197,15 @@ run k -n "${NAMESPACE}" rollout status deployment/cloudroom --timeout=600s ||
   kubectl -n ${NAMESPACE} describe pod -l app=cloudroom
   kubectl -n ${NAMESPACE} logs deployment/cloudroom --all-containers"
 
+exit_if_dry_run
 log "Cloudroom is ready."
 cat << EOF
 
 Next steps:
   1. Get the tailnet URL:
      kubectl -n ${NAMESPACE} exec deployment/cloudroom -c tailscale -- tailscale --socket=/tmp/tailscaled.sock serve status
+     If it shows no URL, the Tailscale login or the HTTPS setup of the tailnet is incomplete. Read the sidecar log:
+     kubectl -n ${NAMESPACE} logs deployment/cloudroom -c tailscale
   2. Sign in to Claude Code:
      kubectl -n ${NAMESPACE} exec -it deployment/cloudroom -c cloudroom -- claude auth login
   3. Read the token:

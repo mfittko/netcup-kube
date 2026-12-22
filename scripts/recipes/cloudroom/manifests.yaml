@@ -86,7 +86,16 @@ spec:
         # Creates the subpath directories as the agent account. The kubelet would create them as root.
         - name: volume
           image: "__IMAGE_CLOUDROOM__"
-          command: [sh, -c, "umask 077 && cd /data && mkdir -p code home/.claude history cache tmp tailscale"]
+          # Agents can replace .claude with a file or a link. "mkdir -p" fails on a dangling link and would block the pod.
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              umask 077
+              cd /data
+              mkdir -p code home history cache tmp tailscale
+              [ -e home/.claude ] || [ -L home/.claude ] || mkdir home/.claude
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -108,20 +117,27 @@ spec:
             - sh
             - -c
             - |
-              set -eu
               umask 077
-              previews="$CLOUDROOM_STATE_DIR/previews"
-              mkdir -p "$previews"
-              echo '{"host":null,"socket":"/run/cloudroom/preview.sock","agent_uid":1000,"tunnel":true}' > "$previews/setup.new"
-              mv -f "$previews/setup.new" "$previews/setup.json"
+              # write <file> <command...>: replaces the file with the complete output of the command. A failure, for
+              # example a full disk, must not stop Core.
+              write() {
+                file="$1"
+                shift
+                if text="$("$@")" && mkdir -p "${file%/*}" && [ ! -d "$file" ] &&
+                  printf '%s\n' "$text" > "$file.new" && mv -f "$file.new" "$file"; then
+                  return
+                fi
+                rm -f "$file.new"
+                echo "WARNING: could not write $file. The start of Core continues." >&2
+              }
+              write "$CLOUDROOM_STATE_DIR/previews/setup.json" \
+                echo '{"host":null,"socket":"/run/cloudroom/preview.sock","agent_uid":1000,"tunnel":true}'
               for skill in cloud-preview:--preview-skill user-computer:--mac-skill cloud-mac:--mac-skill-stub \
                 cloud-secrets:--secrets-skill room-cli:--room-cli-skill director-scan:--director-scan-skill; do
                 for base in .agents .claude; do
-                  directory="$HOME/$base/skills/${skill%%:*}"
-                  if [ ! -e "$directory/SKILL.md" ] || [ "${skill%%:*}" = cloud-mac ]; then
-                    mkdir -p "$directory"
-                    room-cli "${skill#*:}" > "$directory/SKILL.new"
-                    mv -f "$directory/SKILL.new" "$directory/SKILL.md"
+                  target="$HOME/$base/skills/${skill%%:*}/SKILL.md"
+                  if [ ! -e "$target" ] || [ "${skill%%:*}" = cloud-mac ]; then
+                    write "$target" room-cli "${skill#*:}"
                   fi
                 done
               done
