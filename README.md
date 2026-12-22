@@ -30,6 +30,16 @@ Container image (`netcup-claw`)
   - Semver tags on `v*` pushes (for example `v1.2.3`, `v1.2`)
   - Immutable short-SHA tags (`sha-<shortsha>`)
 
+Container image (`cloudroom`)
+- Contents: [Cloudroom](https://github.com/davidondrej/cloudroom) Core (commands `room-cli` and `cloudroom`), Claude Code and Pi, at the versions pinned in `Dockerfile.cloudroom`
+- Canonical image reference: `ghcr.io/mfittko/cloudroom` (amd64 and arm64)
+- Published by GitHub Actions workflow: `.github/workflows/publish-cloudroom.yml`, after the image test in CI passes
+- Tags:
+  - `latest` on `main`
+  - Semver tags on `v*` pushes (for example `1.2.3` and `1.2` for `v1.2.3`)
+  - Short-SHA tags (`sha-<shortsha>`)
+- Test the image locally: `tests/integration/cloudroom-image.sh` (requires Docker 26+)
+
 Remote bootstrap from Netcup root credentials
 - Use the Go CLI subcommand: `./bin/netcup-kube remote`
 - Examples:
