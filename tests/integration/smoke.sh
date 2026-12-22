@@ -103,6 +103,9 @@ echo "  ✓ metoro render (token on stdin, default traces [batch])"
 # Its FAIL lines go to stdout, so the output stays visible.
 bash scripts/recipes/gha-runners/test.sh
 
+# cloudroom manifests, secret handling, recovery and refusals (stub kubectl).
+bash scripts/recipes/cloudroom/test.sh
+
 echo "==== Testing command help ===="
 # netcup-kube subcommand help should not require interactivity.
 ./bin/netcup-kube dns --help > /dev/null
