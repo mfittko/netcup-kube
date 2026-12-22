@@ -47,13 +47,13 @@ case "$*" in
   *) echo "stub: unexpected call: gh $*" >&2 && exit 1 ;;
 esac
 EOF
-# The remote branch is the file ${DATA}/branch. Only a forced push replaces it.
+# The remote branch is the file ${DATA}/branch. Only a forced push of a new commit replaces it.
 stub git << 'EOF'
 case "$*" in
   "show HEAD:Dockerfile.cloudroom") cat "${DATA}/head" ;;
   "switch -C chore/update-cloudroom") ;;
-  *" commit "*" -- Dockerfile.cloudroom") ;;
-  "push --force origin HEAD:refs/heads/chore/update-cloudroom") cp "${REPO}/Dockerfile.cloudroom" "${DATA}/branch" ;;
+  *" commit "*" -- Dockerfile.cloudroom") command cp -f "${REPO}/Dockerfile.cloudroom" "${DATA}/commit" ;;
+  "push --force origin HEAD:refs/heads/chore/update-cloudroom") command mv -f "${DATA}/commit" "${DATA}/branch" ;;
   *) echo "stub: unexpected call: git $*" >&2 && exit 1 ;;
 esac
 EOF

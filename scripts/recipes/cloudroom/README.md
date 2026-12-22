@@ -179,7 +179,7 @@ To upgrade the sidecar, change the tag and the digest in `IMAGE_TAILSCALE` and r
 
 ### Weekly pin update
 
-The workflow [`update-cloudroom.yml`](../../../.github/workflows/update-cloudroom.yml) runs every Monday at 05:23 UTC. If a pin changes, it creates or updates one draft pull request from the branch `chore/update-cloudroom`. Each run overwrites all commits on this branch.
+The workflow [`update-cloudroom.yml`](../../../.github/workflows/update-cloudroom.yml) runs every Monday at 05:23 UTC. If a pin changes, it creates or updates one draft pull request from the branch `chore/update-cloudroom`. Each run that finds new pins overwrites all commits on this branch. If a manual pin change replaces an open weekly pull request, close that pull request yourself.
 
 The workflow needs one repository setting: under Settings, Actions, General, turn on "Allow GitHub Actions to create and approve pull requests".
 
@@ -198,13 +198,13 @@ gh workflow run update-cloudroom.yml
 
 Core, Claude Code and `gh` never change to a lower version.
 
-CI does not start on this pull request until you select "Approve workflows to run". After each update of the pull request, approve the run again. The summary of the `cloudroom-image` job shows the number of high and critical vulnerabilities in the amd64 image. Findings do not fail the job.
+CI does not start on this pull request until you select "Approve workflows to run". After each update of the pull request, approve the run again. The summary of the `cloudroom-image` job shows the number of high and critical vulnerabilities in the amd64 image. Findings do not fail the job. An error of the scanner does. On `main`, it blocks the publish until you rerun the job.
 
 These checks cannot prove that a release is harmless:
 
 - A checksum proves only that the file matches the release page. Upstream publishes no build attestation for the Core files.
 - The scan finds only known vulnerabilities. It does not detect malicious code.
-- The minimum age gives others time to find a bad release. It does not apply to `bun` and the base image.
+- The minimum age gives others time to find a bad release. It counts from the publish date of the release, so it does not detect a file that upstream replaced later. It does not apply to `bun` and the base image.
 
 Your review of the upstream changes is the main protection, together with the minimum age. The pull request links the comparisons for Core and `gh`.
 
