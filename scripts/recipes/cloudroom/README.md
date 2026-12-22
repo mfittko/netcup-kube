@@ -51,14 +51,20 @@ This sign-in is optional. Agents need it to use `gh` and to push commits. Use a 
    |---|---|---|
    | `repo` | Read and push code, and work with issues and pull requests. | not yet |
    | `read:org` | `gh auth login` names it as a minimum scope. | not yet |
-   | `gist` | `gh auth login` names it as a minimum scope. | not yet |
+   | `gist` | `gh auth login` names it as a minimum scope. Omit it if the live check shows that `gh` does not need it. | not yet |
    | `project` | Read and change project boards. | not yet |
    | `workflow` | Push changes to files in `.github/workflows`. Omit it if the agents must not change workflows. | not yet |
 
 2. Sign in to `gh`. Run this line in bash or zsh, paste the token and press Enter. The terminal does not show the token. The token goes to `gh` through standard input, so it does not enter the shell history or a command argument.
 
    ```bash
-   (read -rs token && printf '%s' "$token" | kubectl -n cloudroom exec -i deployment/cloudroom -c cloudroom -- gh auth login --with-token)
+   (read -rs token && [ -n "$token" ] && printf '%s' "$token" | kubectl -n cloudroom exec -i deployment/cloudroom -c cloudroom -- gh auth login --with-token)
+   ```
+
+   If the input is empty, nothing happens. A successful sign-in prints nothing. Check that the output of this command names the bot account:
+
+   ```bash
+   kubectl -n cloudroom exec deployment/cloudroom -c cloudroom -- gh auth status
    ```
 
 3. Let git use this sign-in for GitHub over HTTPS:
@@ -86,11 +92,13 @@ Desktop app 217.0.0 hides this control when it uses a self-hosted Core without a
 echo '{"level":"off"}' > ~/.gui-cloudroom/cloudroom-mac-access.json
 ```
 
-Then check the level in the pod:
+Then check the connection from the pod. Run this command while the computer is awake and the desktop app runs. It can take up to 85 seconds:
 
 ```bash
 kubectl -n cloudroom exec deployment/cloudroom -c cloudroom -- room-cli mac status
 ```
+
+The output must contain `"connected":false`. The live check has not confirmed this output yet. The command reports the connection and does not show the level. An offline or sleeping computer gives the same value, so this result alone does not prove that Mac access is off.
 
 ## Limits
 
