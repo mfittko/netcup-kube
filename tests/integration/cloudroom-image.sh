@@ -132,6 +132,11 @@ for command in room-cli cloudroom; do
 done
 echo "  ✓ room-cli and cloudroom are on PATH and report Core ${core_version}"
 
+# Core prints this message only after it has started curl. The command fails, because no preview service runs here.
+actual="$(docker exec "${name}" room-cli preview status 3000 2>&1)" || true
+[[ "${actual}" == *"Preview service unavailable"* ]] || die "room-cli preview status: ${actual}"
+echo "  ✓ Core can start curl for web previews"
+
 docker rm -f "${name}" > /dev/null
 start_core
 check_ready
