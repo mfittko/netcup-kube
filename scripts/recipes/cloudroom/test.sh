@@ -42,6 +42,9 @@ case "$*" in
   "get secret "*" -o name --ignore-not-found" | "get node "*" -o name --ignore-not-found")
     if [[ -e "${STATE}/$2-$3" ]]; then echo "$2/$3"; fi
     ;;
+  'get nodes -o jsonpath={range .items[*].status.addresses[*]}{.type}={.address}{"\n"}{end} --ignore-not-found')
+    cat "${STATE}"/node-*
+    ;;
   "get pvc "*" -o jsonpath="*" --ignore-not-found")
     if [[ -e "${STATE}/pvc-$3" ]]; then cat "${STATE}/pvc-$3"; fi
     ;;
@@ -113,12 +116,13 @@ b64() { printf '%s' "$1" | base64 | tr -d '\n'; }
 # stored_token: the base64 value in the token Secret.
 stored_token() { sed -n 's/^  CLOUDROOM_TOKEN: //p' "${STATE}/secret-cloudroom-token"; }
 
-# reset: an empty cluster with two nodes.
+# reset: an empty cluster with two nodes. A node file holds the addresses of the node as <type>=<address>. The policy
+# must skip hostnames, also one that looks like an address, and IPv6 addresses. It lists a repeated address once.
 reset() {
   command rm -f -r "${STATE}"
   mkdir -p "${STATE}"
-  : > "${STATE}/node-node-a"
-  : > "${STATE}/node-node-b"
+  printf '%s\n' Hostname=node-a InternalIP=198.51.100.10 ExternalIP=203.0.113.10 > "${STATE}/node-node-a"
+  printf '%s\n' Hostname=192.0.2.99 InternalIP=192.0.2.20 InternalIP=2001:db8::20 ExternalIP=192.0.2.20 > "${STATE}/node-node-b"
 }
 # check_no_secret <label> <text>: the secrets must be absent in clear and in base64.
 check_no_secret() {
@@ -236,12 +240,7 @@ egress="    - to:
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
-            except:
-              - 10.0.0.0/8
-              - 172.16.0.0/12
-              - 192.168.0.0/16
-              - 169.254.0.0/16
-              - 100.64.0.0/10"
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 192.0.2.20/32, 198.51.100.10/32, 203.0.113.10/32]"
 [[ "$(awk '/^---$/{on=0} on; /^  egress:$/{on=1}' "${STATE}/manifests")" == "${egress}" ]] || fail "unexpected egress rules"
 # The probe reads the token inside its own process.
 probe="$(grep -A 12 'readinessProbe:' <<< "${core}")"
@@ -323,10 +322,16 @@ grep -Fqx "  TS_AUTHKEY: $(b64 "${AUTHKEY2}")" "${STATE}/secret-cloudroom-tailsc
 [[ "$(stored_token)" == "${token}" ]] || fail "a rerun changed the token"
 
 # A failed read never leads to a new token.
-for read in "get secret cloudroom-token" "get secret cloudroom-tailscale" "get pvc cloudroom"; do
+for read in "get secret cloudroom-token" "get secret cloudroom-tailscale" "get pvc cloudroom" "get nodes"; do
   STUB_FAIL="${read}" TS_AUTHKEY="${AUTHKEY}" refuse "Restore the cluster access and rerun" --
 done
 STUB_FAIL="get node node-a" TS_AUTHKEY="${AUTHKEY}" refuse "Restore the cluster access and rerun" -- --node node-a
+
+# Without a node address, the policy would leave the nodes reachable.
+reset
+printf '%s\n' Hostname=node-a InternalIP=2001:db8::10 > "${STATE}/node-node-a"
+: > "${STATE}/node-node-b"
+TS_AUTHKEY="${AUTHKEY}" refuse "No node has an IPv4 address" --
 
 # An interrupted install completes on a rerun and keeps the token.
 reset

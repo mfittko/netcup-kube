@@ -146,6 +146,12 @@ authkey_secret="$(read_object -n "${NAMESPACE}" get secret cloudroom-tailscale -
 pvc="$(read_object -n "${NAMESPACE}" get pvc cloudroom \
   -o 'jsonpath={.spec.resources.requests.storage} {.metadata.annotations.volume\.kubernetes\.io/selected-node}')"
 read -r pvc_storage pvc_node <<< "${pvc}"
+node_addresses="$(read_object get nodes \
+  -o 'jsonpath={range .items[*].status.addresses[*]}{.type}={.address}{"\n"}{end}')"
+# Only IPv4: the policy allows no IPv6 egress, and the values go into YAML and sed.
+node_cidrs="$(sed -nE 's/^(InternalIP|ExternalIP)=(([0-9]{1,3}\.){3}[0-9]{1,3})$/\2\/32/p' <<< "${node_addresses}" | LC_ALL=C sort -u)"
+[[ -n "${node_cidrs}" ]] ||
+  die "No node has an IPv4 address, so the NetworkPolicy cannot block the nodes. Nothing was changed. Check the InternalIP and ExternalIP addresses with: kubectl get nodes -o wide. Then rerun the install."
 
 [[ -n "${authkey_secret}" || -n "${AUTHKEY}" ]] ||
   die "The first install needs a Tailscale auth key. Set TS_AUTHKEY or pass --ts-authkey-file <path>."
@@ -186,6 +192,7 @@ manifests="$(
     -e "s|__STORAGE__|${STORAGE}|" \
     -e "s|__IMAGE_CLOUDROOM__|${IMAGE_CLOUDROOM}|" \
     -e "s|__IMAGE_TAILSCALE__|${IMAGE_TAILSCALE}|" \
+    -e "s|__NODE_CIDRS__|${node_cidrs//$'\n'/, }|" \
     -e "${node_edit}" \
     "${SCRIPT_DIR}/manifests.yaml"
 )"
