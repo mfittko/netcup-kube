@@ -164,11 +164,7 @@ kubectl -n cloudroom scale deployment/cloudroom --replicas=1
 
 The image and its digest change in two pull requests, because the digest exists only after the publish.
 
-1. Change the pins in `Dockerfile.cloudroom`, and merge the pull request. The CI on `main` then publishes the image.
-   - Core: `CORE_VERSION` and both `core_sha256` values.
-   - Claude Code: `CLAUDE_CODE_VERSION`. Use the version that `core/install/update.py` of the new Core release names.
-   - `gh`: `GH_VERSION` and both `gh_sha256` values.
-   - `bun`: `BUN_VERSION`. Use the version in the `packageManager` value of dev-loops.
+1. Review and merge the pull request with the new pins in `Dockerfile.cloudroom`. The CI on `main` then publishes the image. See [Weekly pin update](#weekly-pin-update) and [Manual pin change](#manual-pin-change).
 2. Read the new digest, and check that the output lists `linux/amd64` and `linux/arm64`:
 
    ```bash
@@ -180,6 +176,47 @@ The image and its digest change in two pull requests, because the digest exists 
 5. Run `netcup-kube install cloudroom` again, and upgrade the desktop app at the same time. The app and Core must stay compatible.
 
 To upgrade the sidecar, change the tag and the digest in `IMAGE_TAILSCALE` and run the install again.
+
+### Weekly pin update
+
+The workflow [`update-cloudroom.yml`](../../../.github/workflows/update-cloudroom.yml) runs every Monday at 05:23 UTC. If a pin changes, it creates or updates one draft pull request from the branch `chore/update-cloudroom`. Each run overwrites all commits on this branch.
+
+The workflow needs one repository setting: under Settings, Actions, General, turn on "Allow GitHub Actions to create and approve pull requests".
+
+To start the workflow manually, run this command. GitHub turns off the schedule after 60 days without activity in the repository. In that case, first run `gh workflow enable update-cloudroom.yml`.
+
+```bash
+gh workflow run update-cloudroom.yml
+```
+
+| Component | Selected version |
+|---|---|
+| Core, `gh` | The highest stable release that is at least 7 days old. |
+| Claude Code | The version that `core/install/update.py` of the selected Core release names. |
+| `bun` | The version in the `packageManager` value of dev-loops on `main`. It can be lower than the current pin. |
+| Base image | The current digest of the same tag. |
+
+Core, Claude Code and `gh` never change to a lower version.
+
+CI does not start on this pull request until you select "Approve workflows to run". After each update of the pull request, approve the run again. The summary of the `cloudroom-image` job shows the number of high and critical vulnerabilities in the amd64 image. Findings do not fail the job.
+
+These checks cannot prove that a release is harmless:
+
+- A checksum proves only that the file matches the release page. Upstream publishes no build attestation for the Core files.
+- The scan finds only known vulnerabilities. It does not detect malicious code.
+- The minimum age gives others time to find a bad release. It does not apply to `bun` and the base image.
+
+Your review of the upstream changes is the main protection, together with the minimum age. The pull request links the comparisons for Core and `gh`.
+
+### Manual pin change
+
+For an urgent fix, do not wait for the minimum age. Change the pins in `Dockerfile.cloudroom` in your own pull request:
+
+- Core: `CORE_VERSION` and both `core_sha256` values.
+- Claude Code: `CLAUDE_CODE_VERSION`. Use the version that `core/install/update.py` of the new Core release names.
+- `gh`: `GH_VERSION` and both `gh_sha256` values.
+- `bun`: `BUN_VERSION`. Use the version in the `packageManager` value of dev-loops.
+- Base image: the digest in `NODE_IMAGE`, and the Node.js version in the comment above it.
 
 ## Uninstall
 

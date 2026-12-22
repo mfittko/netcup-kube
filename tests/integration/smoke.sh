@@ -106,6 +106,9 @@ bash scripts/recipes/gha-runners/test.sh
 # cloudroom manifests, secret handling, recovery and refusals (stub kubectl).
 bash scripts/recipes/cloudroom/test.sh
 
+# cloudroom image pins: version selection, refusals and the pull request (stub gh, git, curl and docker).
+bash tests/integration/cloudroom-pins.sh
+
 echo "==== Testing command help ===="
 # netcup-kube subcommand help should not require interactivity.
 ./bin/netcup-kube dns --help > /dev/null
