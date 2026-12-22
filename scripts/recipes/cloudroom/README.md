@@ -55,13 +55,13 @@ This sign-in is optional. Agents need it to use `gh` and to push commits. Use a 
 
    The scope `workflow` is optional and was not tested. Add it only if agents must change files in `.github/workflows`.
 
-2. Sign in to `gh`. Run this line in bash or zsh, paste the token and press Enter. The terminal does not show the token. The token goes to `gh` through standard input, so it does not enter the shell history or a command argument.
+2. Sign in to `gh` with the token from the clipboard. The command uses `pbpaste`, which is a macOS command. First put this line into the terminal, but do not run it. Then copy the token and press Enter in the terminal. If you copy the line after the token, the line replaces the token in the clipboard. The token goes to `gh` through standard input, so it does not enter the shell history or a command argument.
 
    ```bash
-   (read -rs token && [ -n "$token" ] && printf '%s' "$token" | kubectl -n cloudroom exec -i deployment/cloudroom -c cloudroom -- gh auth login --with-token)
+   [ -n "$(pbpaste)" ] && pbpaste | kubectl -n cloudroom exec -i deployment/cloudroom -c cloudroom -- gh auth login --with-token
    ```
 
-   If the input is empty, nothing happens. If the output contains `HTTP 401: Bad credentials`, GitHub rejected the pasted text. Copy the token again and repeat the command. A successful sign-in prints nothing. Check that the output of this command names the bot account:
+   If the clipboard is empty, nothing happens. If the output contains `HTTP 401: Bad credentials`, GitHub rejected the clipboard text. Put the line into the terminal again, copy the token again and press Enter. A successful sign-in prints nothing. Check that the output of this command names the bot account:
 
    ```bash
    kubectl -n cloudroom exec deployment/cloudroom -c cloudroom -- gh auth status
