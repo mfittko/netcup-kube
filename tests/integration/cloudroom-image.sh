@@ -38,16 +38,20 @@ expect_build_failure() {
 }
 
 core_version="$(pin CORE_VERSION)"
+gh_version="$(pin GH_VERSION)"
 claude_version="$(pin CLAUDE_CODE_VERSION)"
+bun_version="$(pin BUN_VERSION)"
 
 echo "==== Refused builds ===="
 for arch in amd64 arm64; do
-  # Replaces the pinned SHA-256 of this architecture only.
-  sed -E "s/^( *${arch}\) .*sha256=)[0-9a-f]{64}/\1$(printf '0%.0s' {1..64})/" Dockerfile.cloudroom |
-    expect_build_failure "computed checksum did NOT match" --platform "linux/${arch}" --target core
-  echo "  ✓ ${arch}: a wrong SHA-256 fails the build"
+  for download in core gh; do
+    # Replaces the pinned SHA-256 of this download and architecture only.
+    sed -E "s/^( *${arch}\) .*${download}_sha256=)[0-9a-f]{64}/\1$(printf '0%.0s' {1..64})/" Dockerfile.cloudroom |
+      expect_build_failure "/tmp/${download}.tar.gz: FAILED" --platform "linux/${arch}" --target download
+    echo "  ✓ ${arch}: a wrong SHA-256 of ${download} fails the build"
+  done
 done
-expect_build_failure "Unsupported architecture: s390x" --platform linux/s390x --target core < Dockerfile.cloudroom
+expect_build_failure "Unsupported architecture: s390x" --platform linux/s390x --target download < Dockerfile.cloudroom
 echo "  ✓ an unknown architecture fails the build"
 expect_build_failure "Unsupported harness: unknown" --build-arg HARNESS=unknown < Dockerfile.cloudroom
 echo "  ✓ an unknown harness fails the build"
@@ -131,6 +135,12 @@ for command in room-cli cloudroom; do
   [[ "${actual}" == "cloudroom ${core_version} ("*")" ]] || die "${command}: expected ${core_version}, got ${actual}"
 done
 echo "  ✓ room-cli and cloudroom are on PATH and report Core ${core_version}"
+
+actual="$(docker exec "${name}" gh --version)" || die "gh --version failed"
+[[ "${actual}" == "gh version ${gh_version} "* ]] || die "gh: expected ${gh_version}, got ${actual}"
+actual="$(docker exec "${name}" bun --version)" || die "bun --version failed"
+[[ "${actual}" == "${bun_version}" ]] || die "bun: expected ${bun_version}, got ${actual}"
+echo "  ✓ gh ${gh_version} and bun ${bun_version} are on PATH and match the pins"
 
 # Core prints this message only after it has started curl. The command fails, because no preview service runs here.
 actual="$(docker exec "${name}" room-cli preview status 3000 2>&1)" || true
