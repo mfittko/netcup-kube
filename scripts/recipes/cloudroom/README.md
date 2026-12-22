@@ -41,9 +41,62 @@ kubectl -n cloudroom rollout restart deployment/cloudroom
 
 This restart interrupts running agents.
 
+## GitHub sign-in
+
+This sign-in is optional. Agents need it to use `gh` and to push commits. Use a separate bot account, and invite it only to the repositories and project boards that the agents need.
+
+1. Create a personal access token (classic) for the bot account. The live check has not confirmed this scope list yet:
+
+   | Scope | Purpose | Confirmed by the live check |
+   |---|---|---|
+   | `repo` | Read and push code, and work with issues and pull requests. | not yet |
+   | `read:org` | `gh auth login` names it as a minimum scope. | not yet |
+   | `gist` | `gh auth login` names it as a minimum scope. | not yet |
+   | `project` | Read and change project boards. | not yet |
+   | `workflow` | Push changes to files in `.github/workflows`. Omit it if the agents must not change workflows. | not yet |
+
+2. Sign in to `gh`. Run this line in bash or zsh, paste the token and press Enter. The terminal does not show the token. The token goes to `gh` through standard input, so it does not enter the shell history or a command argument.
+
+   ```bash
+   (read -rs token && printf '%s' "$token" | kubectl -n cloudroom exec -i deployment/cloudroom -c cloudroom -- gh auth login --with-token)
+   ```
+
+3. Let git use this sign-in for GitHub over HTTPS:
+
+   ```bash
+   kubectl -n cloudroom exec deployment/cloudroom -c cloudroom -- gh auth setup-git
+   ```
+
+4. Set the name and email for the commits. Replace both placeholders:
+
+   ```bash
+   kubectl -n cloudroom exec deployment/cloudroom -c cloudroom -- git config --global user.name '<bot name>'
+   kubectl -n cloudroom exec deployment/cloudroom -c cloudroom -- git config --global user.email '<bot email>'
+   ```
+
+The commands run as the agent account. `gh` stores the token in `~/.config/gh/hosts.yml`. The git setup, the name and the email are in `~/.gitconfig`. The home directory `/home/cloudroom-agent` is on the PVC, like the Claude Code sign-in, so these files stay when the pod is replaced.
+
+## Mac access
+
+Mac access is a feature of the Cloudroom desktop app. It lets cloud agents run commands on a paired computer with `room-cli mac run`. Set it to "Off". Web previews work with Mac access off.
+
+Desktop app 217.0.0 hides this control when it uses a self-hosted Core without a Cloudroom account. The level after the setup can be "Full". Run this command on the paired computer to turn Mac access off:
+
+```bash
+echo '{"level":"off"}' > ~/.gui-cloudroom/cloudroom-mac-access.json
+```
+
+Then check the level in the pod:
+
+```bash
+kubectl -n cloudroom exec deployment/cloudroom -c cloudroom -- room-cli mac status
+```
+
 ## Limits
 
 - All agents share one pod and one account with Core. Each agent can read the Core token, the Claude Code sign-in and the files of the other agents. Use this install for one trusted user.
+- Each agent can read the GitHub token of the bot and use all its permissions. Give the bot account and the token only the access that the agents need.
+- If Mac access is on, cloud agents can run commands on the paired computer. Keep [Mac access](#mac-access) off.
 - The NetworkPolicy blocks egress to private, link-local and CGNAT addresses, and to the node addresses as of the last install. Rerun the install after you add a node or the address of a node changes. Until then, agents can reach a new public node address. Agents cannot open sites that the cluster itself hosts, because these sites use the node addresses.
 - The sidecar runs in userspace mode. It serves Core on port 443 and forwards every other port of its tailnet address to the same port on `127.0.0.1` in the pod. A port that an agent opens, for example for a development server, is therefore reachable from the tailnet without the Core token. The default tailnet policy allows all ports. Replace that rule in the tailnet policy, so that your devices can reach only TCP port 443 of this machine.
 - The `local-path` storage class does not enforce the PVC size. Agents can fill the disk of the node. Core pauses agents below 2 GB of free space.
@@ -103,7 +156,11 @@ kubectl -n cloudroom scale deployment/cloudroom --replicas=1
 
 The image and its digest change in two pull requests, because the digest exists only after the publish.
 
-1. Change the pins in `Dockerfile.cloudroom`: `CORE_VERSION`, both SHA-256 values and `CLAUDE_CODE_VERSION`. Use the Claude Code version that `core/install/update.py` of the new Core release names. Merge the pull request. The CI on `main` then publishes the image.
+1. Change the pins in `Dockerfile.cloudroom`, and merge the pull request. The CI on `main` then publishes the image.
+   - Core: `CORE_VERSION` and both `core_sha256` values.
+   - Claude Code: `CLAUDE_CODE_VERSION`. Use the version that `core/install/update.py` of the new Core release names.
+   - `gh`: `GH_VERSION` and both `gh_sha256` values.
+   - `bun`: `BUN_VERSION`. Use the version in the `packageManager` value of dev-loops.
 2. Read the new digest, and check that the output lists `linux/amd64` and `linux/arm64`:
 
    ```bash
