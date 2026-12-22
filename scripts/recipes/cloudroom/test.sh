@@ -12,6 +12,7 @@ trap 'command rm -f -r "${TMP}"' EXIT
 mkdir -p "${TMP}/bin"
 # Each object is one file: ${STATE}/<kind>-<name>. Every call goes to ${CALLS}, every write to ${WRITES}.
 # STUB_FAIL makes the calls fail that contain this text. STUB_FAIL_WRITE does the same for one object.
+# STUB_NAMESPACE is the only namespace that the namespaced reads accept (default: cloudroom).
 cat > "${TMP}/bin/kubectl" << 'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -26,6 +27,14 @@ if [[ "$1" == -n ]]; then
   ns="$2"
   shift 2
 fi
+case "$*" in
+  "get secret "* | "get pvc "* | "rollout status "*)
+    if [[ "${ns}" != "${STUB_NAMESPACE:-cloudroom}" ]]; then
+      echo "stub: wrong namespace '${ns}': $*" >&2
+      exit 1
+    fi
+    ;;
+esac
 case "$*" in
   "create namespace "*" --dry-run=client -o yaml")
     printf 'kind: Namespace\nmetadata:\n  name: %s\n' "$3"
@@ -81,7 +90,7 @@ AUTHKEY="tskey-auth-canary1-fixture"
 AUTHKEY2="tskey-auth-canary2-fixture"
 export PATH="${TMP}/bin:${PATH}" KUBECONFIG="${TMP}/kubeconfig"
 export STATE="${TMP}/state" CALLS="${TMP}/calls" WRITES="${TMP}/writes"
-unset DRY_RUN CONFIRM STORAGE CLOUDROOM_NODE TS_AUTHKEY STUB_FAIL STUB_FAIL_WRITE STUB_SCHEDULED_NODE
+unset DRY_RUN CONFIRM STORAGE CLOUDROOM_NODE TS_AUTHKEY STUB_FAIL STUB_FAIL_WRITE STUB_NAMESPACE STUB_SCHEDULED_NODE
 : > "${CALLS}"
 
 # is_tty also accepts an openable /dev/tty, so on a terminal the uninstall
@@ -346,7 +355,7 @@ done
 CLOUDROOM_NODE=$'x"\ny' refuse "--node must be a lowercase node name" --
 [[ ! -s "${CALLS}" ]] || fail "a cluster call before the refusal of CLOUDROOM_NODE"
 refuse "--node must be" -- --node
-expect 0 "" -- --namespace=rooms-2 --storage=500Mi --node=node-a
+STUB_NAMESPACE=rooms-2 expect 0 "" -- --namespace=rooms-2 --storage=500Mi --node=node-a
 manifest_has 'namespace: "rooms-2"'
 manifest_has 'storage: "500Mi"'
 manifest_has 'nodeSelector: {kubernetes.io/hostname: "node-a"}'

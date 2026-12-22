@@ -25,7 +25,7 @@ The installer prints the next steps: get the tailnet URL, sign in to Claude Code
 
 Flags take precedence over the environment.
 
-Set `CLOUDROOM_NODE` in `config/netcup-kube.env`, so that reruns keep the node selection. The volume ties the pod to its first node. The installer refuses a node that does not exist, and a node that differs from the node of the existing PVC. To move the pod, migrate the data of the PVC to the new node first.
+Set `CLOUDROOM_NODE` in `config/netcup-kube.env`, so that reruns keep the node selection. The CLI reads this file only when you run the command from the repository root. From any other directory, pass `--env-file <path>`. Otherwise the install ignores the setting without a warning. The volume ties the pod to its first node. The installer refuses a node that does not exist, and a node that differs from the node of the existing PVC. To move the pod, migrate the data of the PVC to the new node first.
 
 A rerun is safe. It keeps the token, the PVC and the sign-ins. After an interrupted install, run the same command again.
 
