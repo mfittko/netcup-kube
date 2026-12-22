@@ -107,4 +107,4 @@ To upgrade the sidecar, change the tag and the digest in `IMAGE_TAILSCALE` and r
 netcup-kube install cloudroom --uninstall
 ```
 
-Without a TTY, set `CONFIRM=true`. The PVC, the Secrets and the namespace stay, and a new install uses them again. The command prints how to delete them. Remove the machine in the Tailscale admin console yourself.
+Without a TTY, set `CONFIRM=true`. The PVC, the Secrets and the namespace stay, and a new install uses them again. The command prints how to delete them. Remove the machine in the Tailscale admin console yourself. After you remove the machine, supply a new auth key on the next install, because the removal invalidates the login state on the kept volume and the kept auth key can be used or expired.
