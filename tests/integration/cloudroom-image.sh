@@ -143,6 +143,11 @@ actual="$(docker exec "${name}" bun --version)" || die "bun --version failed"
 [[ "${actual}" == "${bun_version}" ]] || die "bun: expected ${bun_version}, got ${actual}"
 echo "  ✓ gh ${gh_version} and bun ${bun_version} are on PATH and match the pins"
 
+for command in lsof unzip zip; do
+  docker exec "${name}" sh -c 'command -v "$1"' sh "${command}" > /dev/null || die "${command} is not on PATH"
+done
+echo "  ✓ lsof, unzip and zip are on PATH"
+
 # Core prints this message only after it has started curl. The command fails, because no preview service runs here.
 actual="$(docker exec "${name}" room-cli preview status 3000 2>&1)" || true
 [[ "${actual}" == *"Preview service unavailable"* ]] || die "room-cli preview status: ${actual}"
