@@ -31,7 +31,7 @@ Container image (`netcup-claw`)
   - Immutable short-SHA tags (`sha-<shortsha>`)
 
 Container image (`cloudroom`)
-- Contents: [Cloudroom](https://github.com/davidondrej/cloudroom) Core, Claude Code and Pi, at the versions pinned in `Dockerfile.cloudroom`
+- Contents: [Cloudroom](https://github.com/davidondrej/cloudroom) Core (commands `room-cli` and `cloudroom`), Claude Code and Pi, at the versions pinned in `Dockerfile.cloudroom`
 - Canonical image reference: `ghcr.io/mfittko/cloudroom` (amd64 and arm64)
 - Published by GitHub Actions workflow: `.github/workflows/publish-cloudroom.yml`, after the image test in CI passes
 - Tags:

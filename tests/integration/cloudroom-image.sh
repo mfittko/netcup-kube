@@ -36,6 +36,7 @@ expect_build_failure() {
   [[ "${out}" == *"$2"* ]] || die "the build for $1 failed without '$2': ${out}"
 }
 
+core_version="$(pin CORE_VERSION)"
 claude_version="$(pin CLAUDE_CODE_VERSION)"
 pi_version="$(pin PI_VERSION)"
 
@@ -123,6 +124,13 @@ actual="$(docker exec "${name}" /usr/local/bin/claude --version)"
 actual="$(docker exec "${name}" /usr/local/bin/pi --version)"
 [[ "${actual}" == "${pi_version}" ]] || die "Pi: expected ${pi_version}, got ${actual}"
 echo "  ✓ Claude Code ${claude_version} and Pi ${pi_version} match the pins"
+
+# Agents call these commands by name, so the check resolves them through PATH.
+for command in room-cli cloudroom; do
+  actual="$(docker exec "${name}" "${command}" --version)" || die "${command} --version failed"
+  [[ "${actual}" == "cloudroom ${core_version} ("*")" ]] || die "${command}: expected ${core_version}, got ${actual}"
+done
+echo "  ✓ room-cli and cloudroom are on PATH and report Core ${core_version}"
 
 docker rm -f "${name}" > /dev/null
 start_core

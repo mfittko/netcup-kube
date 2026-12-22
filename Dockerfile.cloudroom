@@ -47,6 +47,10 @@ RUN npm install -g --no-audit --no-fund \
 
 COPY --from=core /usr/local/bin/cloudroom /usr/local/lib/cloudroom/cloudroom
 
+# Agents call Core by these names, for example for web previews and child threads.
+RUN ln -s /usr/local/lib/cloudroom/cloudroom /usr/local/bin/room-cli \
+  && ln -s /usr/local/lib/cloudroom/cloudroom /usr/local/bin/cloudroom
+
 # The base image already uses uid and gid 1000 for its "node" account.
 # Core rejects the policy if the agent account can write to it or to a parent directory.
 # "agent_sudo" selects the container mode of Core. The image has no sudo.
