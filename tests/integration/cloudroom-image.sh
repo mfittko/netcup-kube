@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds Dockerfile.cloudroom and runs it with the restricted settings that the cluster workload uses.
 # Set DOCKER_DEFAULT_PLATFORM to test another platform than the one of the Docker host.
+# Set KEEP_IMAGE to a tag that keeps the image after a passed test, for example for a scan.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -151,3 +152,5 @@ docker rm -f "${name}" > /dev/null
 start_core
 check_ready
 echo "  ✓ a replaced container becomes ready on the same volume"
+
+if [[ -n "${KEEP_IMAGE:-}" ]]; then docker tag "${image}" "${KEEP_IMAGE}"; fi

@@ -1,0 +1,28 @@
+name: Update cloudroom pins
+
+# Runs next to a write token: do not build the image or run a downloaded file here. CI tests and scans the image.
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+concurrency: update-cloudroom
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # A manual run can start from another branch, but the pull request must contain only the new pins.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Update the pins
+        run: scripts/update-cloudroom-pins.sh update
+      - name: Create or update the pull request
+        run: scripts/update-cloudroom-pins.sh propose

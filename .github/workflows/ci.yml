@@ -82,7 +82,23 @@ jobs:
       - name: Build and test the cloudroom image (amd64)
         env:
           DOCKER_DEFAULT_PLATFORM: linux/amd64
+          KEEP_IMAGE: cloudroom:scan
         run: tests/integration/cloudroom-image.sh
+      # Findings do not fail the job, because the operator decides. A failed scan does.
+      - name: Scan the cloudroom image for vulnerabilities
+        env:
+          SCANNER: ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+        run: |
+          set -o pipefail
+          mkdir "${RUNNER_TEMP}/scan"
+          docker save -o "${RUNNER_TEMP}/scan/image.tar" cloudroom:scan
+          docker run --rm -v "${RUNNER_TEMP}/scan:/scan" "${SCANNER}" image --input /scan/image.tar \
+            --scanners vuln --severity HIGH,CRITICAL --format json --output /scan/result.json
+          jq -r '[.Results[].Vulnerabilities[]?.Severity]
+            | "### Vulnerabilities in the cloudroom image\n\n| Severity | Findings |\n|---|---|",
+              "| Critical | \(map(select(. == "CRITICAL")) | length) |",
+              "| High | \(map(select(. == "HIGH")) | length) |"' \
+            "${RUNNER_TEMP}/scan/result.json" | tee -a "${GITHUB_STEP_SUMMARY}"
 
   publish-cloudroom:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
