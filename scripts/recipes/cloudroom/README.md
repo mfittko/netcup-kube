@@ -86,19 +86,19 @@ The commands run as the agent account. `gh` stores the token in `~/.config/gh/ho
 
 Mac access is a feature of the Cloudroom desktop app. It lets cloud agents run commands on a paired computer with `room-cli mac run`. Set it to "Off". Web previews work with Mac access off.
 
-Desktop app 217.0.0 hides this control when it uses a self-hosted Core without a Cloudroom account. The level after the setup can be "Full". Run this command on the paired computer to turn Mac access off:
+Desktop app 217.0.0 hides this control when it uses a self-hosted Core without a Cloudroom account. The level after the setup can be "Full". To turn Mac access off, quit the desktop app on the paired computer and run this command there:
 
 ```bash
 echo '{"level":"off"}' > ~/.gui-cloudroom/cloudroom-mac-access.json
 ```
 
-Then check the connection from the pod. Run this command while the computer is awake and the desktop app runs. It can take up to 85 seconds:
+Start the desktop app again. Then check the connection from the pod. Run this command while the computer is awake and the desktop app runs. It can take up to 85 seconds:
 
 ```bash
 kubectl -n cloudroom exec deployment/cloudroom -c cloudroom -- room-cli mac status
 ```
 
-The output must contain `"connected":false`. The live check has not confirmed this output yet. The command reports the connection and does not show the level. An offline or sleeping computer gives the same value, so this result alone does not prove that Mac access is off.
+The output must contain `"connected":false`. If the output contains `"connected":true`, quit the desktop app, write the file again, start the app and repeat the check. The live check has not confirmed this output yet. The command reports the connection and does not show the level. An offline or sleeping computer gives the same value, so this result alone does not prove that Mac access is off.
 
 ## Limits
 
