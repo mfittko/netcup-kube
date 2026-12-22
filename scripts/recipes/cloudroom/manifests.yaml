@@ -124,7 +124,7 @@ spec:
                 file="$1"
                 shift
                 if text="$("$@")" && mkdir -p "${file%/*}" && [ ! -d "$file" ] &&
-                  printf '%s\n' "$text" > "$file.new" && mv -f "$file.new" "$file"; then
+                  rm -f "$file.new" && printf '%s\n' "$text" > "$file.new" && mv -f "$file.new" "$file"; then
                   return
                 fi
                 rm -f "$file.new"

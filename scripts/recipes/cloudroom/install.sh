@@ -111,7 +111,7 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   run recipe_kdelete --cascade=foreground deployment/cloudroom -n "${NAMESPACE}"
   run recipe_kdelete networkpolicy/cloudroom configmap/cloudroom-serve -n "${NAMESPACE}"
   exit_if_dry_run
-  log "Cloudroom is uninstalled.The PVC and the Secrets stay, and a new install uses them again."
+  log "Cloudroom is uninstalled. The PVC and the Secrets stay, and a new install uses them again."
   echo "Delete the history, the sign-ins, the token and the auth key (this cannot be undone):"
   echo "  kubectl -n ${NAMESPACE} delete pvc/cloudroom secret/cloudroom-token secret/cloudroom-tailscale"
   echo "Delete the namespace too, if nothing else uses it:"

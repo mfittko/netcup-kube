@@ -29,7 +29,7 @@ Set `CLOUDROOM_NODE` in `config/netcup-kube.env`, so that reruns keep the node s
 
 A rerun is safe. It keeps the token, the PVC and the sign-ins. After an interrupted install, run the same command again.
 
-A rerun replaces the pod and interrupts running agents if the node selection or an image changed since the last install. Omitting an earlier `--node` value also changes the node selection.
+A rerun replaces the pod and interrupts running agents if the node selection, an image or the pod template of the recipe changed since the last install. Omitting an earlier `--node` value also changes the node selection.
 
 The sidecar uses the auth key only while it has no valid login. It reads a replaced key when it starts:
 

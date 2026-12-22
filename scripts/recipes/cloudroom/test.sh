@@ -267,8 +267,11 @@ run_core() {
 }
 skills="${TMP}/absent/home/.claude/skills"
 mkdir -p "${skills}/room-cli" "${skills}/cloud-mac"
-echo keep | tee "${skills}/room-cli/SKILL.md" > "${skills}/cloud-mac/SKILL.md"
+echo keep | tee "${skills}/room-cli/SKILL.md" "${TMP}/link-target" > "${skills}/cloud-mac/SKILL.md"
+# A link in place of the temporary file. A FIFO needs the same removal, but would hang this test on a regression.
+ln -s "${TMP}/link-target" "${skills}/cloud-mac/SKILL.md.new"
 run_core absent
+[[ "$(cat "${TMP}/link-target")" == keep ]] || fail "the start script wrote through a link"
 [[ "$(cat "${TMP}/absent/history/previews/setup.json")" == '{"host":null,"socket":"/run/cloudroom/preview.sock","agent_uid":1000,"tunnel":true}' ]] ||
   fail "unexpected preview setup"
 [[ "$(cat "${TMP}/absent/home/.agents/skills/room-cli/SKILL.md")" == "skill --room-cli-skill" ]] || fail "a skill is missing"
@@ -323,7 +326,7 @@ expect_dry_run() {
   expect_writes ""
   [[ "${OUT}" == *"[DRY_RUN]"* ]] || fail "the dry run shows no commands"
   if [[ "${OUT}" == *"is ready"* || "${OUT}" == *"is uninstalled"* ]]; then fail "the dry run reports a result"; fi
-  if grep -Eq '[0-9a-f]{64}' <<< "${OUT}"; then fail "the dry run prints a token"; fi
+  if grep -Eq '[0-9a-f]{64}|CLOUDROOM_TOKEN:' <<< "${OUT}"; then fail "the dry run prints a token"; fi
 }
 reset
 expect_dry_run
@@ -365,6 +368,7 @@ refuse "requires CONFIRM=true" -- --uninstall
 CONFIRM=true expect 0 "kubectl -n cloudroom delete pvc/cloudroom secret/cloudroom-token secret/cloudroom-tailscale" -- --uninstall
 expect_writes "delete --ignore-not-found=true --cascade=foreground deployment/cloudroom -n cloudroom
 delete --ignore-not-found=true networkpolicy/cloudroom configmap/cloudroom-serve -n cloudroom"
+[[ "${OUT}" == *"Cloudroom is uninstalled. The PVC and the Secrets stay"* ]] || fail "the output lacks the uninstall result"
 [[ "${OUT}" == *"kubectl delete namespace cloudroom"* ]] || fail "the output lacks the command that deletes the namespace"
 unset TS_AUTHKEY
 expect 0 "Cloudroom is ready" --
