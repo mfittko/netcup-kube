@@ -68,6 +68,8 @@ update_release() {
     if [[ "${arch}" == arm64 ]]; then file="$6"; fi
     sha="$(checksum "${releases}" "${repo}" "${prefix}${version}" "${file//@/${version}}")"
     replace "s/(${arch}\\) .*${label,,}_sha256=)[0-9a-f]{64}/\\1${sha}/"
+    [[ "${content}" == *"${label,,}_sha256=${sha}"* ]] ||
+      die "Cannot replace ${label,,}_sha256 for ${arch}" "Adapt this script to the format of ${dockerfile}."
   done
   replace "s/^(ARG ${name}_VERSION=).*/\\1${version}/"
 }
@@ -112,7 +114,7 @@ update() {
 # row <label> <old> <new> [<repo> <tag prefix>]
 row() {
   local link=""
-  if [[ $# == 5 && "$2" != "$3" ]]; then link="[Compare](https://github.com/$4/compare/$5$2...$5$3)"; fi
+  if [[ $# == 5 ]]; then link="[Compare](https://github.com/$4/compare/$5$2...$5$3)"; fi
   echo "| $1 | $2 | $3 | ${link} |"
 }
 
@@ -133,7 +135,7 @@ $(row "Base image" "\`$(pin NODE_IMAGE "$1")\`" "\`$(pin NODE_IMAGE "$2")\`")
 1. Review the upstream changes. The checksums prove only that the files match the release page.
 2. Select "Approve workflows to run". CI waits for this approval.
 3. Read the number of high and critical findings in the summary of the \`cloudroom-image\` job. Findings do not fail the job.
-4. Merge this pull request, and continue with the "Upgrade" section of \`scripts/recipes/cloudroom/README.md\`.
+4. Mark this pull request as ready for review, because GitHub does not merge a draft. Then merge it, and continue with the "Upgrade" section of \`scripts/recipes/cloudroom/README.md\`.
 
 The next run overwrites all commits on this branch.
 EOF

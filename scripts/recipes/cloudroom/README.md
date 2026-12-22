@@ -164,7 +164,7 @@ kubectl -n cloudroom scale deployment/cloudroom --replicas=1
 
 The image and its digest change in two pull requests, because the digest exists only after the publish.
 
-1. Review and merge the pull request with the new pins in `Dockerfile.cloudroom`. The CI on `main` then publishes the image. See [Weekly pin update](#weekly-pin-update) and [Manual pin change](#manual-pin-change).
+1. Review the pull request with the new pins in `Dockerfile.cloudroom`. If it is a draft, mark it as ready for review, because GitHub does not merge a draft. Then merge it. The CI on `main` then publishes the image. See [Weekly pin update](#weekly-pin-update) and [Manual pin change](#manual-pin-change).
 2. Read the new digest, and check that the output lists `linux/amd64` and `linux/arm64`:
 
    ```bash

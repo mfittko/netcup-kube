@@ -210,6 +210,14 @@ refuse "Node.js version has the unexpected value" "Check the source"
 for call in repos/davidondrej/cloudroom/releases repos/cli/cli/releases update.py package.json imagetools; do
   STUB_FAIL="${call}" refuse "Cannot read" "Run the update again"
 done
+# A checksum with a changed name in the Dockerfile: the version must not rise without its checksum.
+for name in core gh; do
+  for arch in amd64 arm64; do
+    sed -E "s/(${arch}\) .*${name}_)sha256=/\1checksum=/" "${DATA}/head" > "${DOCKERFILE}"
+    command cp -f "${DOCKERFILE}" "${DATA}/head"
+    refuse "Cannot replace ${name}_sha256 for ${arch}" "Adapt this script"
+  done
+done
 
 # Pull request. A failed run leaves the branch without a pull request, and the next run creates it.
 # A later run replaces the branch and updates the pull request. A pull request from a fork is never updated.
@@ -226,7 +234,8 @@ for text in "| Core | 0.1.99 | 0.1.100 | [Compare](https://github.com/davidondre
   "| \`gh\` | 2.100.0 | 2.101.0 | [Compare](https://github.com/cli/cli/compare/v2.100.0...v2.101.0) |" \
   "| Claude Code | 2.1.200 | 2.1.201 |" "| \`bun\` | 1.4.1 | 1.3.9 |" "| Node.js | 24.1.0 | 24.2.0 |" \
   "| Base image | \`node:24-trixie-slim@sha256:$(repeat 5)\` | \`node:24-trixie-slim@sha256:$(repeat 6)\` |" \
-  "Approve workflows to run" "summary of the \`cloudroom-image\` job" "The next run overwrites all commits on this branch"; do
+  "Approve workflows to run" "summary of the \`cloudroom-image\` job" \
+  "Mark this pull request as ready for review" "The next run overwrites all commits on this branch"; do
   [[ "${body}" == *"${text}"* ]] || fail "the pull request lacks: ${text}"
 done
 
@@ -237,11 +246,6 @@ cmp -s "${DOCKERFILE}" "${DATA}/branch" || fail "a later run did not replace the
 grep -q '^gh pr edit 7 ' "${CALLS}" || fail "a later run did not update the pull request"
 if grep -q '^gh pr create' "${CALLS}"; then fail "a later run created a second pull request"; fi
 [[ "$(cat "${DATA}/body")" == *"| \`bun\` | 1.4.1 | 1.4.2 |"* ]] || fail "the updated pull request has old versions"
-
-# An unchanged gh needs no comparison.
-dockerfile "${new[@]:0:3}" "${old[@]:3}" > "${DOCKERFILE}"
-expect 0 "" propose
-[[ "$(cat "${DATA}/body")" == *"| \`gh\` | 2.100.0 | 2.100.0 |  |"* ]] || fail "a comparison link for an unchanged version"
 
 expect 1 "Usage:" publish
 
