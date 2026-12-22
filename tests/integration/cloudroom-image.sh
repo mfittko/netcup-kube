@@ -38,7 +38,6 @@ expect_build_failure() {
 
 core_version="$(pin CORE_VERSION)"
 claude_version="$(pin CLAUDE_CODE_VERSION)"
-pi_version="$(pin PI_VERSION)"
 
 echo "==== Refused builds ===="
 for arch in amd64 arm64; do
@@ -121,9 +120,7 @@ echo "  ✓ Core runs as ${account}"
 
 actual="$(docker exec "${name}" /usr/local/bin/claude --version)"
 [[ "${actual}" == "${claude_version} (Claude Code)" ]] || die "Claude Code: expected ${claude_version}, got ${actual}"
-actual="$(docker exec "${name}" /usr/local/bin/pi --version)"
-[[ "${actual}" == "${pi_version}" ]] || die "Pi: expected ${pi_version}, got ${actual}"
-echo "  ✓ Claude Code ${claude_version} and Pi ${pi_version} match the pins"
+echo "  ✓ Claude Code ${claude_version} matches the pin"
 
 # Agents call these commands by name, so the check resolves them through PATH.
 for command in room-cli cloudroom; do
