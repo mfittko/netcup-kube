@@ -40,6 +40,7 @@ Available recipes:
   metoro                   Install Metoro eBPF monitoring + OTLP collector
   openclaw                 Install OpenClaw with kernel-level network monitoring
   gha-runners              Install self-hosted GitHub Actions runners (ARC scale set)
+  cloudroom                Install a self-hosted Cloudroom Core with Claude Code (Tailscale access)
 
 Examples:
   netcup-kube install argo-cd --help

@@ -92,6 +92,7 @@ netcup-kube install <recipe> [recipe-options]
 - `metoro` — Install Metoro eBPF monitoring + in-cluster OTLP collector (`METORO_BEARER_TOKEN`; `--client-service` for trace attribution)
 - `openclaw` — Install OpenClaw with mandatory kernel-level network monitoring
 - `gha-runners` — Install self-hosted GitHub Actions runners for one repo (Actions Runner Controller, runner scale set; fixed namespaces, options below)
+- `cloudroom` — Install a self-hosted Cloudroom Core with Claude Code (access through a Tailscale sidecar, options below)
 
 `openclaw` recipe config management:
 - `--config-file <path>` — Supply an OpenClaw JSON/JSON5 template from repo or local path.
@@ -114,9 +115,21 @@ netcup-kube install <recipe> [recipe-options]
 - Dry-run performs live ownership reads and no mutations. Installed-release uninstall previews Helm and cleanup without requiring the still-live RunnerSet to disappear; absent-release uninstall still requires live RunnerSet absence. Tokens travel through environment/file input and Secret stdin, never command arguments or preview output.
 - See `--help` for image, runner count and resource options.
 
+`cloudroom` recipe options:
+- `--namespace <name>` — Namespace to install into (default: `cloudroom`).
+- `--storage <size>` — Size of a new PVC, a whole number with `Mi`, `Gi` or `Ti` (default: `20Gi`; env alternative: `STORAGE`). An existing PVC keeps its size.
+- `--node <name>` — Node for the pod (env alternative: `CLOUDROOM_NODE`; default: the scheduler chooses). The install refuses an unknown node, and a node that differs from the node of the existing PVC.
+- `--ts-authkey-file <path>` — File with the Tailscale auth key (env alternative: `TS_AUTHKEY`). Required when no Tailscale Secret exists. On a rerun, a supplied key replaces the stored key.
+- `--uninstall` — Remove the workload. The PVC, the Secrets and the namespace stay. Requires confirmation (`CONFIRM=true` without a TTY).
+- Flags take precedence over the environment. `--host` is not accepted, because the recipe creates no Service or Ingress.
+- Values with an unaccepted form are refused before any cluster call. All cluster reads come before the first write, and a failed read stops the install.
+- The generated Core token stays the same on a rerun. The token and the auth key travel on stdin, never in command arguments or output.
+- Dry-run performs the live reads and no writes.
+- Prerequisites, limits, backup and upgrade: [scripts/recipes/cloudroom/README.md](../scripts/recipes/cloudroom/README.md).
+
 **Common Options:**
 - `--help`, `-h` — Show recipe-specific help
-- `--host <fqdn>` — Create Traefik Ingress for this host (auto-adds to Caddy domains; not accepted by `gha-runners`)
+- `--host <fqdn>` — Create Traefik Ingress for this host (auto-adds to Caddy domains; not accepted by `gha-runners` and `cloudroom`)
 - `--namespace <name>` — Namespace to install into (recipe-specific default; not accepted by `gha-runners`)
 
 **Environment:**

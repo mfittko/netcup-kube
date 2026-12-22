@@ -1,0 +1,212 @@
+# install.sh replaces the placeholders in double underscores. It writes the Secrets itself, because "kubectl apply"
+# copies its input into an annotation.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cloudroom-serve
+  namespace: "__NAMESPACE__"
+data:
+  # The sidecar replaces ${TS_CERT_DOMAIN}. The address is reachable from the tailnet only.
+  serve.json: |
+    {
+      "TCP": {"443": {"HTTPS": true}},
+      "Web": {"${TS_CERT_DOMAIN}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:9840"}}}}
+    }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudroom
+  namespace: "__NAMESPACE__"
+spec:
+  podSelector:
+    matchLabels:
+      app: cloudroom
+  # No ingress rule: all ingress is denied. The sidecar opens the tailnet connection from inside.
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: cloudroom
+  namespace: "__NAMESPACE__"
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: "__STORAGE__"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudroom
+  namespace: "__NAMESPACE__"
+spec:
+  replicas: 1
+  # Two Core processes must never share the volume.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: cloudroom
+  template:
+    metadata:
+      labels:
+        app: cloudroom
+    spec:
+      nodeSelector: {kubernetes.io/hostname: "__NODE__"}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Creates the subpath directories as the agent account. The kubelet would create them as root.
+        - name: volume
+          image: "__IMAGE_CLOUDROOM__"
+          command: [sh, -c, "umask 077 && cd /data && mkdir -p code home/.claude history cache tmp tailscale"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 50m, memory: 32Mi, ephemeral-storage: 16Mi}
+            limits: {cpu: 500m, memory: 128Mi, ephemeral-storage: 64Mi}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      containers:
+        - name: cloudroom
+          image: "__IMAGE_CLOUDROOM__"
+          # Prepares the tunnel previews like "core/install/previews.py --tunnel" of upstream, then starts Core.
+          # It keeps existing skills. Only cloud-mac is always replaced, as upstream does.
+          command:
+            - /usr/bin/tini
+            - --
+            - sh
+            - -c
+            - |
+              set -eu
+              umask 077
+              previews="$CLOUDROOM_STATE_DIR/previews"
+              mkdir -p "$previews"
+              echo '{"host":null,"socket":"/run/cloudroom/preview.sock","agent_uid":1000,"tunnel":true}' > "$previews/setup.new"
+              mv -f "$previews/setup.new" "$previews/setup.json"
+              for skill in cloud-preview:--preview-skill user-computer:--mac-skill cloud-mac:--mac-skill-stub \
+                cloud-secrets:--secrets-skill room-cli:--room-cli-skill director-scan:--director-scan-skill; do
+                for base in .agents .claude; do
+                  directory="$HOME/$base/skills/${skill%%:*}"
+                  if [ ! -e "$directory/SKILL.md" ] || [ "${skill%%:*}" = cloud-mac ]; then
+                    mkdir -p "$directory"
+                    room-cli "${skill#*:}" > "$directory/SKILL.new"
+                    mv -f "$directory/SKILL.new" "$directory/SKILL.md"
+                  fi
+                done
+              done
+              exec cloudroom
+          env:
+            - name: CLOUDROOM_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: cloudroom-token
+                  key: CLOUDROOM_TOKEN
+            - name: CLOUDROOM_LISTEN
+              value: "127.0.0.1:9840"
+            - name: CLOUDROOM_LOCAL_HISTORY
+              value: "1"
+            - name: CLOUDROOM_STORE
+              value: self-hosted
+            - name: CLOUDROOM_HARNESS
+              value: claude-code
+          # Exec, because Core listens on loopback. No liveness probe: a large history takes minutes to load, and
+          # Core reports 503 when the disk is low. A restart would interrupt all agents.
+          readinessProbe:
+            exec:
+              command:
+                - python3
+                - -Ic
+                - |
+                  import os, urllib.request
+                  urllib.request.urlopen(urllib.request.Request(
+                      "http://127.0.0.1:9840/v1/ready",
+                      headers={"Authorization": "Bearer " + os.environ["CLOUDROOM_TOKEN"]}), timeout=5)
+            periodSeconds: 10
+            timeoutSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 500m, memory: 1Gi, ephemeral-storage: 1Gi}
+            limits: {cpu: "2", memory: 4Gi, ephemeral-storage: 4Gi}
+          # Core requires all paths of "data" on one filesystem.
+          volumeMounts:
+            - {name: data, mountPath: /code, subPath: code}
+            - {name: data, mountPath: /home/cloudroom-agent, subPath: home}
+            - {name: data, mountPath: /var/lib/cloudroom/history, subPath: history}
+            - {name: data, mountPath: /var/cache/cloudroom-agent, subPath: cache}
+            - {name: data, mountPath: /tmp, subPath: tmp}
+            - {name: run, mountPath: /run/cloudroom}
+        - name: tailscale
+          image: "__IMAGE_TAILSCALE__"
+          env:
+            - name: TS_AUTHKEY
+              valueFrom:
+                secretKeyRef:
+                  name: cloudroom-tailscale
+                  key: TS_AUTHKEY
+            # Uses the key only without a login state, so that an expired key does not break a restart.
+            - name: TS_AUTH_ONCE
+              value: "true"
+            - name: TS_HOSTNAME
+              value: cloudroom
+            # If this is unset, the image looks for a service account token and exits.
+            - name: TS_KUBE_SECRET
+              value: ""
+            - name: TS_SERVE_CONFIG
+              value: /etc/cloudroom-serve/serve.json
+            - name: TS_STATE_DIR
+              value: /var/lib/tailscale
+            - name: TS_USERSPACE
+              value: "true"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi, ephemeral-storage: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi, ephemeral-storage: 256Mi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/tailscale, subPath: tailscale}
+            - {name: serve, mountPath: /etc/cloudroom-serve, readOnly: true}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: cloudroom
+        - name: run
+          emptyDir: {}
+        - name: serve
+          configMap:
+            name: cloudroom-serve
