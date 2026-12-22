@@ -39,8 +39,15 @@ RUN apt-get update \
     tini \
   && rm -rf /var/lib/apt/lists/*
 
-RUN npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
-  && npm cache clean --force
+# The agent that the image contains. The published tags name it.
+ARG HARNESS=claude
+
+RUN set -eu; \
+  case "${HARNESS}" in \
+    claude) npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" ;; \
+    *) echo "Unsupported harness: ${HARNESS}" >&2; exit 1 ;; \
+  esac; \
+  npm cache clean --force
 
 COPY --from=core /usr/local/bin/cloudroom /usr/local/lib/cloudroom/cloudroom
 

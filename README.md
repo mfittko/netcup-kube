@@ -34,10 +34,11 @@ Container image (`cloudroom`)
 - Contents: [Cloudroom](https://github.com/davidondrej/cloudroom) Core (commands `room-cli` and `cloudroom`) and Claude Code, at the versions pinned in `Dockerfile.cloudroom`
 - Canonical image reference: `ghcr.io/mfittko/cloudroom` (amd64 and arm64)
 - Published by GitHub Actions workflow: `.github/workflows/publish-cloudroom.yml`, after the image test in CI passes
-- Tags:
-  - `latest` on `main`
-  - Semver tags on `v*` pushes (for example `1.2.3` and `1.2` for `v1.2.3`)
-  - Short-SHA tags (`sha-<shortsha>`)
+- Agent: the build argument `HARNESS` selects it. The default and only supported value is `claude`.
+- Tags (each tag names the agent):
+  - `claude` on `main`
+  - `claude-<version>` on `v*` pushes (for example `claude-1.2.3` for `v1.2.3`)
+  - `claude-sha-<shortsha>` on both
 - Test the image locally: `tests/integration/cloudroom-image.sh` (requires Docker 26+)
 
 Remote bootstrap from Netcup root credentials
