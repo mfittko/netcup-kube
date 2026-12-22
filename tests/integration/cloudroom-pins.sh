@@ -201,6 +201,20 @@ for value in 'npm@1.3.9' 'bun@1.3' 'bun@1.3.9\nRUN id' '1.3.9'; do
   echo "{\"packageManager\": \"${value}\"}" > "${DATA}/package.json"
   refuse "packageManager value of dev-loops has the unexpected value" "Check the source"
 done
+# Data that jq cannot read.
+echo '{"packageManager": ' > "${DATA}/package.json"
+refuse "Cannot parse package.json of mfittko/dev-loops" "Run the update again"
+change core.json '.[2].assets = 1'
+refuse "Cannot parse the files of release core-v0.1.100" "Run the update again"
+echo '{"manifest": ' > "${DATA}/node.json"
+refuse "Cannot parse the digest of node:24-trixie-slim" "Run the update again"
+change node.json '.image["linux/amd64"].config.Env = [1]'
+refuse "Cannot parse the Node.js version of node:24-trixie-slim" "Run the update again"
+# The release filter already rejects bad tags, so only a failure of jq itself reaches the version selection.
+jq="$(command -v jq)"
+stub jq <<< "exec '${jq}' \"\$@\""
+STUB_FAIL="ltrimstr(\$prefix)" refuse "Cannot select the version of Core" "Run the update again"
+command rm -f "${TMP}/bin/jq"
 change node.json '.manifest.digest = "sha256:6"'
 refuse "digest of node:24-trixie-slim has the unexpected value" "Check the source"
 change node.json '.image["linux/amd64"].config.Env = ["NODE_VERSION=24\nRUN id"]'

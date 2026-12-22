@@ -42,7 +42,8 @@ higher() { [[ "$1" != "$2" && "$(printf '%s\n' "$1" "$2" | sort -V | tail -n 1)"
 checksum() {
   local expected actual
   expected="$(jq -r --arg tag "$3" --arg file "$4" \
-    '.[] | select(.tag_name == $tag).assets[] | select(.name == $file).digest' <<< "$1")"
+    '.[] | select(.tag_name == $tag).assets[] | select(.name == $file).digest' <<< "$1")" ||
+    die "Cannot parse the files of release $3 of $2" "${retry}"
   [[ -n "${expected}" ]] || die "Release $3 of $2 has no file $4" "${retry}"
   require "digest of $4" "${expected}" "${digest_pattern}"
   actual="$(curl -fsSL --retry 3 "https://github.com/$2/releases/download/$3/$4" | sha256sum)" ||
@@ -59,7 +60,8 @@ update_release() {
   releases="$(gh api --paginate "repos/${repo}/releases?per_page=100" | jq -s --arg prefix "${prefix}" \
     'add | map(select((.draft or .prerelease | not) and (.tag_name | startswith($prefix))
       and (.published_at | fromdateiso8601) <= now - 7 * 86400))')" || die "Cannot read the releases of ${repo}" "${retry}"
-  version="$(jq -r --arg prefix "${prefix}" '.[].tag_name | ltrimstr($prefix)' <<< "${releases}" | sort -V | tail -n 1)"
+  version="$(jq -r --arg prefix "${prefix}" '.[].tag_name | ltrimstr($prefix)' <<< "${releases}" | sort -V | tail -n 1)" ||
+    die "Cannot select the version of ${label}" "${retry}"
   [[ -n "${version}" ]] || return 0
   require "${label} version" "${version}" "${version_pattern}"
   higher "${version}" "$(pin "${name}_VERSION" "${content}")" || return 0
@@ -95,16 +97,17 @@ update() {
   fi
 
   source="$(raw_file mfittko/dev-loops package.json main)"
-  version="$(jq -r .packageManager <<< "${source}")"
+  version="$(jq -r .packageManager <<< "${source}")" || die "Cannot parse package.json of mfittko/dev-loops" "${retry}"
   require "packageManager value of dev-loops" "${version}" "${version_pattern/^/^bun@}"
   replace "s/^(ARG BUN_VERSION=).*/\\1${version#bun@}/"
 
   image="$(pin NODE_IMAGE "${content}")"
   image="${image%@*}"
   inspect="$(docker buildx imagetools inspect --format '{{json .}}' "${image}")" || die "Cannot read ${image}" "${retry}"
-  digest="$(jq -r .manifest.digest <<< "${inspect}")"
+  digest="$(jq -r .manifest.digest <<< "${inspect}")" || die "Cannot parse the digest of ${image}" "${retry}"
   require "digest of ${image}" "${digest}" "${digest_pattern}"
-  version="$(jq -r '.image["linux/amd64"].config.Env[]? | select(startswith("NODE_VERSION=")) | ltrimstr("NODE_VERSION=")' <<< "${inspect}")"
+  version="$(jq -r '.image["linux/amd64"].config.Env[]? | select(startswith("NODE_VERSION=")) | ltrimstr("NODE_VERSION=")' <<< "${inspect}")" ||
+    die "Cannot parse the Node.js version of ${image}" "${retry}"
   require "Node.js version" "${version}" "${version_pattern}"
   replace "s|^(ARG NODE_IMAGE=).*|\\1${image}@${digest}|; s/^(# Node\\.js ).*/\\1${version}/"
 
