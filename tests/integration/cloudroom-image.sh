@@ -27,28 +27,30 @@ pin() {
   printf '%s' "${value}"
 }
 
-# expect_build_failure <platform> <expected message>; reads the Dockerfile from stdin.
+# expect_build_failure <expected message> <docker build option>...; reads the Dockerfile from stdin.
 expect_build_failure() {
-  local out
-  if out="$(docker build --progress=plain --platform "$1" --target core -f - . 2>&1)"; then
-    die "the build for $1 passed, expected: $2"
+  local out expected="$1"
+  shift
+  if out="$(docker build --progress=plain "$@" -f - . 2>&1)"; then
+    die "the build with '$*' passed, expected: ${expected}"
   fi
-  [[ "${out}" == *"$2"* ]] || die "the build for $1 failed without '$2': ${out}"
+  [[ "${out}" == *"${expected}"* ]] || die "the build with '$*' failed without '${expected}': ${out}"
 }
 
 core_version="$(pin CORE_VERSION)"
 claude_version="$(pin CLAUDE_CODE_VERSION)"
-pi_version="$(pin PI_VERSION)"
 
 echo "==== Refused builds ===="
 for arch in amd64 arm64; do
   # Replaces the pinned SHA-256 of this architecture only.
   sed -E "s/^( *${arch}\) .*sha256=)[0-9a-f]{64}/\1$(printf '0%.0s' {1..64})/" Dockerfile.cloudroom |
-    expect_build_failure "linux/${arch}" "computed checksum did NOT match"
+    expect_build_failure "computed checksum did NOT match" --platform "linux/${arch}" --target core
   echo "  ✓ ${arch}: a wrong SHA-256 fails the build"
 done
-expect_build_failure linux/s390x "Unsupported architecture: s390x" < Dockerfile.cloudroom
+expect_build_failure "Unsupported architecture: s390x" --platform linux/s390x --target core < Dockerfile.cloudroom
 echo "  ✓ an unknown architecture fails the build"
+expect_build_failure "Unsupported harness: unknown" --build-arg HARNESS=unknown < Dockerfile.cloudroom
+echo "  ✓ an unknown harness fails the build"
 
 echo "==== Image ===="
 docker build -t "${image}" -f Dockerfile.cloudroom .
@@ -121,9 +123,7 @@ echo "  ✓ Core runs as ${account}"
 
 actual="$(docker exec "${name}" /usr/local/bin/claude --version)"
 [[ "${actual}" == "${claude_version} (Claude Code)" ]] || die "Claude Code: expected ${claude_version}, got ${actual}"
-actual="$(docker exec "${name}" /usr/local/bin/pi --version)"
-[[ "${actual}" == "${pi_version}" ]] || die "Pi: expected ${pi_version}, got ${actual}"
-echo "  ✓ Claude Code ${claude_version} and Pi ${pi_version} match the pins"
+echo "  ✓ Claude Code ${claude_version} matches the pin"
 
 # Agents call these commands by name, so the check resolves them through PATH.
 for command in room-cli cloudroom; do
