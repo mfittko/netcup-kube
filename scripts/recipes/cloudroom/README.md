@@ -49,9 +49,14 @@ This restart interrupts running agents.
 
 ## Backup
 
-The history directory contains all conversations. Stop Core before you copy it:
+The history directory contains all conversations. This script stops Core, copies the history to `cloudroom-history.tgz` in the current directory and starts Core again. Run the whole block. The script stops at the first error, and it replaces an earlier archive only after the new copy passes the integrity check.
 
 ```bash
+bash << 'BACKUP'
+set -eu
+archive="$(mktemp ./cloudroom-history.tgz.XXXXXX)"
+trap 'rm -f "${archive}"; kubectl -n cloudroom delete pod cloudroom-backup --ignore-not-found' EXIT
+
 kubectl -n cloudroom scale deployment/cloudroom --replicas=0
 kubectl -n cloudroom wait --for=delete pod -l app=cloudroom --timeout=120s
 
@@ -77,10 +82,18 @@ spec:
       persistentVolumeClaim: {claimName: cloudroom}
 EOF
 kubectl -n cloudroom wait --for=condition=Ready pod/cloudroom-backup --timeout=120s
-(umask 077 && kubectl -n cloudroom exec cloudroom-backup -- tar -cz -C /history . > cloudroom-history.tgz)
-gzip -t cloudroom-history.tgz
+kubectl -n cloudroom exec cloudroom-backup -- tar -cz -C /history . > "${archive}"
+gzip -t < "${archive}"
+mv -f "${archive}" cloudroom-history.tgz
 
-kubectl -n cloudroom delete pod cloudroom-backup
+kubectl -n cloudroom scale deployment/cloudroom --replicas=1
+BACKUP
+```
+
+After an error, Core can stay stopped. Fix the cause and run the block again. To start Core without a backup, first check that no Core pod is left, then scale the deployment to 1:
+
+```bash
+kubectl -n cloudroom get pods -l app=cloudroom
 kubectl -n cloudroom scale deployment/cloudroom --replicas=1
 ```
 

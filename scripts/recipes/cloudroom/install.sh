@@ -193,7 +193,7 @@ run k apply -f - <<< "${manifests}"
 
 log "Waiting for Cloudroom to be ready"
 run k -n "${NAMESPACE}" rollout status deployment/cloudroom --timeout=600s ||
-  die "Cloudroom is not ready. A large history can take longer to load. Check the pod, then rerun the install:
+  die "Cloudroom is not ready. A large history can take longer to load, and the Tailscale login can fail, for example with an expired auth key. Check the pod, then rerun the install:
   kubectl -n ${NAMESPACE} describe pod -l app=cloudroom
   kubectl -n ${NAMESPACE} logs deployment/cloudroom --all-containers"
 
@@ -204,7 +204,7 @@ cat << EOF
 Next steps:
   1. Get the tailnet URL:
      kubectl -n ${NAMESPACE} exec deployment/cloudroom -c tailscale -- tailscale --socket=/tmp/tailscaled.sock serve status
-     If it shows no URL, the Tailscale login or the HTTPS setup of the tailnet is incomplete. Read the sidecar log:
+     If it shows no URL, turn on MagicDNS and HTTPS certificates for the tailnet. Read the sidecar log:
      kubectl -n ${NAMESPACE} logs deployment/cloudroom -c tailscale
   2. Sign in to Claude Code:
      kubectl -n ${NAMESPACE} exec -it deployment/cloudroom -c cloudroom -- claude auth login

@@ -74,7 +74,9 @@ spec:
       labels:
         app: cloudroom
     spec:
-      nodeSelector: {kubernetes.io/hostname: "__NODE__"}
+      # Matches the node name that install.sh checks. The hostname label can differ. One line, because install.sh deletes
+      # it when no node is selected.
+      affinity: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchFields: [{key: metadata.name, operator: In, values: ["__NODE__"]}]}]}}}
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -188,11 +190,9 @@ spec:
         - name: tailscale
           image: "__IMAGE_TAILSCALE__"
           env:
+            # A path, because the image passes this value to "tailscale up" as a process argument.
             - name: TS_AUTHKEY
-              valueFrom:
-                secretKeyRef:
-                  name: cloudroom-tailscale
-                  key: TS_AUTHKEY
+              value: file:/etc/cloudroom-auth/TS_AUTHKEY
             # Uses the key only without a login state, so that an expired key does not break a restart.
             - name: TS_AUTH_ONCE
               value: "true"
@@ -207,6 +207,17 @@ spec:
               value: /var/lib/tailscale
             - name: TS_USERSPACE
               value: "true"
+            - name: TS_ENABLE_HEALTH_CHECK
+              value: "true"
+            - name: TS_LOCAL_ADDR_PORT
+              value: "127.0.0.1:9002"
+          # Passes after the login and the Serve setup. If HTTPS is off in the tailnet, it passes without Serve.
+          # Exec, because the endpoint listens on loopback.
+          readinessProbe:
+            exec:
+              command: [wget, -q, -T, "5", -O, /dev/null, "http://127.0.0.1:9002/readyz"]
+            periodSeconds: 10
+            timeoutSeconds: 10
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -217,6 +228,7 @@ spec:
           volumeMounts:
             - {name: data, mountPath: /var/lib/tailscale, subPath: tailscale}
             - {name: serve, mountPath: /etc/cloudroom-serve, readOnly: true}
+            - {name: authkey, mountPath: /etc/cloudroom-auth, readOnly: true}
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -226,3 +238,6 @@ spec:
         - name: serve
           configMap:
             name: cloudroom-serve
+        - name: authkey
+          secret:
+            secretName: cloudroom-tailscale

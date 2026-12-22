@@ -153,6 +153,10 @@ expect_writes() {
 manifest_has() {
   if ! grep -Fq -- "$1" "${STATE}/manifests"; then fail "the manifests lack: $1"; fi
 }
+# The match is on the node name that the installer checks. The hostname label can differ.
+manifest_has_node() {
+  manifest_has "requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchFields: [{key: metadata.name, operator: In, values: [\"$1\"]}]}]}"
+}
 workload="apply configmap-cloudroom-serve
 apply networkpolicy-cloudroom
 apply persistentvolumeclaim-cloudroom
@@ -179,11 +183,11 @@ ${workload}"
 [[ "${OUT}" == *"kubectl -n cloudroom logs deployment/cloudroom -c tailscale"* ]] || fail "the output lacks the sidecar log command"
 grep -Fqx "  TS_AUTHKEY: $(b64 "${AUTHKEY}")" "${STATE}/secret-cloudroom-tailscale" || fail "the auth key is not stored"
 stored_token | base64 -d | grep -Eqx '[0-9a-f]{64}' || fail "the token is not 64 hexadecimal characters"
-if grep -q nodeSelector "${STATE}/manifests"; then fail "a node selector without --node"; fi
+if grep -Eq 'nodeSelector|affinity:' "${STATE}/manifests"; then fail "a node selection without --node"; fi
 
 # Pod security: pod-level settings apply to every container, so no container may override them.
 container() { awk -v name="$1" '/^      [a-zA-Z]/{on=0} /^        - name: /{on=($3==name)} on' "${STATE}/manifests"; }
-[[ "$(sed -n 's/^        - name: //p' "${STATE}/manifests" | tr '\n' ' ')" == "volume cloudroom tailscale data run serve " ]] ||
+[[ "$(sed -n 's/^        - name: //p' "${STATE}/manifests" | tr '\n' ' ')" == "volume cloudroom tailscale data run serve authkey " ]] ||
   fail "unexpected containers or volumes"
 for setting in "automountServiceAccountToken: false" "runAsNonRoot: true" "runAsUser: 1000" "runAsGroup: 1000" "type: RuntimeDefault"; do
   manifest_has "${setting}"
@@ -205,7 +209,14 @@ sidecar="$(container tailscale)"
 [[ "${core}" == *$'name: CLOUDROOM_LISTEN\n              value: "127.0.0.1:9840"'* ]] || fail "Core does not listen on loopback"
 if grep -Eiq 'ts_|tailscale|/data' <<< "${core}"; then fail "Core has Tailscale settings or state"; fi
 [[ "$(grep -c 'name: data' <<< "${core}")" == "$(grep -c 'subPath: ' <<< "${core}")" ]] || fail "Core mounts the whole volume"
-[[ "${sidecar}" == *"name: cloudroom-tailscale"*"key: TS_AUTHKEY"* ]] || fail "the sidecar has no auth key"
+# The image passes TS_AUTHKEY to a process as an argument, so the value must be a path.
+[[ "${sidecar}" == *$'name: TS_AUTHKEY\n              value: file:/etc/cloudroom-auth/TS_AUTHKEY\n'* ]] || fail "TS_AUTHKEY is not a file reference"
+[[ "${sidecar}" == *"{name: authkey, mountPath: /etc/cloudroom-auth, readOnly: true}"* ]] || fail "the sidecar does not mount the auth key"
+[[ "$(grep -c 'name: authkey' "${STATE}/manifests")" == 2 ]] || fail "another container mounts the auth key"
+[[ "$(grep cloudroom-tailscale "${STATE}/manifests")" == "            secretName: cloudroom-tailscale" ]] || fail "unexpected references to the auth key Secret"
+[[ "${sidecar}" == *$'name: TS_ENABLE_HEALTH_CHECK\n              value: "true"'* ]] || fail "the sidecar health check is off"
+[[ "${sidecar}" == *$'name: TS_LOCAL_ADDR_PORT\n              value: "127.0.0.1:9002"'* ]] || fail "the sidecar health check does not listen on loopback"
+[[ "$(grep -A 3 'readinessProbe:' <<< "${sidecar}")" == *'"http://127.0.0.1:9002/readyz"'* ]] || fail "the sidecar has no readiness probe"
 [[ "${sidecar}" == *$'name: TS_KUBE_SECRET\n              value: ""'* ]] || fail "TS_KUBE_SECRET is not an empty string"
 [[ "${sidecar}" == *$'name: TS_AUTH_ONCE\n              value: "true"'* ]] || fail "TS_AUTH_ONCE is not true"
 if grep -Fq "CLOUDROOM_TOKEN" <<< "${sidecar}"; then fail "the sidecar has the token"; fi
@@ -358,7 +369,7 @@ refuse "--node must be" -- --node
 STUB_NAMESPACE=rooms-2 expect 0 "" -- --namespace=rooms-2 --storage=500Mi --node=node-a
 manifest_has 'namespace: "rooms-2"'
 manifest_has 'storage: "500Mi"'
-manifest_has 'nodeSelector: {kubernetes.io/hostname: "node-a"}'
+manifest_has_node node-a
 reset
 STORAGE=30Gi expect 0 "" --
 manifest_has 'storage: "30Gi"'
@@ -367,9 +378,9 @@ manifest_has 'storage: "30Gi"'
 reset
 refuse "Node node-c does not exist" -- --node node-c
 CLOUDROOM_NODE=node-a STUB_SCHEDULED_NODE=node-b expect 0 "" -- --node node-b
-manifest_has 'nodeSelector: {kubernetes.io/hostname: "node-b"}'
+manifest_has_node node-b
 CLOUDROOM_NODE=node-b expect 0 "" --
-manifest_has 'nodeSelector: {kubernetes.io/hostname: "node-b"}'
+manifest_has_node node-b
 CLOUDROOM_NODE=node-a refuse "requires a data migration" --
 
 # Uninstall.
@@ -381,6 +392,39 @@ delete --ignore-not-found=true networkpolicy/cloudroom configmap/cloudroom-serve
 [[ "${OUT}" == *"kubectl delete namespace cloudroom"* ]] || fail "the output lacks the command that deletes the namespace"
 unset TS_AUTHKEY
 expect 0 "Cloudroom is ready" --
+
+# The backup script of the README. A failed step must not reach the copy, and must keep the earlier archive.
+mkdir -p "${TMP}/backup-bin" "${TMP}/backup"
+cat > "${TMP}/backup-bin/kubectl" << 'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${CALLS}"
+case "$*" in
+  *" apply -f -") cat > /dev/null ;;
+  *" exec "*) if [[ "${STUB_FAIL:-}" == truncate ]]; then echo partial; else echo history | gzip; fi ;;
+esac
+[[ -z "${STUB_FAIL:-}" || "$*" != *"${STUB_FAIL}"* ]]
+EOF
+chmod +x "${TMP}/backup-bin/kubectl"
+awk '/^## /{on=($2=="Backup")} on && /^```$/{exit} on && code; on && /^```bash$/{code=1}' "${SCRIPT_DIR}/README.md" > "${TMP}/backup.sh"
+# run_backup <0|1>: runs the script in ${TMP}/backup, which holds an earlier archive.
+run_backup() {
+  local rc=0
+  : > "${CALLS}"
+  echo earlier > "${TMP}/backup/cloudroom-history.tgz"
+  OUT="$(cd "${TMP}/backup" && PATH="${TMP}/backup-bin:${PATH}" bash "${TMP}/backup.sh" 2>&1)" || rc=1
+  [[ "${rc}" == "$1" ]] || fail "the backup script ends with ${rc}, want $1 (failure: ${STUB_FAIL:-none})"
+  [[ "$(ls "${TMP}/backup")" == cloudroom-history.tgz ]] || fail "the backup script leaves a temporary file"
+  grep -Fq "delete pod cloudroom-backup" "${CALLS}" || fail "the backup script leaves its pod"
+}
+run_backup 0
+[[ "$(gzip -dc < "${TMP}/backup/cloudroom-history.tgz")" == history ]] || fail "the backup script does not replace the archive"
+[[ "$(tail -n 2 "${CALLS}")" == *"--replicas=1"* ]] || fail "the backup script does not start Core"
+for failure in "--replicas=0" "wait --for=delete" " exec " truncate; do
+  STUB_FAIL="${failure}" run_backup 1
+  [[ "$(cat "${TMP}/backup/cloudroom-history.tgz")" == earlier ]] || fail "a failed backup destroys the earlier archive: ${failure}"
+  if grep -Fq -- "--replicas=1" "${CALLS}"; then fail "the backup script continues after: ${failure}"; fi
+  if [[ "${failure}" == -* || "${failure}" == wait* ]] && grep -Fq " exec " "${CALLS}"; then fail "a copy while Core can run: ${failure}"; fi
+done
 
 if ((fails > 0)); then
   echo "${fails} check(s) failed"
