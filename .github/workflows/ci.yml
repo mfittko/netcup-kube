@@ -74,3 +74,20 @@ jobs:
       packages: write
     uses: ./.github/workflows/publish-netcup-claw.yml
     secrets: inherit
+
+  cloudroom-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test the cloudroom image (amd64)
+        env:
+          DOCKER_DEFAULT_PLATFORM: linux/amd64
+        run: tests/integration/cloudroom-image.sh
+
+  publish-cloudroom:
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: [integration, cloudroom-image]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/publish-cloudroom.yml
