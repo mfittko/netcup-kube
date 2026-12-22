@@ -33,6 +33,7 @@ ARG CLAUDE_CODE_VERSION=2.1.281
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     ca-certificates \
+    curl \
     git \
     procps \
     python3 \
