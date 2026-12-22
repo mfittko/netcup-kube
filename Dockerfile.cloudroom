@@ -42,9 +42,12 @@ RUN apt-get update \
     ca-certificates \
     curl \
     git \
+    lsof \
     procps \
     python3 \
     tini \
+    unzip \
+    zip \
   && rm -rf /var/lib/apt/lists/*
 
 # The agent that the image contains. The published tags name it.
