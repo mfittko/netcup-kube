@@ -95,7 +95,7 @@ First sign in to Claude Code, as the installer describes. The folder must exist 
    kubectl -n cloudroom exec -it deployment/cloudroom -c cloudroom -- sh -c 'cd /code/my-project && claude && claude remote-control'
    ```
 
-   Claude Code asks whether you trust the folder. Confirm, then enter `/exit`. The second command asks whether to enable Remote Control. Confirm, wait until the server runs, then press Ctrl+C. Claude Code stores both confirmations on the PVC, so they stay when the pod is replaced. A different folder needs its own trust confirmation.
+   Claude Code asks whether you trust the folder. Confirm, then enter `/exit`. The second command asks whether to enable Remote Control. Confirm. If Claude Code asks for the spawn mode for the project, choose `same-dir`. Claude Code saves this answer, and the limits below assume that the sessions share the folder. Wait until the server runs, then press Ctrl+C. Claude Code stores both confirmations on the PVC, so they stay when the pod is replaced. A different folder needs its own trust confirmation.
 
 2. Set the folder in `config/netcup-kube.env`, so that reruns keep it. The path must be absolute and contain only letters, digits, `.`, `_`, `-` and `/`.
 
