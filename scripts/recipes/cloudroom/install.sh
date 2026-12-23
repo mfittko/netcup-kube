@@ -10,7 +10,7 @@ source "${SCRIPTS_DIR}/recipes/lib.sh"
 
 usage() {
   cat << 'EOF'
-Install a self-hosted Cloudroom Core with Claude Code. Access is through Tailscale only.
+Install a self-hosted Cloudroom Core with Claude Code. Access to Core is through Tailscale only.
 
 Usage:
   netcup-kube install cloudroom [--ts-authkey-file <path>] [--node <name>] [--storage <size>] [--namespace <name>]
