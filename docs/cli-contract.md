@@ -121,6 +121,7 @@ netcup-kube install <recipe> [recipe-options]
 - `--node <name>` — Node for the pod (env alternative: `CLOUDROOM_NODE`; default: the scheduler chooses). The install refuses an unknown node, and a node that differs from the node of the existing PVC.
 - `--ts-authkey-file <path>` — File with the Tailscale auth key (env alternative: `TS_AUTHKEY`). Required when no Tailscale Secret exists. On a rerun, a supplied key replaces the stored key.
 - `--uninstall` — Remove the workload. The PVC, the Secrets and the namespace stay. Requires confirmation (`CONFIRM=true` without a TTY).
+- `CLOUDROOM_REMOTE_CONTROL_DIR` (environment only) — Folder in the pod for a Claude Code Remote Control server (default: no server). The value must be an absolute path that contains only letters, digits, `.`, `_`, `-` and `/`. A failure of the server does not stop Core and does not fail the install. Setup: [Remote Control](../scripts/recipes/cloudroom/README.md#remote-control).
 - Flags take precedence over the environment. `--host` is not accepted, because the recipe creates no Service or Ingress.
 - Values with an unaccepted form are refused before any cluster call. All cluster reads come before the first write, and a failed read stops the install.
 - The generated Core token stays the same on a rerun. The token and the auth key travel on stdin, never in command arguments or output.

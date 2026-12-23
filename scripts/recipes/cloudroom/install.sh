@@ -29,6 +29,8 @@ Environment:
   KUBECONFIG                 Kubeconfig to use (default: /etc/rancher/k3s/k3s.yaml, on the node).
   TS_AUTHKEY                 Tailscale auth key, alternative to --ts-authkey-file.
   STORAGE, CLOUDROOM_NODE    Alternatives to --storage and --node. The flags take precedence.
+  CLOUDROOM_REMOTE_CONTROL_DIR
+                             Folder in the pod for a Claude Code Remote Control server (default: no server).
   CONFIRM=true               Confirms --uninstall without a TTY.
 
 See scripts/recipes/cloudroom/README.md for the prerequisites, limits, backup and upgrade.
@@ -38,6 +40,7 @@ EOF
 NAMESPACE="${NAMESPACE_CLOUDROOM}"
 STORAGE="${STORAGE:-${DEFAULT_STORAGE_CLOUDROOM}}"
 NODE="${CLOUDROOM_NODE:-}"
+REMOTE_CONTROL_DIR="${CLOUDROOM_REMOTE_CONTROL_DIR:-}"
 AUTHKEY="$(printf '%s' "${TS_AUTHKEY:-}" | tr -d '[:space:]')"
 AUTHKEY_FILE=""
 UNINSTALL="false"
@@ -104,6 +107,9 @@ done
 require_form --namespace "${NAMESPACE}" '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$' "a lowercase DNS label, for example cloudroom"
 require_form --storage "${STORAGE}" '^[1-9][0-9]*(Mi|Gi|Ti)$' "a whole number with Mi, Gi or Ti, for example 20Gi"
 [[ -z "${NODE}" ]] || require_node_form
+[[ -z "${REMOTE_CONTROL_DIR}" ]] ||
+  require_form CLOUDROOM_REMOTE_CONTROL_DIR "${REMOTE_CONTROL_DIR}" '^/[A-Za-z0-9._/-]*$' \
+    "an absolute path that contains only letters, digits, ., _, - and /, for example /code/my-project"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
   recipe_confirm_or_die "Uninstall Cloudroom from namespace ${NAMESPACE} (the PVC, the Secrets and the namespace stay)"
@@ -186,6 +192,7 @@ if [[ -n "${AUTHKEY}" ]]; then
   fi
 fi
 
+# The path comes last, because it can contain the text of another placeholder.
 manifests="$(
   sed \
     -e "s|__NAMESPACE__|${NAMESPACE}|" \
@@ -194,6 +201,7 @@ manifests="$(
     -e "s|__IMAGE_TAILSCALE__|${IMAGE_TAILSCALE}|" \
     -e "s|__NODE_CIDRS__|${node_cidrs//$'\n'/, }|" \
     -e "${node_edit}" \
+    -e "s|__REMOTE_CONTROL_DIR__|${REMOTE_CONTROL_DIR}|" \
     "${SCRIPT_DIR}/manifests.yaml"
 )"
 run k apply -f - <<< "${manifests}"

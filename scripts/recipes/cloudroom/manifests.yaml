@@ -139,6 +139,17 @@ spec:
                   fi
                 done
               done
+              # The optional Remote Control server. Its failures must not stop Core.
+              if [ -n "$CLOUDROOM_REMOTE_CONTROL_DIR" ]; then
+                (
+                  unset CLOUDROOM_TOKEN
+                  while :; do
+                    (cd "$CLOUDROOM_REMOTE_CONTROL_DIR" && exec claude remote-control --name cloudroom --capacity 3) < /dev/null
+                    echo "WARNING: Remote Control ended. The next start is in 30 seconds." >&2
+                    sleep 30
+                  done
+                ) &
+              fi
               exec cloudroom
           env:
             - name: CLOUDROOM_TOKEN
@@ -154,6 +165,9 @@ spec:
               value: self-hosted
             - name: CLOUDROOM_HARNESS
               value: claude-code
+            # Empty: no Remote Control server.
+            - name: CLOUDROOM_REMOTE_CONTROL_DIR
+              value: "__REMOTE_CONTROL_DIR__"
           # Exec, because Core listens on loopback. No liveness probe: a large history takes minutes to load, and
           # Core reports 503 when the disk is low. A restart would interrupt all agents.
           readinessProbe:
