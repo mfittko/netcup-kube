@@ -149,7 +149,8 @@ Examples:
 
 		// If recipe succeeded and --host/--admin-host were specified, auto-add domain(s) to Caddy
 		domainsToAdd := uniqueNonEmptyStrings([]string{hostArg, adminHostArg})
-		if !isHelpRequest && len(domainsToAdd) > 0 && cfg.Env["DRY_RUN"] != "true" {
+		// Recipes print their usage and exit 0 for the bare word "help" at any option position.
+		if !isHelpRequest && !slices.Contains(recipeArgs, "help") && len(domainsToAdd) > 0 && cfg.Env["DRY_RUN"] != "true" {
 			// Only do this when running locally (not on the server)
 			if _, err := os.Stat("/etc/caddy/Caddyfile"); err != nil {
 				remoteBin := filepath.Join(projectRoot, "bin", "netcup-kube")

@@ -345,7 +345,8 @@ func TestInstallWithEnvFileSkipsEdgeStep(t *testing.T) {
 }
 
 // The working directory and the checkout each hold a default env file. install and the recipe
-// helper must both use the file that install loaded, and print its path.
+// helper must both use the first one, or the file of the checkout when KUBECONFIG or
+// NETCUP_KUBE_CONTEXT is set in the environment, and print its path.
 func TestInstallEdgeStepUsesSelectedFile(t *testing.T) {
 	if _, err := os.Stat("/etc/caddy/Caddyfile"); err == nil {
 		t.Skip("the remote edge step only runs on a local installation")
@@ -361,17 +362,20 @@ func TestInstallEdgeStepUsesSelectedFile(t *testing.T) {
 	for _, tc := range []struct {
 		name, want string // the file of the edge step, "" for no edge step
 		env        []string
-		args       []string
+		args       string
 	}{
-		{"working directory file", own, withoutEnv(env, "KUBECONFIG", "NETCUP_KUBE_CONTEXT"), nil},
-		{"no selected file", checkout, env, nil},
-		{"help", "", env, []string{"--help"}},
+		{"working directory file", own, withoutEnv(env, "KUBECONFIG", "NETCUP_KUBE_CONTEXT"), "--host cd.example.com"},
+		{"no selected file", checkout, env, "--host cd.example.com"},
+		{"help flag", "", env, "--host cd.example.com --help"},
+		// Without PROBE: a recipe prints its usage for the bare word and never calls the helper.
+		{"trailing help", "", withoutEnv(env, "PROBE"), "--host cd.example.com help"},
+		{"leading help", "", withoutEnv(env, "PROBE"), "help --host cd.example.com"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := os.RemoveAll(f.remoteLog); err != nil {
 				t.Fatal(err)
 			}
-			res := runCLI(t, cwd, tc.env, append([]string{"install", "probe", "--host", "cd.example.com"}, tc.args...)...)
+			res := runCLI(t, cwd, tc.env, append([]string{"install", "probe"}, strings.Fields(tc.args)...)...)
 			if res.code != 0 {
 				t.Fatalf("exit %d stderr %q", res.code, res.stderr)
 			}

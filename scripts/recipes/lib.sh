@@ -61,7 +61,8 @@ recipe_maybe_add_edge_http_domain() {
     local project_root
     project_root="$(cd "${SCRIPTS_DIR}/.." && pwd)"
     local netcup_kube_bin="${project_root}/bin/netcup-kube"
-    # `install` names the env file that it loaded, also when that file sets no KUBECONFIG.
+    # `install` names the default env file, also when that file sets no KUBECONFIG. The variable is
+    # empty when KUBECONFIG or NETCUP_KUBE_CONTEXT is set in the environment of `install`.
     local edge_config="${NETCUP_KUBE_CONFIG_SOURCE:-${project_root}/config/netcup-kube.env}"
     log "  The edge step uses ${edge_config}"
 
