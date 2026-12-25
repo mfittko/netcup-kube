@@ -244,7 +244,7 @@ The IP restriction of an app password works for IMAP and SMTP. For JMAP, CalDAV 
 - The administration interface is reachable from the internet. Use a strong password and two-factor authentication for the permanent administrator.
 - All web clients share the proxy address in the view of Stalwart. A sign-in ban or a scan ban of this address blocks all of them, so the guide [exempts it](#exempt-the-proxy-address). Neither ban then protects the web interface.
 - Other pods in the cluster can reach the plain HTTP port 8080.
-- The memory request of 1Gi and the limit of 3Gi are start values. They are not measured.
+- The memory request of 1Gi and the limit of 3Gi are unmeasured start values.
 
 ## Backup
 
@@ -262,7 +262,7 @@ The backup runs daily at 03:00 unless you change the schedule. A finished backup
 
 Test the restore regularly on a computer with Docker. The containers have no network access, so the copy cannot send queued mail or change DNS records. Use the image from `IMAGE_STALWART` in `scripts/recipes/recipes.conf`.
 
-1. Create a directory `restore`, and download one complete backup folder into it with credentials that can read the bucket. The folder name starts with `backup-`, and the folder contains `manifest.json`. Write the key to `restore/backup.key`. The user 2000 in the container must be able to read the files.
+1. Create a directory `restore`. Download the content of one complete backup folder directly into it, so that `restore/manifest.json` exists. The folder name starts with `backup-`. Use credentials that can read the bucket. Write the key to `restore/backup.key`. The user 2000 in the container must be able to read the files.
 2. Restore the backup into a new volume. If the backup is not encrypted, omit `--backup-key-file`:
 
    ```bash
@@ -300,7 +300,7 @@ This block replaces the database in the cluster with the backup in the directory
 
 ```bash
 bash << 'RESTORE'
-set -eu
+set -euo pipefail
 trap 'kubectl -n stalwart delete pod stalwart-restore --ignore-not-found' EXIT
 
 image="$(kubectl -n stalwart get statefulset stalwart -o jsonpath='{.spec.template.spec.containers[0].image}')"

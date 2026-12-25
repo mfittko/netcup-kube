@@ -255,6 +255,12 @@ expect_writes "apply namespace-stalwart
 ${workload}"
 manifest_has 'storage: "20Gi"'
 [[ "$(stored_credential)" == "${credential}" ]] || fail "a rerun changed the credential"
+# An interrupted first install and a deleted claim both leave a Secret without a claim.
+command rm -f "${STATE}/pvc-stalwart"
+STUB_SCHEDULED_NODE=node-a expect 0 "Stalwart is ready" -- "${args[@]}"
+expect_writes "apply namespace-stalwart
+${workload}"
+[[ "$(stored_credential)" == "${credential}" ]] || fail "a rerun without a claim changed the credential"
 command rm -f "${STATE}/secret-stalwart-recovery"
 expect 0 "Stalwart is ready" -- "${args[@]}"
 expect_writes "apply namespace-stalwart
