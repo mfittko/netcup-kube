@@ -289,7 +289,7 @@ expect_dry_run() {
   expect_writes ""
   expect_edge ""
   [[ "${OUT}" == *"[DRY_RUN]"* ]] || fail "the dry run shows no commands"
-  if grep -Eq '[0-9a-f]{64}|is ready|is uninstalled' <<< "${OUT//${image}/}"; then fail "the dry run prints a password or a result"; fi
+  if grep -Eq '[0-9a-f]{64}|STALWART_RECOVERY_ADMIN:|is ready|is uninstalled' <<<"${OUT//${image}/}"; then fail "the dry run prints a password or a result"; fi
 }
 reset
 expect_dry_run "${args[@]}"

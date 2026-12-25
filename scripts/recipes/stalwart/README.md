@@ -79,7 +79,8 @@ Stalwart accepts a web sign-in only at its public HTTPS address. [Recovery mode]
 5. Under Settings, Network, General, set the default hostname to `mail.test.example.com` and the default domain to the new domain.
 6. Under Management, Directory, Accounts, create the permanent administrator. Set the role to `Admin`, and add a long random password under Credentials. Use this account only for administration.
 7. Set up [console logging](#console-logging).
-8. End recovery mode. When the server is ready again, rerun the install to restore the Ingress:
+8. [Exempt the proxy address](#exempt-the-proxy-address). Do this before the server is public, because one request of a scanner can block the web interface for everybody.
+9. End recovery mode. When the server is ready again, rerun the install to restore the Ingress:
 
    ```bash
    kubectl -n stalwart set env statefulset/stalwart STALWART_RECOVERY_MODE=0
@@ -87,9 +88,8 @@ Stalwart accepts a web sign-in only at its public HTTPS address. [Recovery mode]
    netcup-kube install stalwart --node node-1 --host mail.test.example.com
    ```
 
-9. Sign in at `https://mail.test.example.com/admin` with the full address of the permanent administrator. Turn on two-factor authentication at `https://mail.test.example.com/account`, under Credentials, Password.
-10. [Remove the recovery administrator](#remove-the-recovery-administrator).
-11. [Exempt the proxy address](#exempt-the-proxy-address).
+10. Sign in at `https://mail.test.example.com/admin` with the full address of the permanent administrator. Turn on two-factor authentication at `https://mail.test.example.com/account`, under Credentials, Password.
+11. [Remove the recovery administrator](#remove-the-recovery-administrator).
 
 ### Remove the recovery administrator
 
@@ -102,7 +102,7 @@ kubectl -n stalwart rollout restart statefulset/stalwart
 
 A rerun of the install does not create the Secret again while the PVC exists.
 
-If no administrator can sign in later, create a new credential. Then follow "First sign-in" from step 1 to step 3, repair the account, and continue with step 8:
+If no administrator can sign in later, create a new credential. Then follow "First sign-in" from step 1 to step 3, repair the account, and continue with step 9:
 
 ```bash
 printf 'admin:%s' "$(openssl rand -hex 32)" |
@@ -121,7 +121,7 @@ The events that show the client address of each connection (`smtp.connection-sta
 
 ### Exempt the proxy address
 
-Web requests pass Caddy and Traefik. With the default settings, Stalwart sees the address of Traefik for all web clients. Stalwart [bans an address](https://stalw.art/docs/server/auto-ban/) after repeated failed sign-ins, so one client could block everybody.
+Web requests pass Caddy and Traefik. With the default settings, Stalwart sees the address of Traefik for all web clients. Stalwart [bans an address](https://stalw.art/docs/server/auto-ban/) permanently after repeated failed sign-ins, or after one request for a path that matches `scanBanPaths`, for example `*.php*`. One client could therefore block everybody. Recovery mode enforces no bans.
 
 1. Read the pod networks of the nodes:
 
@@ -130,7 +130,7 @@ Web requests pass Caddy and Traefik. With the default settings, Stalwart sees th
    ```
 
 2. Under Settings, Security, Allowed IPs, add each network.
-3. Run the action "ReloadSettings" under Management, Actions.
+3. During the first sign-in, continue with the next step, because the restart applies the list. At any other time, run the action "ReloadSettings" under Management, Actions.
 
 Addresses in this list also have no request limit. Web sign-ins therefore have no protection against password guessing, and every account needs a strong password. Bans continue to work for the mail ports, where Stalwart sees the client address.
 
@@ -146,22 +146,22 @@ Stalwart stores the key, and the key can change DNS records. Treat the server an
 
 1. Under Settings, Network, DNS, DNS Providers, create a provider of the type `Netcup` with the API key.
 2. Under Settings, Network, Services, remove `pop3` and `managesieve`, because the recipe does not open their ports. The records then do not announce them.
-3. Create an ACME provider as described in [Certificates](#certificates).
-4. Open the domain. Set the DNS management to `Automatic`, select the provider, and set `origin` to the zone, for example `example.com`. Keep the DKIM management at `Automatic`.
-5. Select the record types in `publishRecords`:
+3. Create an ACME provider as described in step 1 of [Certificates](#certificates).
+4. Open the domain. Set the DNS management to `Automatic`, select the provider, and set `origin` to the zone, for example `example.com`. Keep the DKIM management at `Automatic`. Do not save yet. The save publishes every type in `publishRecords`, and the default set contains all types of the next table.
+5. Select the record types in `publishRecords`, and then save the domain:
 
    | Record types | Test subdomain | Domain that still receives mail elsewhere |
    |---|---|---|
-   | `dkim`, `tlsRpt` | yes | yes |
+   | `dkim` | yes | yes |
    | `srv` | yes | no, while clients use the other server |
-   | `mx`, `spf`, `dmarc` | yes | no |
+   | `mx`, `spf`, `dmarc`, `tlsRpt` | yes | no |
    | `mtaSts` | no | no |
    | `autoConfig`, `autoConfigLegacy`, `autoDiscover` | no | no |
    | `caa` | no | no |
 
 6. Create an account or an alias `postmaster`. It receives the DMARC and TLS reports.
 
-Stalwart replaces existing `MX`, `SRV` and SPF records of the domain. `mtaSts` and the autoconfiguration types point further host names to the server, and the edge proxy serves only the one from `--host`. A `caa` record allows only the ACME account of Stalwart, so Caddy could not renew its certificate for the same host name.
+For the selected types, Stalwart replaces the existing `MX`, `SRV` and SPF records of the domain, and the TXT records for DMARC at `_dmarc` and for TLS-RPT at `_smtp._tls`. If you remove a type later, its records stay in the zone. `mtaSts` and the autoconfiguration types point further host names to the server, and the edge proxy serves only the one from `--host`. A `caa` record allows only the ACME account of Stalwart, so Caddy could not renew its certificate for the same host name.
 
 The records have these values:
 
@@ -172,7 +172,7 @@ The records have these values:
 | DKIM | One key each for Ed25519 and RSA. Stalwart rotates them with automatic DNS management. |
 | DMARC | `v=DMARC1; p=reject` with the report address `postmaster` |
 
-When you move a domain to Stalwart later, add `mx`, `spf` and `dmarc` together. SPF allows the hosts of the MX record, so SPF without MX makes your own mail fail.
+When you move a domain to Stalwart later, add `mx`, `spf`, `dmarc` and `tlsRpt` together. SPF allows the hosts of the MX record, so SPF without MX makes your own mail fail.
 
 Check the records with a public resolver. The menu of the domain shows the DKIM selectors under View Zone File:
 
@@ -202,14 +202,14 @@ Failed orders are under Management, Tasks. If a DNS record appears too late, inc
 
 A new sending address can have a poor reputation, and receivers can treat its mail as spam. An outbound relay reduces this risk.
 
-1. Under Settings, MTA, Outbound, Routes, create a route of the type `Relay` with the name `smarthost`. Set the host, the port, the user name and the password of the relay.
+1. Under Settings, MTA, Outbound, Routes, create a route of the type `Relay` with the name `smarthost`. Set the host, the port, the user name and the password of the relay. For port 465, turn on `implicitTls`. For port 587, leave it off, because the connection uses STARTTLS.
 2. Under Settings, MTA, Outbound, Strategy, set the route expression. Keep the first rule, so that local mail stays local:
 
    ```json
    {"match": {"0": {"if": "is_local_domain(rcpt_domain)", "then": "'local'"}}, "else": "'smarthost'"}
    ```
 
-3. Remove `spf` from `publishRecords`, and publish an SPF record that contains the relay yourself. A domain can have only one SPF record.
+3. Remove `spf` from `publishRecords`. The existing SPF record stays in the zone. Replace it with one that contains the relay, for example `v=spf1 mx include:spf.relay.example.com -all`. Do not add a second record, because a domain can have only one SPF record.
 4. Run the action "ReloadSettings".
 
 ## Clients
@@ -240,6 +240,7 @@ The IP restriction of an app password works for IMAP and SMTP. For JMAP, CalDAV 
 - Mail delivery stops while the node is down. Sending servers normally retry for some days.
 - A cluster administrator can read all mailboxes.
 - The administration interface is reachable from the internet. Use a strong password and two-factor authentication for the permanent administrator.
+- All web clients share the proxy address in the view of Stalwart. A sign-in ban or a scan ban of this address blocks all of them, so the guide [exempts it](#exempt-the-proxy-address). Neither ban then protects the web interface.
 - Other pods in the cluster can reach the plain HTTP port 8080.
 - The memory request of 1Gi and the limit of 3Gi are start values. They are not measured.
 
