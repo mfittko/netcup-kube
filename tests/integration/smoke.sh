@@ -106,6 +106,9 @@ bash scripts/recipes/gha-runners/test.sh
 # cloudroom manifests, secret handling, recovery and refusals (stub kubectl).
 bash scripts/recipes/cloudroom/test.sh
 
+# stalwart manifests, secret handling, edge proxy call and refusals (stub kubectl and netcup-kube).
+bash scripts/recipes/stalwart/test.sh
+
 # cloudroom image pins: version selection, refusals and the pull request (stub gh, git, curl and docker).
 bash tests/integration/cloudroom-pins.sh
 

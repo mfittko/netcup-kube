@@ -50,6 +50,7 @@ NAMESPACE=prod-db STORAGE=50Gi netcup-kube install postgres
 - **openclaw**: OpenClaw agent with mandatory kernel-level network monitoring
 - **gha-runners**: Self-hosted GitHub Actions runners for one repository (Actions Runner Controller in scale set mode, image pre-pull, token from `--token-file` or `GITHUB_PAT`; fixed namespaces `arc-systems` and `arc-runners`, no `--namespace` or `--host`)
 - **cloudroom**: Self-hosted Cloudroom Core with Claude Code for one trusted user (access through a Tailscale sidecar, no `--host`; see [cloudroom/README.md](cloudroom/README.md))
+- **stalwart**: Stalwart server for mail, calendars and contacts (`--node` and `--host` are required, or set `STALWART_NODE` and `STALWART_HOST`; opens the ports 25, 465 and 993 on the node; see [stalwart/README.md](stalwart/README.md))
 
 ## Usage
 

@@ -1,0 +1,129 @@
+# install.sh replaces the placeholders in double underscores. It writes the Secret itself, because "kubectl apply"
+# copies its input into an annotation.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: stalwart
+  namespace: "__NAMESPACE__"
+data:
+  # Without this file, the server starts its setup wizard. All other settings are in the database.
+  config.json: |
+    {"@type": "RocksDb", "path": "/var/lib/stalwart"}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: stalwart
+  namespace: "__NAMESPACE__"
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: "__STORAGE__"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: stalwart
+  namespace: "__NAMESPACE__"
+spec:
+  selector:
+    app: stalwart
+  ports:
+    - {port: 8080, targetPort: 8080}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: stalwart
+  namespace: "__NAMESPACE__"
+spec:
+  serviceName: stalwart
+  replicas: 1
+  selector:
+    matchLabels:
+      app: stalwart
+  template:
+    metadata:
+      labels:
+        app: stalwart
+    spec:
+      # Matches the node name that install.sh checks. The hostname label can differ.
+      affinity: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchFields: [{key: metadata.name, operator: In, values: ["__NODE__"]}]}]}}}
+      automountServiceAccountToken: false
+      # The server reads STALWART_* variables, and Kubernetes would add variables with this prefix for the Service.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 2000
+        runAsGroup: 2000
+        fsGroup: 2000
+        seccompProfile:
+          type: RuntimeDefault
+        # Without privilege escalation, the kernel ignores the file capability of the binary when it binds port 25.
+        sysctls:
+          - {name: net.ipv4.ip_unprivileged_port_start, value: "0"}
+      containers:
+        - name: stalwart
+          image: "__IMAGE_STALWART__"
+          env:
+            - name: STALWART_PUBLIC_URL
+              value: "https://__HOST__"
+            # The guide sets this to 1 for the first sign-in. A rerun of the install ends the recovery mode.
+            - name: STALWART_RECOVERY_MODE
+              value: "0"
+            - name: STALWART_RECOVERY_ADMIN
+              valueFrom:
+                secretKeyRef:
+                  name: stalwart-recovery
+                  key: STALWART_RECOVERY_ADMIN
+                  optional: true
+          # Port 8080 has no host port: it is plain HTTP for the Ingress.
+          ports:
+            - {containerPort: 25, hostPort: 25}
+            - {containerPort: 465, hostPort: 465}
+            - {containerPort: 993, hostPort: 993}
+            - {containerPort: 8080}
+          # No liveness probe: a restart during a long database recovery would start the recovery again.
+          readinessProbe:
+            httpGet:
+              path: /healthz/ready
+              port: 8080
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            # The binary has this file capability and does not start without it.
+            capabilities:
+              drop: ["ALL"]
+              add: ["NET_BIND_SERVICE"]
+          resources:
+            requests: {memory: 1Gi}
+            limits: {memory: 3Gi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/stalwart}
+            - {name: config, mountPath: /etc/stalwart, readOnly: true}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: stalwart
+        - name: config
+          configMap:
+            name: stalwart
+---
+# The edge proxy ends TLS and forwards plain HTTP to Traefik.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: stalwart
+  namespace: "__NAMESPACE__"
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: "__HOST__"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: stalwart, port: {number: 8080}}}
