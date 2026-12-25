@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -35,7 +36,8 @@ func WithoutTarget(environ []string, keepEdge bool) []string {
 // KUBECONFIG becomes a private file followed by the source kubeconfig. kubectl and helm take a
 // context or cluster entry from the first file that holds it, so the private file fixes the
 // context, the server and the CA for the whole run. The sign-in data stays in the source file.
-// Interrupt signals are forwarded to cmd, and the private file is removed after cmd ends.
+// Interrupt signals are forwarded to cmd. The private file is removed after cmd ends and, when a
+// signal was forwarded, after every descendant of cmd ends.
 func (r Resolver) Run(sel Selection, cmd *exec.Cmd) error {
 	sigs := make(chan os.Signal, 8)
 	for _, s := range interruptSignals {
@@ -43,7 +45,6 @@ func (r Resolver) Run(sel Selection, cmd *exec.Cmd) error {
 			signal.Notify(sigs, s)
 		}
 	}
-	defer close(sigs)
 	defer signal.Stop(sigs)
 
 	t, err := r.Resolve(sel, false)
@@ -79,15 +80,35 @@ func (r Resolver) Run(sel Selection, cmd *exec.Cmd) error {
 		return fmt.Errorf("interrupted by signal: %s", s)
 	default:
 	}
-	if err := cmd.Start(); err != nil {
+	// Every descendant of cmd inherits the write end, so EOF means that none is left. It becomes
+	// descriptor 4, because is_tty in common.sh closes descriptor 3.
+	alive, inherited, err := os.Pipe()
+	if err != nil {
 		return err
 	}
-	go func() {
-		for s := range sigs {
+	defer func() { _ = alive.Close() }()
+	cmd.ExtraFiles = []*os.File{nil, inherited}
+	err = cmd.Start()
+	_ = inherited.Close()
+	if err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	for signaled := false; ; {
+		select {
+		case s := <-sigs:
+			signaled = true
 			_ = cmd.Process.Signal(s)
+		case err := <-done:
+			// After a signal, a descendant may still start kubectl and must find the private file.
+			if signaled || len(sigs) > 0 {
+				fmt.Fprintln(os.Stderr, "install is waiting for the remaining processes of the recipe")
+				_, _ = io.Copy(io.Discard, alive)
+			}
+			return err
 		}
-	}()
-	return cmd.Wait()
+	}
 }
 
 // reachable dials an API server on a loopback address, where a closed SSH tunnel is the usual

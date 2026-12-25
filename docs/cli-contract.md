@@ -139,7 +139,7 @@ netcup-kube install <recipe> [recipe-options]
 - `--env-file <file>` selects the deployment. It is accepted before `install`, before the recipe name and after it. Conflicting values refuse.
 - `install` resolves the target once, with the rules of `netcup-kube target` below. A failed resolution, `KUBE_TRANSPORT=ssh` and an unreachable API server on a loopback address refuse before the recipe starts.
 - `install` never copies a kubeconfig and never starts a tunnel. Run `scp <user>@<host>:/etc/rancher/k3s/k3s.yaml <file>` and `netcup-kube ssh tunnel start --env-file <file>` yourself.
-- The recipe gets `KUBECONFIG=<private file>:<source kubeconfig>`. The private file (mode 0600) fixes the context, the namespace, the server and the CA for the whole run. It holds no user entry, and a `proxy-url` with userinfo refuses. It is removed after success, failure and `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGQUIT`; these signals are forwarded to the recipe.
+- The recipe gets `KUBECONFIG=<private file>:<source kubeconfig>`. The private file (mode 0600) fixes the context, the namespace, the server and the CA for the whole run. It holds no user entry, and a `proxy-url` with userinfo refuses. It is removed after success, failure and `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGQUIT`; these signals are forwarded to the recipe. After a forwarded signal, `install` prints a message, waits without a time limit until every remaining process of the recipe has ended, and then removes the file.
 - The variables of "Ambient isolation" below are removed from the recipe environment, also when the env file sets them. Without `--env-file`, the recipe keeps `EDGE_*` and `CADDY_*`. `KUBERC` is controlled as described under "Kubectl calls".
 - The exit code of the recipe is kept. A recipe that a signal ends gives 128 plus the signal number.
 - `--host` and `--admin-host` refuse together with `--env-file`, because the edge proxy step changes the default server. Use `netcup-kube remote --config <file> install <recipe> --host <fqdn>`.
@@ -208,7 +208,7 @@ netcup-kube remote install [--no-tty] [--env-file <path>] [--branch <name>] [--r
 - Runs the `netcup-kube install` command on the remote management node
 - Same options as `run` command. `--host`, `--user` and `--config` before the recipe name select the server; `--host` after the recipe name is a recipe option.
 - `--dry-run` and `--dry-run-write-files` before the recipe name are passed on to the remote `install`. Any other flag there refuses.
-- `--env-file` after the recipe name is a path on the server. It also needs `--config` or `--host`.
+- `--env-file` after the recipe name is a path on the server. `--env-file` and `--config` after the recipe name refuse without `--config` or `--host` before it.
 - An uploaded env file that sets `KUBECONFIG` selects a kubeconfig path on the server. Use a file without `KUBECONFIG` for the upload.
 - Supports all recipe names and options
 

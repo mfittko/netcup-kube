@@ -9,8 +9,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 )
 
@@ -240,6 +242,38 @@ func TestInstallExitCodes(t *testing.T) {
 	}
 }
 
+// Only install gets the signal. A child outlives the recipe and calls kubectl after the time at
+// which install would have ended. Closing descriptor 3 stands for is_tty in common.sh.
+func TestInstallKeepsPrivateFileForChildAfterSignal(t *testing.T) {
+	f := newInstallFixture(t)
+	probe := `exec 3>&-; trap "exit 9" TERM
+( i=0; while kill -0 $$ 2> /dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; sleep 0.5; kubectl get late ) &
+kill -TERM $PPID; wait`
+	res := runCLI(t, f.cwd, append(f.env, "PROBE="+probe), "install", "probe", "--env-file", f.bEnv)
+	if res.code != 9 || !strings.Contains(res.stderr, "waiting for the remaining processes of the recipe") {
+		t.Fatalf("exit %d stderr %q", res.code, res.stderr)
+	}
+	if !strings.Contains(readFile(t, f.calls), "kubectl\tget late\t") {
+		t.Fatal("the child did not call kubectl")
+	}
+	f.assertCalls(t, "kubectl")
+}
+
+func TestInstallDoesNotWaitForChildAfterNormalExit(t *testing.T) {
+	f := newInstallFixture(t)
+	probe := `sleep 30 > /dev/null 2>&1 & echo "$!"`
+	res := runCLI(t, f.cwd, append(f.env, "PROBE="+probe), "install", "probe", "--env-file", f.bEnv)
+	pid, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(res.stdout, "args:")))
+	if err != nil {
+		t.Fatalf("stdout %q stderr %q", res.stdout, res.stderr)
+	}
+	// The kill succeeds only while the child still runs, so install returned before its end.
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil || res.code != 0 || res.stderr != "" {
+		t.Fatalf("child: %v, exit %d stderr %q", err, res.code, res.stderr)
+	}
+	f.assertCalls(t, "kubectl")
+}
+
 // The recipe inherits an ignored SIGHUP, so a hangup must not end it.
 func TestInstallKeepsIgnoredHangup(t *testing.T) {
 	f := newInstallFixture(t)
@@ -324,6 +358,7 @@ func TestRemoteSelectsServer(t *testing.T) {
 		{[]string{"remote", "--host=", "--config", f.bEnv, "git"}, ""},
 		{[]string{"remote", "install", "redis", "--env-file", f.bEnv}, ""},
 		{[]string{"remote", "install", "redis", "--env-file=" + f.bEnv}, ""},
+		{[]string{"remote", "install", "redis", "--config", f.bEnv}, ""},
 		{[]string{"remote", "--pubkey", "k", "--config", f.bEnv, "install", "redis"}, ""},
 		{[]string{"--dry-run", "remote", "--config", f.bEnv, "install", "redis"}, "b-user@b-mgmt.example"},
 		{[]string{"remote", "install", "--dry-run-write-files", "--host", "b-host.example", "redis"}, "a-user@b-host.example"},

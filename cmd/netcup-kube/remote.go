@@ -324,8 +324,9 @@ Examples:
 			return cmd.Help()
 		}
 		for _, arg := range recipeArgs {
-			if name, _, _ := strings.Cut(arg, "="); name == "--env-file" && remoteConfigPath == "" && remoteHost == "" {
-				return errEnvFileServer
+			name, _, _ := strings.Cut(arg, "=")
+			if (name == "--env-file" || name == "--config") && remoteConfigPath == "" && remoteHost == "" {
+				return fmt.Errorf("%s after the recipe name does not select the server of 'remote'; add --config <file> or --host <host> before it", name)
 			}
 		}
 
