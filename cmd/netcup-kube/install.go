@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -102,14 +103,10 @@ Examples:
 			return fmt.Errorf("failed to make recipe script executable: %w", err)
 		}
 
-		// Check if this is a help request - if so, skip the target selection
-		isHelpRequest := false
-		for _, arg := range recipeArgs {
-			if arg == "-h" || arg == "--help" || arg == "help" {
-				isHelpRequest = true
-				break
-			}
-		}
+		// Check if this is a help request - if so, skip the target selection. After the first
+		// argument, the bare word "help" can be an option value.
+		isHelpRequest := slices.Contains(recipeArgs, "-h") || slices.Contains(recipeArgs, "--help") ||
+			len(recipeArgs) > 0 && recipeArgs[0] == "help"
 
 		// Parse --host flag for automatic domain management
 		hostArg, adminHostArg := parseRecipeHostArgs(recipeArgs)
@@ -127,7 +124,7 @@ Examples:
 
 		var bound *target.Target
 		if isHelpRequest {
-			// "help" can also be an option value, so the recipe must not find any cluster. The edge
+			// "--help" can also be an option value, so the recipe must not find any cluster. The edge
 			// step of lib.sh does nothing with this KUBECONFIG.
 			recipeCmd.Env = append(target.WithoutTarget(recipeCmd.Env, selected == ""), "KUBECONFIG="+os.DevNull, "NETCUP_KUBE_CONFIG_SOURCE=")
 			err = recipeCmd.Run()
@@ -182,9 +179,8 @@ Examples:
 					edgeConfig := filepath.Join(projectRoot, "config", "netcup-kube.env")
 					if bound.ConfigSource != nil {
 						edgeConfig = *bound.ConfigSource
-					} else {
-						fmt.Printf("\nNo env file selected the cluster; the edge step uses %s\n", edgeConfig)
 					}
+					fmt.Printf("\nThe edge step uses %s\n", edgeConfig)
 
 					for _, domain := range domainsToAdd {
 						fmt.Printf("\nAdding %s to Caddy edge-http domains...\n", domain)

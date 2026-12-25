@@ -61,12 +61,9 @@ recipe_maybe_add_edge_http_domain() {
     local project_root
     project_root="$(cd "${SCRIPTS_DIR}/.." && pwd)"
     local netcup_kube_bin="${project_root}/bin/netcup-kube"
-    # `install` names the env file that selected the cluster.
-    local edge_config="${NETCUP_KUBE_CONFIG_SOURCE:-}"
-    if [[ -z "${edge_config}" ]]; then
-      edge_config="${project_root}/config/netcup-kube.env"
-      log "  No env file selected the cluster; the edge step uses ${edge_config}"
-    fi
+    # `install` names the env file that it loaded, also when that file sets no KUBECONFIG.
+    local edge_config="${NETCUP_KUBE_CONFIG_SOURCE:-${project_root}/config/netcup-kube.env}"
+    log "  The edge step uses ${edge_config}"
 
     if [[ -x "${netcup_kube_bin}" ]]; then
       log "  Appending ${host} to Caddy edge-http domains on management node (remote run)."

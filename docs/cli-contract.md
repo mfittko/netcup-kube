@@ -145,8 +145,8 @@ netcup-kube install <recipe> [recipe-options]
 - `--host` and `--admin-host` refuse together with `--env-file`, because the edge proxy step changes the default server. Use `netcup-kube remote --config <file> install <recipe> --host <fqdn>`. A host from the recipe environment, for example `OPENCLAW_HOST`, is accepted with `--env-file`. The recipe then changes no edge proxy and prints the command to run: `netcup-kube remote --config <file> run -- dns --type edge-http --add-domains <fqdn>`.
 - A recipe script that is started directly uses `KUBECONFIG`, else `/etc/rancher/k3s/k3s.yaml`, for `kubectl` and `helm`. It ignores `HELM_KUBE*` and `HELM_NAMESPACE`.
 - If `--host` is specified and recipe succeeds:
-  - Auto-adds domain to Caddy edge-http domains (when running locally, not on server; never for a help request)
-  - The server comes from the env file that selected the cluster. `install` passes its path to the recipe as `NETCUP_KUBE_CONFIG_SOURCE`. If no env file selected the cluster, the variable is empty, and the step uses `config/netcup-kube.env` of the checkout and prints its path.
+  - Auto-adds domain to Caddy edge-http domains (when running locally, not on server; never for a help request: `-h` or `--help` at any position, or `help` as the first recipe argument)
+  - The server comes from the env file that `install` loaded, also when that file sets no `KUBECONFIG`. `install` passes its path to the recipe as `NETCUP_KUBE_CONFIG_SOURCE`. If `install` loaded no env file, the variable is empty, and the step uses `config/netcup-kube.env` of the checkout. The step always prints the path.
 
 ---
 

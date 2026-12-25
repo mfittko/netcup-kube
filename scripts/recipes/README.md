@@ -60,7 +60,7 @@ Install recipes using the dispatcher:
 netcup-kube install kube-prometheus-stack
 
 # Install remotely
-netcup-kube install --host mfittko.com kube-prometheus-stack
+netcup-kube remote --host kube.example.com install kube-prometheus-stack
 
 # With custom options
 STORAGE=20Gi netcup-kube install redis

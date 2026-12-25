@@ -309,7 +309,7 @@ func (r Resolver) Resolve(sel Selection, check bool) (*Target, error) {
 
 	// One signal context covers every kubectl call, so an interrupt kills the running call and
 	// the deferred projection cleanup still runs.
-	ctx, stop := signal.NotifyContext(context.Background(), interruptSignals...)
+	ctx, stop := signal.NotifyContext(context.Background(), interruptSignals()...)
 	defer stop()
 	toolEnv, cleanup, err := r.kubectlEnv(ctx, env)
 	if err != nil {

@@ -43,11 +43,7 @@ func WithoutTarget(environ []string, keepEdge bool) []string {
 // signal was forwarded, after every descendant of cmd ends.
 func (r Resolver) Run(sel Selection, cmd *exec.Cmd) (*Target, error) {
 	sigs := make(chan os.Signal, 8)
-	for _, s := range interruptSignals {
-		if !signal.Ignored(s) { // keep nohup working
-			signal.Notify(sigs, s)
-		}
-	}
+	signal.Notify(sigs, interruptSignals()...)
 	defer signal.Stop(sigs)
 
 	t, err := r.Resolve(sel, false)
@@ -69,9 +65,9 @@ func (r Resolver) Run(sel Selection, cmd *exec.Cmd) (*Target, error) {
 	defer func() { _ = os.Remove(private) }()
 
 	r.Environ = WithoutTarget(cmd.Env, sel.EnvFile == "")
-	ctx, stop := signal.NotifyContext(context.Background(), interruptSignals...)
+	ctx, stop := signal.NotifyContext(context.Background(), interruptSignals()...)
 	env, cleanup, err := r.kubectlEnv(ctx, envMap(r.Environ))
-	stop() // before Start, so that cmd inherits an ignored SIGHUP
+	stop()
 	if err != nil {
 		return t, err
 	}

@@ -20,6 +20,8 @@ import (
 // setting it can see and the private kubeconfig, and answers the reads of the resolver and gha-runners.
 const stubTool = `#!/bin/sh
 tool=${0##*/}
+case "$HANGUP$1" in 1config | 1kuberc) kill -HUP $PPID; sleep 0.2 ;; esac
+if [ "$1" = kuberc ]; then echo '{"apiVersion":"kubectl.config.k8s.io/v1beta1","kind":"Preference"}'; exit; fi
 if [ "$tool $1" = "kubectl config" ]; then
   while [ "$1" != --kubeconfig ]; do shift; done
   exec cat "$2"
@@ -262,9 +264,6 @@ kill -TERM $PPID; wait`
 // In a pipeline, Ctrl-C can end the reader of stderr before install writes its wait message.
 func TestInstallCleansUpWhenStderrIsClosed(t *testing.T) {
 	f := newInstallFixture(t)
-	writeFile(t, filepath.Join(filepath.Dir(f.cwd), "bin", "kubectl"), strings.Replace(stubTool, "\n", `
-if [ "$1" = kuberc ]; then echo '{"apiVersion":"kubectl.config.k8s.io/v1beta1","kind":"Preference"}'; exit; fi
-`, 1), 0755)
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -297,16 +296,19 @@ func TestInstallDoesNotWaitForChildAfterNormalExit(t *testing.T) {
 	f.assertCalls(t, "kubectl")
 }
 
-// The recipe inherits an ignored SIGHUP, so a hangup must not end it.
+// install and the recipe inherit an ignored SIGHUP, so a hangup must end neither of them. With
+// HANGUP=1 the kubectl stub also sends one to install during every preflight read.
 func TestInstallKeepsIgnoredHangup(t *testing.T) {
 	f := newInstallFixture(t)
-	cmd := exec.Command("/bin/sh", "-c", `trap "" HUP; exec "$0" "$@"`, os.Args[0], "install", "probe", "--env-file", f.bEnv)
-	cmd.Dir, cmd.Env = f.cwd, append(f.env, "NETCUP_KUBE_TEST_RUN_MAIN=1", "PROBE=kill -HUP $$; exit 3")
-	out, _ := cmd.CombinedOutput()
-	if code := cmd.ProcessState.ExitCode(); code != 3 {
-		t.Fatalf("exit %d output %s", code, out)
+	for _, preflight := range [][]string{nil, {"HANGUP=1"}, {"HANGUP=1", "KUBERC=prefs"}} {
+		cmd := exec.Command("/bin/sh", "-c", `trap "" HUP; exec "$0" "$@"`, os.Args[0], "install", "probe", "--env-file", f.bEnv)
+		cmd.Dir, cmd.Env = f.cwd, append(append(f.env, "NETCUP_KUBE_TEST_RUN_MAIN=1", "PROBE=kill -HUP $$; exit 3"), preflight...)
+		out, _ := cmd.CombinedOutput()
+		if code := cmd.ProcessState.ExitCode(); code != 3 {
+			t.Errorf("%q: exit %d output %s", preflight, code, out)
+		}
+		f.assertClean(t)
 	}
-	f.assertCalls(t, "kubectl")
 }
 
 // Without --env-file the recipe may run the edge step of this host, which needs its settings.
@@ -343,7 +345,7 @@ func TestInstallWithEnvFileSkipsEdgeStep(t *testing.T) {
 }
 
 // The working directory and the checkout each hold a default env file. install and the recipe
-// helper must both use the file that selected the cluster.
+// helper must both use the file that install loaded, and print its path.
 func TestInstallEdgeStepUsesSelectedFile(t *testing.T) {
 	if _, err := os.Stat("/etc/caddy/Caddyfile"); err == nil {
 		t.Skip("the remote edge step only runs on a local installation")
@@ -388,22 +390,30 @@ func TestInstallEdgeStepUsesSelectedFile(t *testing.T) {
 			if strings.Count(res.stdout, `remote --config "`+tc.want+`" run`) != 3 || strings.Contains(res.stdout, "netcup-kube remote run") {
 				t.Errorf("manual commands do not name %s: %s", tc.want, res.stdout)
 			}
-			if reports := strings.Count(res.stdout, "No env file selected the cluster"); (reports == 2) != (tc.want == checkout) {
-				t.Errorf("%d reports of the default file: %s", reports, res.stdout)
+			if notices := strings.Count(res.stdout, "The edge step uses "+tc.want+"\n"); notices != 2 {
+				t.Errorf("%d notices with %s, want 2: %s", notices, tc.want, res.stdout)
 			}
 		})
 	}
 }
 
-// "help" as an option value runs the recipe without a selected target, so it must find no cluster.
+// A help request runs the recipe without a selected target, so it must find no cluster. The bare
+// word "help" is a request only as the first recipe argument, else it can be an option value.
 func TestInstallHelpFindsNoCluster(t *testing.T) {
 	f := newInstallFixture(t)
-	res := runCLI(t, f.cwd, f.env, "install", "probe", "--namespace", "help", "--env-file", f.bEnv)
-	if res.code != 0 || res.stdout != "args:--namespace help\n" {
-		t.Fatalf("exit %d stdout %q stderr %q", res.code, res.stdout, res.stderr)
-	}
-	if calls := readFile(t, f.calls); calls != "kubectl\tget probe\t/dev/null\t\t\n" {
-		t.Fatalf("calls %q", calls)
+	for _, args := range []string{"help", "--namespace -h", "--namespace --help", "--namespace help"} {
+		if err := os.RemoveAll(f.calls); err != nil {
+			t.Fatal(err)
+		}
+		res := runCLI(t, f.cwd, f.env, append(append([]string{"install", "probe"}, strings.Fields(args)...), "--env-file", f.bEnv)...)
+		if res.code != 0 || res.stdout != "args:"+args+"\n" {
+			t.Fatalf("%s: exit %d stdout %q stderr %q", args, res.code, res.stdout, res.stderr)
+		}
+		if args == "--namespace help" {
+			f.assertCalls(t, "kubectl")
+		} else if calls := readFile(t, f.calls); calls != "kubectl\tget probe\t/dev/null\t\t\n" {
+			t.Fatalf("%s: calls %q", args, calls)
+		}
 	}
 }
 
