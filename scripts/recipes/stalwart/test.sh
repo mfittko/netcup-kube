@@ -192,7 +192,7 @@ for value in $'x"\ny' "a b" "-x" "Node" "*.example.com" ""; do
   refuse_early "--storage must be a whole number with Mi, Gi or Ti" -- "${args[@]}" --storage "${value}"
   refuse_early "--namespace must be a lowercase DNS label" -- "${args[@]}" --namespace "${value}"
 done
-for value in localhost mail..example.com mail.example.com. https://mail.example.com 192.0.2.1 mail-.example.com; do
+for value in localhost mail..example.com mail.example.com. https://mail.example.com 192.0.2.1 mail-.example.com mail.müller.example; do
   refuse_early "--host must be a lowercase host name" -- --node node-a --host "${value}"
 done
 for value in 0Gi 20G 1.5Gi; do refuse_early "--storage must be" -- "${args[@]}" --storage "${value}"; done

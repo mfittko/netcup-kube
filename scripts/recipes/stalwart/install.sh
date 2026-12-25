@@ -44,6 +44,7 @@ UNINSTALL="false"
 
 # require_form <option> <value> <anchored pattern> <accepted form>: the values go into YAML and sed.
 require_form() {
+  local LC_ALL=C
   [[ "$2" =~ $3 ]] || die "$1 must be $4."
 }
 exit_if_dry_run() {
