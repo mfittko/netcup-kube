@@ -9,6 +9,8 @@ set -euo pipefail
 
 # The default of k() in common.sh, exported so that helm uses the same cluster as kubectl.
 export KUBECONFIG="${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}"
+# These would send helm to another cluster or namespace than kubectl.
+unset "${!HELM_KUBE@}" HELM_NAMESPACE
 
 recipe_require_binary() {
   NETCUP_KUBE_BIN="${NETCUP_KUBE_BIN:-${SCRIPTS_DIR}/../bin/netcup-kube}"
@@ -38,6 +40,8 @@ recipe_ensure_namespace() {
 recipe_maybe_add_edge_http_domain() {
   local host="$1"
   [[ -n "${host}" ]] || return 0
+  # `install` runs a help request with this KUBECONFIG.
+  [[ "${KUBECONFIG}" != /dev/null ]] || return 0
 
   log "NOTE: Ensure ${host} is in your edge-http domains before accessing the UI."
   if [[ -n "${NETCUP_KUBE_ENV_FILE:-}" ]]; then
@@ -57,6 +61,12 @@ recipe_maybe_add_edge_http_domain() {
     local project_root
     project_root="$(cd "${SCRIPTS_DIR}/.." && pwd)"
     local netcup_kube_bin="${project_root}/bin/netcup-kube"
+    # `install` names the env file that selected the cluster.
+    local edge_config="${NETCUP_KUBE_CONFIG_SOURCE:-}"
+    if [[ -z "${edge_config}" ]]; then
+      edge_config="${project_root}/config/netcup-kube.env"
+      log "  No env file selected the cluster; the edge step uses ${edge_config}"
+    fi
 
     if [[ -x "${netcup_kube_bin}" ]]; then
       log "  Appending ${host} to Caddy edge-http domains on management node (remote run)."
@@ -64,7 +74,7 @@ recipe_maybe_add_edge_http_domain() {
       tmp_env_file="$(mktemp -t netcup-kube-install.env.XXXXXX)"
       printf 'CONFIRM=true\n' > "${tmp_env_file}"
 
-      if "${netcup_kube_bin}" remote --config "${project_root}/config/netcup-kube.env" run --no-tty --env-file "${tmp_env_file}" -- dns --type edge-http --add-domains "${host}"; then
+      if "${netcup_kube_bin}" remote --config "${edge_config}" run --no-tty --env-file "${tmp_env_file}" -- dns --type edge-http --add-domains "${host}"; then
         log "  Added ${host} to Caddy edge-http domains."
         rm -f "${tmp_env_file}"
         return 0
@@ -77,8 +87,8 @@ recipe_maybe_add_edge_http_domain() {
     fi
 
     echo "  From your laptop:"
-    echo "    bin/netcup-kube remote run -- dns --show --type edge-http --format csv  # to see current list"
-    echo "    CONFIRM=true bin/netcup-kube remote run --no-tty -- dns --type edge-http --add-domains \"${host}\""
+    echo "    bin/netcup-kube remote --config \"${edge_config}\" run -- dns --show --type edge-http --format csv  # to see current list"
+    echo "    CONFIRM=true bin/netcup-kube remote --config \"${edge_config}\" run --no-tty -- dns --type edge-http --add-domains \"${host}\""
   fi
 }
 

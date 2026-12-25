@@ -152,9 +152,9 @@ func TestBuildRemoteDNSAddDomainsArgs(t *testing.T) {
 
 func TestManualRemoteDNSAddDomainsCommand_UsesSeparator(t *testing.T) {
 	host := "llm-proxy.example.com"
-	cmd := manualRemoteDNSAddDomainsCommand(host)
+	cmd := manualRemoteDNSAddDomainsCommand("/work/b.env", host)
 
-	if !strings.Contains(cmd, " remote run --no-tty -- dns ") {
+	if !strings.Contains(cmd, ` remote --config "/work/b.env" run --no-tty -- dns `) {
 		t.Fatalf("expected manual command to include '--' separator: %q", cmd)
 	}
 }

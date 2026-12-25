@@ -16,8 +16,8 @@ import (
 
 const serverKubeconfigPath = "/etc/rancher/k3s/k3s.yaml"
 
-func manualRemoteDNSAddDomainsCommand(domain string) string {
-	return fmt.Sprintf("CONFIRM=true bin/netcup-kube remote run --no-tty -- dns --type edge-http --add-domains \"%s\"", domain)
+func manualRemoteDNSAddDomainsCommand(configFile, domain string) string {
+	return fmt.Sprintf("CONFIRM=true bin/netcup-kube remote --config %q run --no-tty -- dns --type edge-http --add-domains \"%s\"", configFile, domain)
 }
 
 var installCmd = &cobra.Command{
@@ -125,16 +125,18 @@ Examples:
 		recipeCmd.Stdout = os.Stdout
 		recipeCmd.Stderr = os.Stderr
 
+		var bound *target.Target
 		if isHelpRequest {
-			// "help" can also be an option value, so the recipe must not find any cluster.
-			recipeCmd.Env = append(target.WithoutTarget(recipeCmd.Env, selected == ""), "KUBECONFIG="+os.DevNull)
+			// "help" can also be an option value, so the recipe must not find any cluster. The edge
+			// step of lib.sh does nothing with this KUBECONFIG.
+			recipeCmd.Env = append(target.WithoutTarget(recipeCmd.Env, selected == ""), "KUBECONFIG="+os.DevNull, "NETCUP_KUBE_CONFIG_SOURCE=")
 			err = recipeCmd.Run()
 		} else {
 			var resolver target.Resolver
 			if resolver, err = newTargetResolver(); err != nil {
 				return err
 			}
-			err = resolver.Run(target.Selection{EnvFile: selected}, recipeCmd)
+			bound, err = resolver.Run(target.Selection{EnvFile: selected}, recipeCmd)
 		}
 		if err != nil {
 			var exitErr *exec.ExitError
@@ -150,7 +152,7 @@ Examples:
 
 		// If recipe succeeded and --host/--admin-host were specified, auto-add domain(s) to Caddy
 		domainsToAdd := uniqueNonEmptyStrings([]string{hostArg, adminHostArg})
-		if len(domainsToAdd) > 0 && cfg.Env["DRY_RUN"] != "true" {
+		if !isHelpRequest && len(domainsToAdd) > 0 && cfg.Env["DRY_RUN"] != "true" {
 			// Only do this when running locally (not on the server)
 			if _, err := os.Stat("/etc/caddy/Caddyfile"); err != nil {
 				remoteBin := filepath.Join(projectRoot, "bin", "netcup-kube")
@@ -177,12 +179,18 @@ Examples:
 						fmt.Fprintf(os.Stderr, "Warning: failed to close temp env file: %v (continuing)\n", closeErr)
 					}
 
+					edgeConfig := filepath.Join(projectRoot, "config", "netcup-kube.env")
+					if bound.ConfigSource != nil {
+						edgeConfig = *bound.ConfigSource
+					} else {
+						fmt.Printf("\nNo env file selected the cluster; the edge step uses %s\n", edgeConfig)
+					}
+
 					for _, domain := range domainsToAdd {
 						fmt.Printf("\nAdding %s to Caddy edge-http domains...\n", domain)
 
 						// Run the domain add command
-						defaultConfig := filepath.Join(projectRoot, "config", "netcup-kube.env")
-						dnsCmd := exec.Command(remoteBin, buildRemoteDNSAddDomainsArgs(defaultConfig, tmpEnvPath, domain)...)
+						dnsCmd := exec.Command(remoteBin, buildRemoteDNSAddDomainsArgs(edgeConfig, tmpEnvPath, domain)...)
 						dnsCmd.Stdout = os.Stdout
 						dnsCmd.Stderr = os.Stderr
 
@@ -190,7 +198,7 @@ Examples:
 							fmt.Println("✓ Domain added successfully!")
 						} else {
 							fmt.Printf("⚠ Failed to add domain automatically. Run manually:\n")
-							fmt.Printf("  %s\n", manualRemoteDNSAddDomainsCommand(domain))
+							fmt.Printf("  %s\n", manualRemoteDNSAddDomainsCommand(edgeConfig, domain))
 						}
 					}
 				}

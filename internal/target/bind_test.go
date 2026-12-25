@@ -40,7 +40,7 @@ func runBound(t *testing.T, change func(*env, *kc), envFile, script string) (str
 	}
 	cmd := exec.Command("/bin/sh", "-c", script)
 	cmd.Env = append(e.r.Environ, "OUT="+e.dir, "KEEP=1", "HELM_KUBECONTEXT=a", "HELM_NAMESPACE=a", "MGMT_HOST=a", "NETCUP_KUBE_CONTEXT=a")
-	err := e.r.Run(Selection{EnvFile: envFile}, cmd)
+	_, err := e.r.Run(Selection{EnvFile: envFile}, cmd)
 	if left, _ := os.ReadDir(filepath.Join(e.dir, "tmp")); len(left) != 0 {
 		t.Fatalf("temporary files left: %v", left)
 	}
@@ -127,7 +127,7 @@ func TestRunRefusesBeforeStart(t *testing.T) {
 		{name: "missing env file", envSel: "none.env", want: "env file is not readable"},
 		{name: "closed tunnel", change: setB(func(c *cluster) { c.Server = "https://127.0.0.1:1" }), want: "netcup-kube ssh tunnel start --env-file"},
 		{name: "proxy credentials", change: setB(func(c *cluster) { c.ProxyURL = "http://u:SECRET@proxy.example" }), want: "proxy-url"},
-		{name: "ssh transport", envSel: "ssh.env", want: "KUBE_TRANSPORT=ssh is not supported"},
+		{name: "ssh transport", envSel: "ssh.env", want: `ssh.env") and set KUBE_TRANSPORT=direct`},
 		{name: "unreadable preferences", want: "kuberc", change: func(e *env, _ *kc) {
 			e.r.Environ = append(e.r.Environ, "KUBERC=prefs", "FAKE_KUBERC_FAIL=1")
 		}},
@@ -158,7 +158,7 @@ func TestRunRefusesPathSeparatorInTMPDIR(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("TMPDIR", tmp)
-	err := e.r.Run(Selection{Kubeconfig: "kube.json"}, exec.Command("/bin/sh", "-c", "exit 0"))
+	_, err := e.r.Run(Selection{Kubeconfig: "kube.json"}, exec.Command("/bin/sh", "-c", "exit 0"))
 	if err == nil || !strings.Contains(err.Error(), "TMPDIR") {
 		t.Fatalf("got %v", err)
 	}

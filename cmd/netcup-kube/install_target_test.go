@@ -199,7 +199,7 @@ func TestInstallRefusesBeforeRecipe(t *testing.T) {
 	}{
 		{name: "missing env file", args: []string{"--env-file", "none.env"}, want: "env file is not readable"},
 		{name: "unresolved reference", env: "KUBECONFIG=${TUNNEL_HOST}\n", want: "unresolved ${TUNNEL_HOST}"},
-		{name: "no kubeconfig", env: "X=1\n", want: "sets no KUBECONFIG"},
+		{name: "no kubeconfig", env: "X=1\n", want: "sets no KUBECONFIG; set it there (only the target commands accept --kubeconfig)"},
 		{name: "missing kubeconfig", env: "KUBECONFIG=none.yaml\n", want: "scp <user>@<host>:/etc/rancher/k3s/k3s.yaml"},
 		{name: "invalid kubeconfig", env: "KUBECONFIG=b.env\n", want: "could not be parsed"},
 		{name: "missing context", env: "KUBECONFIG=\"b kubeconfig.json\"\nNETCUP_KUBE_CONTEXT=none\n", want: `exactly one context "none"`},
@@ -340,6 +340,59 @@ func TestInstallWithEnvFileSkipsEdgeStep(t *testing.T) {
 		t.Fatalf("exit %d stdout %q stderr %q", res.code, res.stdout, res.stderr)
 	}
 	f.assertClean(t)
+}
+
+// The working directory and the checkout each hold a default env file. install and the recipe
+// helper must both use the file that selected the cluster.
+func TestInstallEdgeStepUsesSelectedFile(t *testing.T) {
+	if _, err := os.Stat("/etc/caddy/Caddyfile"); err == nil {
+		t.Skip("the remote edge step only runs on a local installation")
+	}
+	f := newInstallFixture(t)
+	cwd := filepath.Join(f.cwd, "bin")
+	writeFile(t, filepath.Join(cwd, "netcup-kube"), fakeRemote, 0755) // fails, so the manual commands are printed
+	own := filepath.Join(cwd, "config", "netcup-kube.env")
+	writeFile(t, own, "KUBECONFIG=\""+f.bKubeconfig+"\"\nNETCUP_KUBE_CONTEXT=ctx-b\n", 0600)
+	checkout := filepath.Join(f.cwd, "config", "netcup-kube.env")
+	probe := `exec bash -c 'SCRIPTS_DIR=../scripts; . ../scripts/lib/common.sh; . ../scripts/recipes/lib.sh; recipe_maybe_add_edge_http_domain cd.example.com'`
+	env := append(f.env, "PROBE="+probe, "NETCUP_KUBE_CONFIG_SOURCE=/ambient/a.env")
+	for _, tc := range []struct {
+		name, want string // the file of the edge step, "" for no edge step
+		env        []string
+		args       []string
+	}{
+		{"working directory file", own, withoutEnv(env, "KUBECONFIG", "NETCUP_KUBE_CONTEXT"), nil},
+		{"no selected file", checkout, env, nil},
+		{"help", "", env, []string{"--help"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.RemoveAll(f.remoteLog); err != nil {
+				t.Fatal(err)
+			}
+			res := runCLI(t, cwd, tc.env, append([]string{"install", "probe", "--host", "cd.example.com"}, tc.args...)...)
+			if res.code != 0 {
+				t.Fatalf("exit %d stderr %q", res.code, res.stderr)
+			}
+			log := readFile(t, f.remoteLog)
+			if tc.want == "" {
+				if log != "" || strings.Contains(res.stdout, "edge-http") {
+					t.Fatalf("help reached the edge step: remote %q stdout %q", log, res.stdout)
+				}
+				return
+			}
+			// One call each from the helper and from install.
+			if strings.Count(log, "\n") != 2 || strings.Count(log, "remote --config "+tc.want+" run") != 2 {
+				t.Errorf("edge calls %q, want 2 with %s", log, tc.want)
+			}
+			// Two manual commands from the helper and one from install.
+			if strings.Count(res.stdout, `remote --config "`+tc.want+`" run`) != 3 || strings.Contains(res.stdout, "netcup-kube remote run") {
+				t.Errorf("manual commands do not name %s: %s", tc.want, res.stdout)
+			}
+			if reports := strings.Count(res.stdout, "No env file selected the cluster"); (reports == 2) != (tc.want == checkout) {
+				t.Errorf("%d reports of the default file: %s", reports, res.stdout)
+			}
+		})
+	}
 }
 
 // "help" as an option value runs the recipe without a selected target, so it must find no cluster.

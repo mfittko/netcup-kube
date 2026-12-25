@@ -87,14 +87,6 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   exit 0
 fi
 
-KUBECONFIG="${KUBECONFIG:-}"
-if [[ -z "${KUBECONFIG}" ]]; then
-  if [[ -f "/etc/rancher/k3s/k3s.yaml" ]]; then
-    KUBECONFIG="/etc/rancher/k3s/k3s.yaml"
-  fi
-fi
-[[ -n "${KUBECONFIG}" ]] || die "KUBECONFIG not set and /etc/rancher/k3s/k3s.yaml not found"
-
 log "Installing Argo CD into namespace: ${ARGO_NS}"
 
 log "Ensuring namespace exists"

@@ -7,12 +7,13 @@ fixture="$(mktemp -d)"
 trap 'rm -rf "${fixture:?}"' EXIT
 cat > "${fixture}/kubectl" << 'STUB'
 #!/usr/bin/env bash
-echo "${0##*/} ${KUBECONFIG-<unset>}" >> "${STUB_LOG}"
+echo "${0##*/} ${KUBECONFIG-<unset>}$(env | grep -E '^HELM_(KUBE|NAMESPACE)')" >> "${STUB_LOG}"
 STUB
 cp "${fixture}/kubectl" "${fixture}/helm"
 chmod +x "${fixture}/kubectl" "${fixture}/helm"
 
 env -u KUBECONFIG STUB_LOG="${fixture}/calls" PATH="${fixture}:${PATH}" \
+  HELM_KUBEAPISERVER=https://a.example:6443 HELM_KUBECONTEXT=a HELM_NAMESPACE=a \
   bash scripts/recipes/sealed-secrets/install.sh > /dev/null
 calls="$(sort -u "${fixture}/calls")"
 if [[ "${calls}" != $'helm /etc/rancher/k3s/k3s.yaml\nkubectl /etc/rancher/k3s/k3s.yaml' ]]; then

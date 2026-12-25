@@ -110,7 +110,7 @@ netcup-kube install <recipe> [recipe-options]
 - `--uninstall` — Remove the repo's scale set, Secret and image pre-pull (the shared controller stays).
 - Runner lifecycle operations require the existing `netcup-kube` binary. The CLI supplies its own executable; direct scripts use `bin/netcup-kube` or `NETCUP_KUBE_BIN`. Help remains available without a binary.
 - Ownership checks read structured Helm/Kubernetes JSON and refuse unreadable or mismatched identities before writes. An owned release permits tokenless Secret reuse even without a matching annotation; without a release, tokenless install requires matching `gha-runners.netcup-kube/repo` provenance. Explicit credentials may replace the intended Secret and record that provenance.
-- Release presence uses status-independent Kubernetes storage reads, including Helm `unknown` releases. This requires list permission on Secrets (default `HELM_DRIVER`, `secret`/`secrets`) or ConfigMaps (`configmap`/`configmaps`) in the runner namespace. Other drivers and nonempty `HELM_KUBE*` connection overrides are refused; select the shared Kubernetes target through `KUBECONFIG`.
+- Release presence uses status-independent Kubernetes storage reads, including Helm `unknown` releases. This requires list permission on Secrets (default `HELM_DRIVER`, `secret`/`secrets`) or ConfigMaps (`configmap`/`configmaps`) in the runner namespace. Other drivers are refused. The recipe script ignores `HELM_KUBE*` connection overrides, and the internal ownership check refuses nonempty ones; select the shared Kubernetes target through `KUBECONFIG`.
 - Uninstall requires confirmation (`CONFIRM=true` without a TTY). The confirmation prompt, or the `CONFIRM=true` check without a TTY, comes first; the live ownership and provenance reads run after confirmation, and a refusal after confirmation mutates nothing. Without a release, missing or unannotated Secrets are accepted, but conflicting provenance is refused. The Secret is retained if Helm fails/times out or the exact AutoscalingRunnerSet remains or cannot be read. Cleanup deletes the image pre-pull before the Secret.
 - Dry-run performs live ownership reads and no mutations. Installed-release uninstall previews Helm and cleanup without requiring the still-live RunnerSet to disappear; absent-release uninstall still requires live RunnerSet absence. Tokens travel through environment/file input and Secret stdin, never command arguments or preview output.
 - See `--help` for image, runner count and resource options.
@@ -143,9 +143,10 @@ netcup-kube install <recipe> [recipe-options]
 - The variables of "Ambient isolation" below are removed from the recipe environment, also when the env file sets them. Without `--env-file`, the recipe keeps `EDGE_*` and `CADDY_*`. `KUBERC` is controlled as described under "Kubectl calls".
 - The exit code of the recipe is kept. A recipe that a signal ends gives 128 plus the signal number.
 - `--host` and `--admin-host` refuse together with `--env-file`, because the edge proxy step changes the default server. Use `netcup-kube remote --config <file> install <recipe> --host <fqdn>`. A host from the recipe environment, for example `OPENCLAW_HOST`, is accepted with `--env-file`. The recipe then changes no edge proxy and prints the command to run: `netcup-kube remote --config <file> run -- dns --type edge-http --add-domains <fqdn>`.
-- A recipe script that is started directly uses `KUBECONFIG`, else `/etc/rancher/k3s/k3s.yaml`, for `kubectl` and `helm`.
+- A recipe script that is started directly uses `KUBECONFIG`, else `/etc/rancher/k3s/k3s.yaml`, for `kubectl` and `helm`. It ignores `HELM_KUBE*` and `HELM_NAMESPACE`.
 - If `--host` is specified and recipe succeeds:
-  - Auto-adds domain to Caddy edge-http domains (when running locally, not on server)
+  - Auto-adds domain to Caddy edge-http domains (when running locally, not on server; never for a help request)
+  - The server comes from the env file that selected the cluster. `install` passes its path to the recipe as `NETCUP_KUBE_CONFIG_SOURCE`. If no env file selected the cluster, the variable is empty, and the step uses `config/netcup-kube.env` of the checkout and prints its path.
 
 ---
 
