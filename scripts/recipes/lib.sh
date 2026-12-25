@@ -7,6 +7,9 @@ set -euo pipefail
 # - Recipes already source `scripts/lib/common.sh` (for log/die/is_tty/prompt/k).
 # - Recipes set SCRIPTS_DIR to the repo's scripts/ directory.
 
+# The default of k() in common.sh, exported so that helm uses the same cluster as kubectl.
+export KUBECONFIG="${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}"
+
 recipe_require_binary() {
   NETCUP_KUBE_BIN="${NETCUP_KUBE_BIN:-${SCRIPTS_DIR}/../bin/netcup-kube}"
   [[ -f "${NETCUP_KUBE_BIN}" && -x "${NETCUP_KUBE_BIN}" ]] || die "Build bin/netcup-kube before running this recipe directly."
@@ -37,6 +40,11 @@ recipe_maybe_add_edge_http_domain() {
   [[ -n "${host}" ]] || return 0
 
   log "NOTE: Ensure ${host} is in your edge-http domains before accessing the UI."
+  if [[ -n "${NETCUP_KUBE_ENV_FILE:-}" ]]; then
+    # The automatic steps below change this host or the default server, not the selected one.
+    echo "  Run: bin/netcup-kube remote --config \"${NETCUP_KUBE_ENV_FILE}\" run -- dns --type edge-http --add-domains \"${host}\""
+    return 0
+  fi
   if [[ -f "/etc/caddy/Caddyfile" ]]; then
     # We are on the server; append domain using the dedicated subcommand.
     if command -v "${SCRIPTS_DIR}/main.sh" > /dev/null 2>&1; then
@@ -56,7 +64,7 @@ recipe_maybe_add_edge_http_domain() {
       tmp_env_file="$(mktemp -t netcup-kube-install.env.XXXXXX)"
       printf 'CONFIRM=true\n' > "${tmp_env_file}"
 
-      if "${netcup_kube_bin}" remote run --no-tty --env-file "${tmp_env_file}" -- dns --type edge-http --add-domains "${host}"; then
+      if "${netcup_kube_bin}" remote --config "${project_root}/config/netcup-kube.env" run --no-tty --env-file "${tmp_env_file}" -- dns --type edge-http --add-domains "${host}"; then
         log "  Added ${host} to Caddy edge-http domains."
         rm -f "${tmp_env_file}"
         return 0
@@ -103,48 +111,7 @@ recipe_helm_repo_add() {
 }
 
 recipe_check_kubeconfig() {
-  # Ensure KUBECONFIG is set.
-  #
-  # Behavior:
-  # - On the server: default to /etc/rancher/k3s/k3s.yaml.
-  # - Locally: default to ./config/k3s.yaml (repo-relative), and if missing fetch it
-  #   via scp from the management host using ./config/netcup-kube.env.
-  local kubeconfig="${KUBECONFIG:-}"
-  local resolved_dry_run="${1:-}"
-
-  # SCRIPTS_DIR points at <repo>/scripts; infer repo root.
-  local project_root
-  project_root="$(cd "${SCRIPTS_DIR}/.." && pwd)"
-
-  if [[ -z "${kubeconfig}" ]]; then
-    if [[ -f "/etc/rancher/k3s/k3s.yaml" ]]; then
-      export KUBECONFIG="/etc/rancher/k3s/k3s.yaml"
-      return 0
-    fi
-    kubeconfig="${project_root}/config/k3s.yaml"
-    export KUBECONFIG="${kubeconfig}"
-  fi
-
-  # If kubeconfig points to a local path and doesn't exist, fetch it.
-  if [[ "${KUBECONFIG}" != "/etc/rancher/k3s/k3s.yaml" ]] && [[ ! -f "${KUBECONFIG}" ]]; then
-    local env_file
-    env_file="${project_root}/config/netcup-kube.env"
-    [[ -f "${env_file}" ]] || die "${env_file} not found. Please create it from the example."
-
-    # shellcheck disable=SC1090
-    source "${env_file}"
-    # Preserve an opting-in caller's resolved mode before any kubeconfig mutations.
-    if [[ -n "${resolved_dry_run}" ]]; then
-      export DRY_RUN="${resolved_dry_run}"
-    fi
-
-    local remote_host="${MGMT_HOST:-${MGMT_IP:-}}"
-    [[ -n "${remote_host}" ]] || die "MGMT_HOST not set in ${env_file}"
-    local remote_user="${MGMT_USER:-ops}"
-
-    need_cmd scp
-    run mkdir -p "$(dirname "${KUBECONFIG}")"
-    log "Fetching kubeconfig from ${remote_user}@${remote_host}:/etc/rancher/k3s/k3s.yaml -> ${KUBECONFIG}"
-    run scp "${remote_user}@${remote_host}:/etc/rancher/k3s/k3s.yaml" "${KUBECONFIG}"
-  fi
+  # Refuse a missing kubeconfig. In a path list, the last file holds the sign-in data.
+  local kubeconfig="${KUBECONFIG##*:}"
+  [[ -f "${kubeconfig}" ]] || die "Kubeconfig ${kubeconfig} not found. Copy it from the server (scp <user>@<host>:/etc/rancher/k3s/k3s.yaml <file>), then set KUBECONFIG=<file>."
 }

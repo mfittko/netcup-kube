@@ -102,6 +102,8 @@ type Target struct {
 	Tunnel        *Tunnel `json:"tunnel"`
 	Fingerprint   string  `json:"fingerprint"`
 	LiveCheck     string  `json:"live_check"`
+
+	cluster clusterEntry // captured entry with its CA inlined, for Run
 }
 
 type canonical struct {
@@ -291,7 +293,8 @@ func (r Resolver) Resolve(sel Selection, check bool) (*Target, error) {
 	}
 
 	if err := readable(kubeconfig); err != nil {
-		return nil, fmt.Errorf("kubeconfig is not readable: %w", err)
+		return nil, fmt.Errorf("kubeconfig is not readable: %w; if it is missing, copy it explicitly "+
+			"(for example: scp <user>@<host>:/etc/rancher/k3s/k3s.yaml %q)", err, kubeconfig)
 	}
 	if kubeconfig, err = realpath(kubeconfig); err != nil {
 		return nil, err
@@ -385,7 +388,7 @@ func (r Resolver) legacy(env map[string]string, t *Target) (map[string]string, s
 	if _, err := os.Stat(kubeconfig); kubeconfig == "" || errors.Is(err, fs.ErrNotExist) {
 		return nil, "", fmt.Errorf("no kubeconfig found: copy the cluster kubeconfig explicitly "+
 			"(for example: scp <user>@<host>:/etc/rancher/k3s/k3s.yaml %s), set KUBECONFIG in the env file, "+
-			"or pass --kubeconfig; netcup-kube target never fetches a kubeconfig automatically",
+			"or set the KUBECONFIG variable; netcup-kube never fetches a kubeconfig automatically",
 			firstNonEmpty(kubeconfig, "config/k3s.yaml"))
 	}
 	return file, kubeconfig, nil
@@ -443,16 +446,20 @@ func validPort(s string) bool {
 	return err == nil && n <= 65535
 }
 
+type clusterEntry struct {
+	Server             string `json:"server"`
+	CAFile             string `json:"certificate-authority,omitempty"`
+	CAData             string `json:"certificate-authority-data,omitempty"`
+	Insecure           bool   `json:"insecure-skip-tls-verify,omitempty"`
+	ServerName         string `json:"tls-server-name,omitempty"`
+	ProxyURL           string `json:"proxy-url,omitempty"`
+	DisableCompression bool   `json:"disable-compression,omitempty"`
+}
+
 type kubeconfigView struct {
 	Clusters []struct {
-		Name    string `json:"name"`
-		Cluster struct {
-			Server     string `json:"server"`
-			CAFile     string `json:"certificate-authority"`
-			CAData     string `json:"certificate-authority-data"`
-			Insecure   bool   `json:"insecure-skip-tls-verify"`
-			ServerName string `json:"tls-server-name"`
-		} `json:"cluster"`
+		Name    string       `json:"name"`
+		Cluster clusterEntry `json:"cluster"`
 	} `json:"clusters"`
 	Users []struct {
 		Name string `json:"name"`
@@ -545,7 +552,9 @@ func identity(raw []byte, contextName string, t *Target) error {
 		sum := sha256.Sum256(ca)
 		digest := hex.EncodeToString(sum[:])
 		t.TLS.CASHA256 = &digest
+		c.CAFile, c.CAData = "", base64.StdEncoding.EncodeToString(ca)
 	}
+	t.cluster = c
 	t.TLS.SystemRoots = ca == nil
 	if c.ServerName != "" {
 		name := c.ServerName

@@ -1,0 +1,387 @@
+package main
+
+import (
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+// stubTool stands in for kubectl and helm. It records the first two arguments, every target
+// setting it can see and the private kubeconfig, and answers the reads of the resolver and gha-runners.
+const stubTool = `#!/bin/sh
+tool=${0##*/}
+if [ "$tool $1" = "kubectl config" ]; then
+  while [ "$1" != --kubeconfig ]; do shift; done
+  exec cat "$2"
+fi
+for a in "$@"; do if [ "$a" = - ]; then cat > /dev/null; fi; done
+leaked=$(env | grep -E '^(HELM_KUBE|HELM_NAMESPACE|NETCUP_KUBE_CONTEXT|KUBE_TRANSPORT|MGMT_|TUNNEL_)' | tr '\n' ' ')
+printf '%s\t%s\t%s\t%s\t%s\n' "$tool" "$1 $2" "$KUBECONFIG" "$KUBERC$leaked" "$(cat "${KUBECONFIG%%:*}")" >> "$CALLS"
+if [ "$1 $2" = "get secrets" ]; then echo '{"items":[]}'; fi
+`
+
+type installFixture struct {
+	abFixture
+	calls, tmp, bEnv string
+}
+
+// newInstallFixture copies the real scripts into the temporary project of newABFixture, where
+// deployment A owns every default and ambient setting, and adds the recipe "probe".
+func newInstallFixture(t *testing.T) installFixture {
+	t.Helper()
+	f := installFixture{abFixture: newABFixture(t)}
+	root := filepath.Dir(f.cwd)
+	f.calls, f.tmp = filepath.Join(root, "calls"), filepath.Join(root, "tmp")
+	scripts := filepath.Join(f.cwd, "scripts")
+	if err := os.RemoveAll(scripts); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(scripts, os.DirFS("../../scripts")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(f.tmp, 0700); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(root, "bin")
+	for _, name := range []string{"kubectl", "helm"} {
+		writeFile(t, filepath.Join(bin, name), stubTool, 0755)
+	}
+	writeFile(t, filepath.Join(bin, "envsubst"), "#!/bin/sh\nexec cat\n", 0755)
+	writeFile(t, filepath.Join(scripts, "recipes", "probe", "install.sh"),
+		"#!/bin/sh\necho \"args:$*\"\nkubectl get probe\n[ -z \"$PROBE\" ] || eval \"$PROBE\"\n", 0755)
+	// B has its own CA bytes, so a mix of the B server with the CA of A is visible.
+	f.writeB(t, "https://b.example:6443")
+	f.bEnv = f.writeBEnv(t, "KUBECONFIG=\"b kubeconfig.json\"\nNETCUP_KUBE_CONTEXT=ctx-b\nMGMT_HOST=b-mgmt.example\nMGMT_USER=b-user\n")
+	f.env = append(f.env, "CALLS="+f.calls, "TMPDIR="+f.tmp)
+
+	// Isolation: every tool resolves to a stub and the project root is the temporary one.
+	cmd := exec.Command("/bin/sh", "-c", "for t in kubectl helm ssh scp; do command -v $t; done; pwd -P; echo $HOME")
+	cmd.Dir, cmd.Env = f.cwd, f.env
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("isolation:\n%s", out)
+	for _, line := range strings.Fields(string(out)) {
+		if !strings.HasPrefix(line, root+string(os.PathSeparator)) {
+			t.Fatalf("%s is outside the fixture %s", line, root)
+		}
+	}
+	return f
+}
+
+func (f installFixture) writeB(t *testing.T, server string) {
+	t.Helper()
+	writeFile(t, f.bKubeconfig, kubeconfigJSON(t, "ctx-a", "B\n"+testCAPEM(t), map[string][2]string{
+		"ctx-a": {"https://a.example:6443", "team-a"}, "ctx-b": {server, "team-b"}}), 0600)
+}
+
+// assertCalls checks that every recorded call used only the context, the server and the CA of B.
+func (f installFixture) assertCalls(t *testing.T, wantTools ...string) {
+	t.Helper()
+	tools := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(readFile(t, f.calls)), "\n") {
+		field := strings.Split(line, "\t")
+		if len(field) != 5 {
+			t.Fatalf("malformed call %q", line)
+		}
+		tools[field[0]] = true
+		if !strings.HasSuffix(field[2], ":"+f.bKubeconfig) || field[3] != "off" {
+			t.Fatalf("%s %s: KUBECONFIG %s, KUBERC and leaked settings %q", field[0], field[1], field[2], field[3])
+		}
+		var kc struct {
+			Current  string `json:"current-context"`
+			Users    []any
+			Contexts []struct{ Name string }
+			Clusters []struct {
+				Cluster struct {
+					Server string
+					CA     []byte `json:"certificate-authority-data"`
+				}
+			}
+		}
+		if err := json.Unmarshal([]byte(field[4]), &kc); err != nil {
+			t.Fatal(err)
+		}
+		if kc.Current != "ctx-b" || len(kc.Users) != 0 || len(kc.Contexts) != 1 || kc.Contexts[0].Name != "ctx-b" || len(kc.Clusters) != 1 ||
+			kc.Clusters[0].Cluster.Server != "https://b.example:6443" || !strings.HasPrefix(string(kc.Clusters[0].Cluster.CA), "B\n") {
+			t.Fatalf("%s %s used %s", field[0], field[1], field[4])
+		}
+	}
+	for _, tool := range wantTools {
+		if !tools[tool] {
+			t.Fatalf("no %s call recorded", tool)
+		}
+	}
+	f.assertClean(t)
+}
+
+func (f installFixture) assertClean(t *testing.T) {
+	t.Helper()
+	if log := readFile(t, f.remoteLog); log != "" {
+		t.Fatalf("ssh or scp invoked: %s", log)
+	}
+	if left, _ := os.ReadDir(f.tmp); len(left) != 0 {
+		t.Fatalf("temporary files left: %v", left)
+	}
+}
+
+func TestInstallSendsEveryCallToB(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		tools []string
+	}{
+		{"kubectl recipe", []string{"argo-cd"}, []string{"kubectl"}},
+		{"helm recipe", []string{"sealed-secrets"}, []string{"kubectl", "helm"}},
+		{"typed operation", []string{"gha-runners", "--repo", "owner/repo"}, []string{"kubectl", "helm"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newInstallFixture(t)
+			res := runCLI(t, f.cwd, append(f.env, "GITHUB_PAT=fixture"), append(append([]string{"install"}, tc.args...), "--env-file", f.bEnv)...)
+			if res.code != 0 {
+				t.Fatalf("exit %d stdout %s stderr %s", res.code, res.stdout, res.stderr)
+			}
+			f.assertCalls(t, tc.tools...)
+			if tc.name == "typed operation" && !strings.Contains(readFile(t, f.calls), "kubectl\tget secrets\t") {
+				t.Fatal("the typed operation did not run")
+			}
+		})
+	}
+}
+
+func TestInstallEnvFilePositions(t *testing.T) {
+	f := newInstallFixture(t)
+	eq := "--env-file=" + f.bEnv
+	for _, args := range [][]string{
+		{"--env-file", f.bEnv, "install", "probe", "--x"},
+		{"install", "--env-file", f.bEnv, "probe", "--x"},
+		{"install", "probe", "--x", "--env-file", f.bEnv},
+		{eq, "install", eq, "probe", "--x", eq},
+	} {
+		if err := os.RemoveAll(f.calls); err != nil {
+			t.Fatal(err)
+		}
+		res := runCLI(t, f.cwd, f.env, args...)
+		if res.code != 0 || res.stdout != "args:--x\n" {
+			t.Fatalf("%q: exit %d stdout %q stderr %s", args, res.code, res.stdout, res.stderr)
+		}
+		f.assertCalls(t, "kubectl")
+	}
+	other := filepath.Join(f.bDir, "other.env")
+	writeFile(t, other, "KUBECONFIG="+f.aKubeconfig+"\n", 0600)
+	for _, args := range [][]string{
+		{"--env-file", other, "install", "probe", eq},
+		{"install", "--env-file", other, "probe", eq},
+		{eq, "install", "--env-file", other, "probe"},
+	} {
+		res := runCLI(t, f.cwd, f.env, args...)
+		if res.code != 1 || res.stdout != "" || !strings.Contains(res.stderr, "conflicting --env-file values") {
+			t.Fatalf("%q: exit %d stdout %q stderr %q", args, res.code, res.stdout, res.stderr)
+		}
+	}
+}
+
+func TestInstallRefusesBeforeRecipe(t *testing.T) {
+	for _, tc := range []struct {
+		name, env, want string
+		args            []string
+	}{
+		{name: "missing env file", args: []string{"--env-file", "none.env"}, want: "env file is not readable"},
+		{name: "unresolved reference", env: "KUBECONFIG=${TUNNEL_HOST}\n", want: "unresolved ${TUNNEL_HOST}"},
+		{name: "no kubeconfig", env: "X=1\n", want: "sets no KUBECONFIG"},
+		{name: "missing kubeconfig", env: "KUBECONFIG=none.yaml\n", want: "scp <user>@<host>:/etc/rancher/k3s/k3s.yaml"},
+		{name: "invalid kubeconfig", env: "KUBECONFIG=b.env\n", want: "could not be parsed"},
+		{name: "missing context", env: "KUBECONFIG=\"b kubeconfig.json\"\nNETCUP_KUBE_CONTEXT=none\n", want: `exactly one context "none"`},
+		{name: "host", args: []string{"--host", "cd.example.com"}, want: "--host changes the edge proxy"},
+		{name: "host equals", args: []string{"--host=cd.example.com"}, want: "--host changes the edge proxy"},
+		{name: "admin host", args: []string{"--admin-host", "cd.example.com"}, want: "--admin-host changes the edge proxy"},
+		{name: "admin host equals, help", args: []string{"--admin-host=cd.example.com", "--help"}, want: "--admin-host changes the edge proxy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newInstallFixture(t)
+			args := append([]string{"install", "probe"}, tc.args...)
+			if tc.name != "missing env file" {
+				path := f.bEnv
+				if tc.env != "" {
+					path = filepath.Join(f.bDir, "b.env")
+					writeFile(t, path, tc.env, 0600)
+				}
+				args = append(args, "--env-file", path)
+			}
+			res := runCLI(t, f.cwd, f.env, args...)
+			if res.code != 1 || res.stdout != "" || !strings.Contains(res.stderr, tc.want) {
+				t.Fatalf("exit %d stdout %q stderr %q", res.code, res.stdout, res.stderr)
+			}
+			if readFile(t, f.calls) != "" {
+				t.Fatal("recipe ran")
+			}
+			f.assertClean(t)
+		})
+	}
+}
+
+func TestInstallExitCodes(t *testing.T) {
+	f := newInstallFixture(t)
+	for probe, want := range map[string]int{"exit 7": 7, "kill -TERM $PPID; exec sleep 30": 143} {
+		res := runCLI(t, f.cwd, append(f.env, "PROBE="+probe), "install", "probe", "--env-file", f.bEnv)
+		if res.code != want {
+			t.Fatalf("%s: exit %d stderr %q", probe, res.code, res.stderr)
+		}
+		f.assertCalls(t, "kubectl")
+	}
+}
+
+// Recipes accept a host from the environment too, so the shared helper must not change an edge proxy.
+func TestInstallWithEnvFileSkipsEdgeStep(t *testing.T) {
+	f := newInstallFixture(t)
+	writeFile(t, filepath.Join(f.cwd, "bin", "netcup-kube"), fakeRemote, 0755)
+	probe := `exec bash -c 'SCRIPTS_DIR=scripts; . scripts/lib/common.sh; . scripts/recipes/lib.sh; recipe_maybe_add_edge_http_domain cd.example.com'`
+	res := runCLI(t, f.cwd, append(f.env, "PROBE="+probe), "install", "probe", "--env-file", f.bEnv)
+	if res.code != 0 || !strings.Contains(res.stdout, `remote --config "`+f.bEnv+`" run -- dns --type edge-http --add-domains "cd.example.com"`) {
+		t.Fatalf("exit %d stdout %q stderr %q", res.code, res.stdout, res.stderr)
+	}
+	f.assertClean(t)
+}
+
+// "help" as an option value runs the recipe without a selected target, so it must find no cluster.
+func TestInstallHelpFindsNoCluster(t *testing.T) {
+	f := newInstallFixture(t)
+	res := runCLI(t, f.cwd, f.env, "install", "probe", "--namespace", "help", "--env-file", f.bEnv)
+	if res.code != 0 || res.stdout != "args:--namespace help\n" {
+		t.Fatalf("exit %d stdout %q stderr %q", res.code, res.stdout, res.stderr)
+	}
+	if calls := readFile(t, f.calls); calls != "kubectl\tget probe\t/dev/null\t\t\n" {
+		t.Fatalf("calls %q", calls)
+	}
+}
+
+func TestRemoteSelectsServer(t *testing.T) {
+	f := newInstallFixture(t)
+	bin := filepath.Join(filepath.Dir(f.cwd), "bin")
+	writeFile(t, filepath.Join(bin, "ssh"), strings.Replace(fakeRemote, "exit 1", "exit 0", 1), 0755)
+	writeFile(t, filepath.Join(bin, "scp"), strings.Replace(fakeRemote, "exit 1", "exit 0", 1), 0755)
+	defaultEnv := filepath.Join(f.cwd, "config", "netcup-kube.env")
+	if err := os.Remove(defaultEnv); err != nil { // the fixture makes it unreadable
+		t.Fatal(err)
+	}
+	writeFile(t, defaultEnv, "MGMT_HOST=a-mgmt.example\nMGMT_USER=a-user\n", 0600)
+	for _, tc := range []struct {
+		args []string
+		want string // user@host, or "" for a refusal
+	}{
+		{[]string{"--env-file", f.bEnv, "remote", "run", "pair"}, ""},
+		{[]string{"remote", "run", "--env-file", f.bEnv, "pair"}, ""},
+		{[]string{"remote", "git", "--env-file", f.bEnv}, ""},
+		{[]string{"--env-file", f.bEnv, "remote", "install", "redis"}, ""},
+		{[]string{"remote", "install", "--env-file=" + f.bEnv, "redis"}, ""},
+		{[]string{"remote", "install", "--config", "", "redis"}, ""},
+		{[]string{"remote", "--config=", "install", "redis"}, ""},
+		{[]string{"remote", "install", "--host", "--no-tty", "redis"}, ""},
+		{[]string{"remote", "install", "--config"}, ""},
+		{[]string{"remote", "--config", f.bEnv, "install", "redis"}, "b-user@b-mgmt.example"},
+		{[]string{"remote", "--config=" + f.bEnv, "install", "redis"}, "b-user@b-mgmt.example"},
+		{[]string{"remote", "install", "--config", f.bEnv, "--env-file", f.bEnv, "redis"}, "b-user@b-mgmt.example"},
+		{[]string{"remote", "--host", "b-host.example", "--user", "ops", "install", "redis"}, "ops@b-host.example"},
+		{[]string{"remote", "--host", "b-host.example", "run", "--env-file", f.bEnv, "install", "redis"}, "a-user@b-host.example"},
+		{[]string{"remote", "install", "redis"}, "a-user@a-mgmt.example"},
+	} {
+		t.Run(strings.ReplaceAll(strings.Join(tc.args, " "), f.bEnv, "B"), func(t *testing.T) {
+			if err := os.RemoveAll(f.remoteLog); err != nil {
+				t.Fatal(err)
+			}
+			res := runCLI(t, f.cwd, f.env, tc.args...)
+			log := readFile(t, f.remoteLog)
+			if tc.want == "" {
+				if res.code != 1 || log != "" || !(strings.Contains(res.stderr, "add --config <file> or --host <host>") || strings.Contains(res.stderr, "requires a value")) {
+					t.Fatalf("exit %d stderr %q remote %q", res.code, res.stderr, log)
+				}
+				return
+			}
+			if res.code != 0 || !strings.Contains(log, "'install' 'redis'") || strings.Count(log, ".example") != strings.Count(log, tc.want) {
+				t.Fatalf("exit %d stderr %q remote %q", res.code, res.stderr, log)
+			}
+		})
+	}
+}
+
+// TestInstallTargetIsFixedRealClient uses the installed kubectl against two local TLS endpoints.
+// The recipe points every source setting at A between two calls.
+func TestInstallTargetIsFixedRealClient(t *testing.T) {
+	kubectl, err := exec.LookPath("kubectl")
+	if err != nil {
+		t.Skip("kubectl not installed; real-client binding evidence not collected")
+	}
+	if err := exec.Command(kubectl, "kuberc", "view", "--help").Run(); err != nil {
+		t.Skip("installed kubectl lacks 'kuberc view'; real-client binding evidence not collected")
+	}
+	f := newInstallFixture(t)
+	var hitsA, hitsB atomic.Int64
+	serve := func(hits *atomic.Int64) *httptest.Server {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			_, _ = w.Write([]byte(`{}`))
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	srvA, srvB := serve(&hitsA), serve(&hitsB)
+	var proxied atomic.Int64
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		proxied.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(proxy.Close)
+
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srvB.Certificate().Raw})
+	source := func(server, extra string) string {
+		caJSON, _ := json.Marshal(ca)
+		return fmt.Sprintf(`{"apiVersion":"v1","kind":"Config","current-context":"ctx-a",
+"clusters":[{"name":"a","cluster":{"server":%q,"certificate-authority-data":%s}},{"name":"b","cluster":{"server":%q,"certificate-authority-data":%s%s}}],
+"contexts":[{"name":"ctx-a","context":{"cluster":"a","user":"u"}},{"name":"ctx-b","context":{"cluster":"b","user":"u"}}],
+"users":[{"name":"u","user":{"token":"t"}}]}`, srvA.URL, caJSON, server, caJSON, extra)
+	}
+	writeFile(t, f.bKubeconfig, source(srvB.URL, ""), 0600)
+	edited := filepath.Join(f.bDir, "edited.json")
+	writeFile(t, edited, source(srvA.URL, `,"tls-server-name":"a.example","proxy-url":"`+proxy.URL+`"`), 0600)
+	writeFile(t, filepath.Join(filepath.Dir(f.cwd), "home", ".kube", "kuberc"),
+		"apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\ndefaults:\n- command: get\n  options:\n  - name: server\n    default: "+
+			srvA.URL+"\n  - name: cluster\n    default: a\n", 0600)
+	if err := os.Remove(filepath.Join(filepath.Dir(f.cwd), "bin", "kubectl")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(kubectl, filepath.Join(filepath.Dir(f.cwd), "bin", "kubectl")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(f.cwd, "scripts", "recipes", "probe", "install.sh"), `#!/bin/sh
+set -e
+kubectl get --raw /first
+cp "$EDITED" "$SOURCE"
+echo "NETCUP_KUBE_CONTEXT=ctx-a" >> "$B_ENV"
+kubectl get --raw /second
+kubectl config view --minify -o 'jsonpath={.contexts[0].name} {.clusters[0].cluster}'
+`, 0755)
+
+	res := runCLI(t, f.cwd, append(f.env, "EDITED="+edited, "SOURCE="+f.bKubeconfig, "B_ENV="+f.bEnv), "install", "probe", "--env-file", f.bEnv)
+	if res.code != 0 || hitsA.Load() != 0 || proxied.Load() != 0 || hitsB.Load() != 2 {
+		t.Fatalf("exit %d, A %d, proxy %d, B %d, stderr %s", res.code, hitsA.Load(), proxied.Load(), hitsB.Load(), res.stderr)
+	}
+	if !strings.Contains(res.stdout, "ctx-b {") || strings.Contains(res.stdout, "tls-server-name") || strings.Contains(res.stdout, "proxy-url") {
+		t.Fatalf("edited fields reached the target: %s", res.stdout)
+	}
+	// Control: the edited source reaches A without the binding.
+	control := exec.Command(kubectl, "get", "--raw", "/control", "--insecure-skip-tls-verify", "--certificate-authority=")
+	control.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + f.tmp, "KUBERC=off", "KUBECONFIG=" + f.bKubeconfig}
+	_ = control.Run()
+	if hitsA.Load() != 1 {
+		t.Fatal("the edited source does not reach A; the fixture is not meaningful")
+	}
+}

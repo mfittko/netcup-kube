@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/mfittko/netcup-kube/internal/remote"
 	"github.com/spf13/cobra"
@@ -190,9 +191,9 @@ This command:
 Examples:
   netcup-kube remote run bootstrap
   netcup-kube remote run pair
-  netcup-kube remote run --env-file ./config/netcup-kube.env bootstrap
+  netcup-kube remote --config ./config/netcup-kube.env run --env-file ./config/netcup-kube.env bootstrap
   netcup-kube remote run --branch main --pull bootstrap
-  netcup-kube remote run --no-tty --env-file ./env/test.env bootstrap
+  netcup-kube remote --host test.example.com run --no-tty --env-file ./env/test.env bootstrap
   netcup-kube remote run -- dns --help`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg, err := loadRemoteConfig(cmd)
@@ -238,12 +239,14 @@ This command:
 - Runs the netcup-kube install command on the remote host
 - Forces a TTY by default for interactive prompts
 
-Note: Remote flags (--env-file, --branch, --pull, --no-tty) must come BEFORE the recipe name.
+Note: Remote flags (--config, --host, --user, --env-file, --branch, --pull, --no-tty) must come BEFORE the recipe name.
+      --config or --host selects the server. --env-file only uploads a file and needs one of them.
       Recipe flags (--namespace, --storage, etc.) come AFTER the recipe name.
 
 Examples:
   netcup-kube remote install argo-cd --host cd.example.com
-  netcup-kube remote install --env-file ./config/netcup-kube.env redis --namespace platform --storage 20Gi
+  netcup-kube remote install --config ./deploy/b.env argo-cd --host cd.example.com
+  netcup-kube remote install --config ./config/netcup-kube.env --env-file ./env/redis.env redis --namespace platform --storage 20Gi
   netcup-kube remote install --branch main --pull postgres --uninstall
   netcup-kube remote install --no-tty dashboard`,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -260,24 +263,28 @@ Examples:
 				return cmd.Help()
 			}
 			// Remote flags that take values
-			if arg == "--env-file" || arg == "--branch" || arg == "--ref" {
-				if i+1 >= len(args) {
-					return fmt.Errorf("flag %s requires a value", arg)
+			name, val, hasVal := strings.Cut(arg, "=")
+			switch name {
+			case "--env-file", "--branch", "--ref", "--host", "--user", "--config":
+				if !hasVal {
+					i++
+					if i >= len(args) {
+						return fmt.Errorf("flag %s requires a value", name)
+					}
+					val = args[i]
 				}
-				val := args[i+1]
+				// An empty server selector must not fall back to the default server.
+				if val == "" {
+					return fmt.Errorf("flag %s requires a value", name)
+				}
 				// Prevent interpreting another flag as the value
-				if len(val) > 0 && val[0] == '-' {
-					return fmt.Errorf("flag %s requires a value, but got another flag %q", arg, val)
+				if val[0] == '-' {
+					return fmt.Errorf("flag %s requires a value, but got another flag %q", name, val)
 				}
-				switch arg {
-				case "--env-file":
-					runEnvFile = val
-				case "--branch":
-					runBranch = val
-				case "--ref":
-					runRef = val
+				if err := cmd.Flags().Set(strings.TrimPrefix(name, "--"), val); err != nil {
+					return err
 				}
-				i += 2
+				i++
 				continue
 			}
 			// Boolean flags
@@ -336,6 +343,9 @@ Examples:
 }
 
 func loadRemoteConfig(cmd *cobra.Command) (*remote.Config, error) {
+	if cmd.Flags().Changed("env-file") && remoteConfigPath == "" && remoteHost == "" {
+		return nil, fmt.Errorf("--env-file does not select the server of 'remote'; add --config <file> or --host <host>")
+	}
 	cfg := buildRemoteConfig(cmd)
 	if err := cfg.LoadConfigFromEnv(cfg.ConfigPath); err != nil {
 		return nil, fmt.Errorf("failed to load config: %w", err)

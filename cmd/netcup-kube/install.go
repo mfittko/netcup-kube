@@ -1,15 +1,16 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
+	"syscall"
 
-	"github.com/mfittko/netcup-kube/internal/config"
-	"github.com/mfittko/netcup-kube/internal/tunnel"
+	"github.com/mfittko/netcup-kube/internal/executor"
+	"github.com/mfittko/netcup-kube/internal/target"
 	"github.com/spf13/cobra"
 )
 
@@ -27,6 +28,9 @@ var installCmd = &cobra.Command{
 This command installs recipes (add-ons) such as Argo CD, PostgreSQL, Redis,
 Sealed Secrets, Prometheus, and more. Each recipe is installed via its
 dedicated install script.
+
+--env-file <file> selects one deployment by its KUBECONFIG and NETCUP_KUBE_CONTEXT.
+The target is fixed at the start. Copy the kubeconfig and start the SSH tunnel first.
 
 Available recipes:
   argo-cd                  Install Argo CD (GitOps continuous delivery tool)
@@ -48,6 +52,14 @@ Examples:
   netcup-kube install redis --namespace platform --storage 20Gi`,
 	DisableFlagParsing: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		// Global flags may come before or after the recipe name
+		_, _, _, remaining := parseGlobalFlagsFromArgs(args)
+		selected, err := selectedEnvFile(args)
+		if err != nil {
+			return err
+		}
+		args = remaining
+
 		// Need at least the recipe name
 		if len(args) < 1 {
 			return cmd.Help()
@@ -58,8 +70,15 @@ Examples:
 			return cmd.Help()
 		}
 
-		recipe := args[0]
-		_, _, _, recipeArgs := parseGlobalFlagsFromArgs(args[1:])
+		recipe, recipeArgs := args[0], args[1:]
+		if selected != "" {
+			for _, arg := range recipeArgs {
+				if flag, _, _ := strings.Cut(arg, "="); flag == "--host" || flag == "--admin-host" {
+					return fmt.Errorf("%s changes the edge proxy of the default server and is refused with --env-file; "+
+						"run the recipe on the selected server: netcup-kube remote --config %q install %s %s <fqdn>", flag, selected, recipe, flag)
+				}
+			}
+		}
 
 		// Find project root
 		projectRoot, err := findProjectRoot()
@@ -83,12 +102,7 @@ Examples:
 			return fmt.Errorf("failed to make recipe script executable: %w", err)
 		}
 
-		// Setup environment
-		configDir := filepath.Join(projectRoot, "config")
-		localKubeconfig := filepath.Join(configDir, "k3s.yaml")
-		envFile := filepath.Join(configDir, "netcup-kube.env")
-
-		// Check if this is a help request - if so, skip kubeconfig setup
+		// Check if this is a help request - if so, skip the target selection
 		isHelpRequest := false
 		for _, arg := range recipeArgs {
 			if arg == "-h" || arg == "--help" || arg == "help" {
@@ -100,59 +114,38 @@ Examples:
 		// Parse --host flag for automatic domain management
 		hostArg, adminHostArg := parseRecipeHostArgs(recipeArgs)
 
-		// Ensure kubeconfig is available (unless just showing help)
-		kubeconfig := os.Getenv("KUBECONFIG")
-		if !isHelpRequest {
-			// If KUBECONFIG isn't set, default to the repo's ./config/k3s.yaml when running locally.
-			// When running on the server, prefer the node-local kubeconfig.
-			if kubeconfig == "" {
-				if _, err := os.Stat(serverKubeconfigPath); err == nil {
-					kubeconfig = serverKubeconfigPath
-				} else {
-					kubeconfig = localKubeconfig
-				}
-			}
-
-			// If we are using a local kubeconfig path and it's missing, fetch it via scp.
-			// This also covers the case where the user set KUBECONFIG explicitly to a local path.
-			if kubeconfig != serverKubeconfigPath {
-				if _, err := os.Stat(kubeconfig); err != nil {
-					fmt.Printf("Kubeconfig %s not found. Fetching from remote...\n", kubeconfig)
-					if err := fetchKubeconfig(envFile, kubeconfig, filepath.Dir(kubeconfig)); err != nil {
-						return err
-					}
-					fmt.Printf("Kubeconfig saved to %s\n", kubeconfig)
-				}
-			}
-		}
-
-		// Check if tunnel is needed and running (when not using the server's kubeconfig path, and not just showing help)
-		if !isHelpRequest && kubeconfig != serverKubeconfigPath {
-			if err := ensureTunnelRunning(envFile, projectRoot); err != nil {
-				return err
-			}
-		}
-
 		// Run the recipe
 		recipeCmd := exec.Command(recipeScript, recipeArgs...)
 		executable, err := os.Executable()
 		if err != nil {
 			return fmt.Errorf("could not locate running executable: %w", err)
 		}
-		recipeCmd.Env = append(os.Environ(), cfg.ToEnvSlice()...)
-		recipeCmd.Env = append(recipeCmd.Env, "NETCUP_KUBE_BIN="+executable)
-		if kubeconfig != "" {
-			recipeCmd.Env = append(recipeCmd.Env, fmt.Sprintf("KUBECONFIG=%s", kubeconfig))
-		}
+		recipeCmd.Env = append(cfg.ToEnvSlice(), "NETCUP_KUBE_BIN="+executable, "NETCUP_KUBE_ENV_FILE="+selected)
 		recipeCmd.Stdin = os.Stdin
 		recipeCmd.Stdout = os.Stdout
 		recipeCmd.Stderr = os.Stderr
 
-		if err := recipeCmd.Run(); err != nil {
-			if exitErr, ok := err.(*exec.ExitError); ok {
-				os.Exit(exitErr.ExitCode())
+		if isHelpRequest {
+			// "help" can also be an option value, so the recipe must not find any cluster.
+			recipeCmd.Env = append(target.WithoutTarget(recipeCmd.Env), "KUBECONFIG="+os.DevNull)
+			err = recipeCmd.Run()
+		} else {
+			var resolver target.Resolver
+			if resolver, err = newTargetResolver(); err != nil {
+				return err
 			}
-			return fmt.Errorf("recipe execution failed: %w", err)
+			err = resolver.Run(target.Selection{EnvFile: selected}, recipeCmd)
+		}
+		if err != nil {
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) {
+				return fmt.Errorf("recipe %s did not run: %w", recipe, err)
+			}
+			code := exitErr.ExitCode()
+			if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+				code = 128 + int(ws.Signal())
+			}
+			return executor.ExitCodeError{Code: code}
 		}
 
 		// If recipe succeeded and --host/--admin-host were specified, auto-add domain(s) to Caddy
@@ -188,7 +181,8 @@ Examples:
 						fmt.Printf("\nAdding %s to Caddy edge-http domains...\n", domain)
 
 						// Run the domain add command
-						dnsCmd := exec.Command(remoteBin, buildRemoteDNSAddDomainsArgs(tmpEnvPath, domain)...)
+						defaultConfig := filepath.Join(projectRoot, "config", "netcup-kube.env")
+						dnsCmd := exec.Command(remoteBin, buildRemoteDNSAddDomainsArgs(defaultConfig, tmpEnvPath, domain)...)
 						dnsCmd.Stdout = os.Stdout
 						dnsCmd.Stderr = os.Stderr
 
@@ -207,8 +201,25 @@ Examples:
 	},
 }
 
-func buildRemoteDNSAddDomainsArgs(envFile string, domain string) []string {
-	return []string{"remote", "run", "--no-tty", "--env-file", envFile, "--", "dns", "--type", "edge-http", "--add-domains", domain}
+// selectedEnvFile returns the one --env-file value in args, or "" when there is none.
+func selectedEnvFile(args []string) (string, error) {
+	f := onceFlag{name: "env-file"}
+	for i, arg := range args {
+		value, found := strings.CutPrefix(arg, "--env-file=")
+		if arg == "--env-file" && i+1 < len(args) {
+			value, found = args[i+1], true
+		}
+		if found {
+			if err := f.Set(value); err != nil {
+				return "", err
+			}
+		}
+	}
+	return f.value, nil
+}
+
+func buildRemoteDNSAddDomainsArgs(configFile, envFile, domain string) []string {
+	return []string{"remote", "--config", configFile, "run", "--no-tty", "--env-file", envFile, "--", "dns", "--type", "edge-http", "--add-domains", domain}
 }
 
 func parseRecipeHostArgs(recipeArgs []string) (host string, adminHost string) {
@@ -243,115 +254,4 @@ func uniqueNonEmptyStrings(values []string) []string {
 		unique = append(unique, trimmed)
 	}
 	return unique
-}
-
-func fetchKubeconfig(envFile, localKubeconfig, configDir string) error {
-	// Check if env file exists
-	if _, err := os.Stat(envFile); err != nil {
-		return fmt.Errorf("ERROR: %s not found. Please create it from the example", envFile)
-	}
-
-	// Load env file to get MGMT_HOST and MGMT_USER
-	env, err := config.LoadEnvFileToMap(envFile)
-	if err != nil {
-		return fmt.Errorf("failed to load env file: %w", err)
-	}
-
-	remoteHost := env["MGMT_HOST"]
-	if remoteHost == "" {
-		remoteHost = env["MGMT_IP"]
-	}
-	if remoteHost == "" {
-		return fmt.Errorf("ERROR: MGMT_HOST not set in %s", envFile)
-	}
-
-	remoteUser := env["MGMT_USER"]
-	if remoteUser == "" {
-		remoteUser = "ops"
-	}
-
-	// Ensure config directory exists
-	if err := os.MkdirAll(configDir, 0755); err != nil {
-		return fmt.Errorf("failed to create config directory: %w", err)
-	}
-
-	// Fetch kubeconfig via scp
-	fmt.Printf("Fetching kubeconfig from %s@%s:/etc/rancher/k3s/k3s.yaml\n", remoteUser, remoteHost)
-
-	scpCmd := exec.Command("scp",
-		fmt.Sprintf("%s@%s:/etc/rancher/k3s/k3s.yaml", remoteUser, remoteHost),
-		localKubeconfig)
-	scpCmd.Stdout = os.Stdout
-	scpCmd.Stderr = os.Stderr
-
-	if err := scpCmd.Run(); err != nil {
-		return fmt.Errorf("failed to fetch kubeconfig: %w", err)
-	}
-
-	return nil
-}
-
-// resolveTunnelTarget picks the tunnel user, host and local port from env.
-// Same precedence as `netcup-kube ssh tunnel`: TUNNEL_* overrides MGMT_*.
-func resolveTunnelTarget(env map[string]string) (user, host, localPort string) {
-	host = firstNonEmpty(env["TUNNEL_HOST"], env["MGMT_HOST"], env["MGMT_IP"])
-	user = firstNonEmpty(env["TUNNEL_USER"], env["MGMT_USER"], "ops")
-	localPort = firstNonEmpty(env["TUNNEL_LOCAL_PORT"], "6443")
-	return user, host, localPort
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-func ensureTunnelRunning(envFile, projectRoot string) error {
-	// Load env file to get tunnel settings
-	env, err := config.LoadEnvFileToMap(envFile)
-	if err != nil {
-		// If env file doesn't exist, use defaults
-		env = make(map[string]string)
-	}
-
-	remoteUser, remoteHost, tunnelPort := resolveTunnelTarget(env)
-
-	if remoteHost == "" || remoteUser == "" {
-		// Can't check tunnel without host/user info
-		return nil
-	}
-
-	// Create tunnel manager
-	mgr := tunnel.New(remoteUser, remoteHost, tunnelPort, "127.0.0.1", "6443")
-
-	// Check if tunnel is running
-	if mgr.IsRunning() {
-		fmt.Printf("Using tunnel: localhost:%s -> %s:6443\n", tunnelPort, remoteHost)
-		return nil
-	}
-
-	// Tunnel not running, start it
-	fmt.Println("SSH tunnel not running. Starting tunnel...")
-
-	if err := mgr.Start(); err != nil {
-		troubleshooting := fmt.Sprintf("\n\nTroubleshooting:\n  - Verify TUNNEL_HOST/MGMT_HOST=%s and TUNNEL_USER/MGMT_USER=%s are correct\n  - Check SSH access: ssh %s@%s\n  - Start tunnel manually: netcup-kube ssh tunnel start",
-			remoteHost, remoteUser, remoteUser, remoteHost)
-		return fmt.Errorf("failed to start SSH tunnel: %w%s", err, troubleshooting)
-	}
-
-	// Give tunnel a moment to establish
-	time.Sleep(1 * time.Second)
-
-	// Verify tunnel is now running
-	if !mgr.IsRunning() {
-		troubleshooting := fmt.Sprintf("\n\nTroubleshooting:\n  - Check SSH access: ssh %s@%s\n  - View tunnel status: netcup-kube ssh tunnel status\n  - Start tunnel manually: netcup-kube ssh tunnel start",
-			remoteUser, remoteHost)
-		return fmt.Errorf("tunnel failed to start (verify SSH access and known_hosts)%s", troubleshooting)
-	}
-
-	fmt.Printf("Using tunnel: localhost:%s -> %s:6443\n", tunnelPort, remoteHost)
-	return nil
 }

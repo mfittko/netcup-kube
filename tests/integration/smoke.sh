@@ -34,6 +34,7 @@ echo "  ✓ netcup-kube ssh --help"
 ./bin/netcup-kube install --help > /dev/null
 echo "  ✓ netcup-kube install --help"
 bash tests/integration/llm-proxy-secret.sh
+bash tests/integration/recipe-kubeconfig.sh
 
 # metoro --client-service is interpolated into OTTL/YAML; unsafe values must be refused
 # before any kubectl/helm call (the guard runs right after argument parsing).

@@ -1,0 +1,137 @@
+package target
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// WithoutTarget returns environ without the variables that may select or redirect a target.
+func WithoutTarget(environ []string) []string {
+	kept := make([]string, 0, len(environ))
+	for _, kv := range environ {
+		if key, _, _ := strings.Cut(kv, "="); !isolated(key) {
+			kept = append(kept, kv)
+		}
+	}
+	return kept
+}
+
+// Run resolves sel once and runs cmd against that target. cmd.Env must hold the complete
+// environment of cmd; Run replaces every target setting in it.
+//
+// KUBECONFIG becomes a private file followed by the source kubeconfig. kubectl and helm take a
+// context or cluster entry from the first file that holds it, so the private file fixes the
+// context, the server and the CA for the whole run. The sign-in data stays in the source file.
+// Interrupt signals are forwarded to cmd, and the private file is removed after cmd ends.
+func (r Resolver) Run(sel Selection, cmd *exec.Cmd) error {
+	sigs := make(chan os.Signal, 8)
+	for _, s := range interruptSignals {
+		if !signal.Ignored(s) { // keep nohup working
+			signal.Notify(sigs, s)
+		}
+	}
+	defer close(sigs)
+	defer signal.Stop(sigs)
+
+	t, err := r.Resolve(sel, false)
+	if err != nil {
+		return err
+	}
+	if t.Transport == "ssh" {
+		return errors.New("KUBE_TRANSPORT=ssh is not supported until exact tunnel verification exists; " +
+			"start the tunnel yourself (netcup-kube ssh tunnel start) and set KUBE_TRANSPORT=direct")
+	}
+	if err := t.reachable(); err != nil {
+		return err
+	}
+
+	private, err := t.writePrivate()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(private) }()
+
+	r.Environ = WithoutTarget(cmd.Env)
+	ctx, stop := signal.NotifyContext(context.Background(), interruptSignals...)
+	defer stop()
+	env, cleanup, err := r.kubectlEnv(ctx, envMap(r.Environ))
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	cmd.Env = append(env, "KUBECONFIG="+private+string(os.PathListSeparator)+t.Kubeconfig)
+
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() {
+		for s := range sigs {
+			_ = cmd.Process.Signal(s)
+		}
+	}()
+	return cmd.Wait()
+}
+
+// reachable dials an API server on a loopback address, where a closed SSH tunnel is the usual
+// failure, and names the command that starts the tunnel.
+func (t *Target) reachable() error {
+	u, err := url.Parse(t.Server)
+	if err != nil {
+		return err
+	}
+	host := u.Hostname()
+	if t.cluster.ProxyURL != "" || (host != "localhost" && !net.ParseIP(host).IsLoopback()) {
+		return nil
+	}
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, firstNonEmpty(u.Port(), "443")), 3*time.Second)
+	if err != nil {
+		start := "netcup-kube ssh tunnel start"
+		if t.ConfigSource != nil {
+			start += fmt.Sprintf(" --env-file %q", *t.ConfigSource)
+		}
+		return fmt.Errorf("API server %s of context %q is not reachable (%w); start the SSH tunnel: %s", t.Server, t.Context, err, start)
+	}
+	return conn.Close()
+}
+
+// writePrivate writes the selected context and cluster, without any user entry, to a new file
+// with mode 0600 and returns its path.
+func (t *Target) writePrivate() (string, error) {
+	if u, err := url.Parse(t.cluster.ProxyURL); err != nil || u.User != nil {
+		return "", fmt.Errorf("cluster %q: proxy-url must be a valid URL without userinfo", t.Cluster)
+	}
+	content, err := json.Marshal(map[string]any{
+		"apiVersion": "v1", "kind": "Config", "current-context": t.Context,
+		"contexts": []any{map[string]any{"name": t.Context, "context": map[string]string{
+			"cluster": t.Cluster, "user": t.User, "namespace": t.Namespace}}},
+		"clusters": []any{map[string]any{"name": t.Cluster, "cluster": t.cluster}},
+	})
+	if err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp("", "netcup-kube-target-*.json")
+	if err != nil {
+		return "", err
+	}
+	// kubectl skips a KUBECONFIG entry that it cannot find, and would then use the source context.
+	if !filepath.IsAbs(f.Name()) || strings.ContainsRune(f.Name()+t.Kubeconfig, os.PathListSeparator) {
+		err = fmt.Errorf("TMPDIR must be absolute, and TMPDIR and the kubeconfig path must not contain %q", os.PathListSeparator)
+	} else {
+		_, err = f.Write(content)
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}

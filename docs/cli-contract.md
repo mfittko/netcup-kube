@@ -59,7 +59,7 @@ netcup-kube <command> [options]
 
 **Requirements:**
 - Commands that modify the cluster (`bootstrap`, `join`, `dns`, `pair`) must run as root (via `sudo` or as root user)
-- Commands that interact with the cluster (`install`) require KUBECONFIG or SSH access to fetch it
+- Commands that interact with the cluster (`install`) require an existing kubeconfig and a reachable API server
 - Requires Debian-based system (tested on Debian 13)
 
 ---
@@ -133,13 +133,17 @@ netcup-kube install <recipe> [recipe-options]
 - `--namespace <name>` — Namespace to install into (recipe-specific default; not accepted by `gha-runners`)
 
 **Environment:**
-- `KUBECONFIG` — Kubeconfig to use (auto-fetched from remote if not set and not on server)
+- `KUBECONFIG`, `NETCUP_KUBE_CONTEXT` — Selection without `--env-file`
 
 **Behavior:**
-- If `KUBECONFIG` is not set and not on the server (`/etc/rancher/k3s/k3s.yaml` doesn't exist):
-  - Fetches kubeconfig from `MGMT_HOST` via `scp` using `MGMT_USER` from `config/netcup-kube.env`
-  - Saves to `config/k3s.yaml`
-  - Starts SSH tunnel if needed (checks `netcup-kube-tunnel` status, starts if not running)
+- `--env-file <file>` selects the deployment. It is accepted before `install`, before the recipe name and after it. Conflicting values refuse.
+- `install` resolves the target once, with the rules of `netcup-kube target` below. A failed resolution, `KUBE_TRANSPORT=ssh` and an unreachable API server on a loopback address refuse before the recipe starts.
+- `install` never copies a kubeconfig and never starts a tunnel. Run `scp <user>@<host>:/etc/rancher/k3s/k3s.yaml <file>` and `netcup-kube ssh tunnel start --env-file <file>` yourself.
+- The recipe gets `KUBECONFIG=<private file>:<source kubeconfig>`. The private file (mode 0600) fixes the context, the namespace, the server and the CA for the whole run. It holds no user entry, and a `proxy-url` with userinfo refuses. It is removed after success, failure and `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGQUIT`; these signals are forwarded to the recipe.
+- The variables of "Ambient isolation" below are removed from the recipe environment, also when the env file sets them. `KUBERC` is controlled as described under "Kubectl calls".
+- The exit code of the recipe is kept. A recipe that a signal ends gives 128 plus the signal number.
+- `--host` and `--admin-host` refuse together with `--env-file`, because the edge proxy step changes the default server. Use `netcup-kube remote --config <file> install <recipe> --host <fqdn>`.
+- A recipe script that is started directly uses `KUBECONFIG`, else `/etc/rancher/k3s/k3s.yaml`, for `kubectl` and `helm`.
 - If `--host` is specified and recipe succeeds:
   - Auto-adds domain to Caddy edge-http domains (when running locally, not on server)
 
@@ -167,6 +171,7 @@ netcup-kube remote [--host <host-or-ip>] [--user <name>] [--pubkey <path>] [--re
 - `--pubkey <path>` — SSH public key to use (default: `~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub`)
 - `--repo <url>` — Git repository URL (default: `https://github.com/mfittko/netcup-kube.git` - this is the upstream repository)
 - `--config <path>` — Config file path (default: `config/netcup-kube.env`)
+- `--env-file <path>` does not select the server. Every `remote` command refuses it without `--config` or `--host`.
 
 **Command: `provision`**
 - Pushes SSH key to root@host (uses `sshpass` if available, prompts for password otherwise)
@@ -201,7 +206,8 @@ netcup-kube remote run [--no-tty] [--env-file <path>] [--branch <name>] [--ref <
 netcup-kube remote install [--no-tty] [--env-file <path>] [--branch <name>] [--ref <ref>] [--pull|--no-pull] <recipe> [recipe-options]
 ```
 - Runs the `netcup-kube install` command on the remote management node
-- Same options as `run` command
+- Same options as `run` command. `--host`, `--user` and `--config` before the recipe name select the server; `--host` after the recipe name is a recipe option.
+- An uploaded env file that sets `KUBECONFIG` selects a kubeconfig path on the server. Use a file without `KUBECONFIG` for the upload.
 - Supports all recipe names and options
 
 **Environment:**
@@ -219,7 +225,7 @@ netcup-kube target inspect [selection flags] [-o|--output text|json] [--check]
 netcup-kube target verify  [selection flags] --fingerprint sha256:<64 lowercase hex>
 ```
 
-**Selection flags** (`--flag value` and `--flag=value`; in this release `--kubeconfig` and `--context` are accepted only by the `target` commands):
+**Selection flags** (`--flag value` and `--flag=value`; `--kubeconfig` and `--context` are accepted only by the `target` commands):
 - `--env-file <file>` — The sole deployment configuration. Every command accepts the root `--env-file` flag; on `target` it applies the stricter selection rules below (one value only, no flag-like value). It must exist and be readable. It must set `KUBECONFIG` (relative to the file's directory), or the caller passes `--kubeconfig`. There is no fallback to `/etc/rancher/k3s/k3s.yaml` or `config/k3s.yaml`.
 - `--kubeconfig <file>` — One kubeconfig file. Relative paths resolve from the invocation directory.
 - `--context <name>` — Context in that file.
@@ -229,10 +235,10 @@ netcup-kube target verify  [selection flags] --fingerprint sha256:<64 lowercase 
 - Explicit mode applies when `--env-file`, `--kubeconfig`, `--context`, `KUBECONFIG` or `NETCUP_KUBE_CONTEXT` is present.
   - With `--env-file`: kubeconfig is `--kubeconfig`, else the file's `KUBECONFIG`. Context is `--context`, else the file's `NETCUP_KUBE_CONTEXT`, else the kubeconfig's `current-context`.
   - Without `--env-file`: no default env file is loaded. Kubeconfig is `--kubeconfig`, else `KUBECONFIG`. Context is `--context`, else `NETCUP_KUBE_CONTEXT`, else `current-context`. Ambient `NETCUP_KUBE_CONTEXT` applies only when the kubeconfig also comes from ambient `KUBECONFIG`; it never selects a context in a `--kubeconfig` file. `--context` with ambient `KUBECONFIG` is allowed. A context without a kubeconfig refuses.
-- Until slice target-launch ships, `install` and direct scripts ignore `NETCUP_KUBE_CONTEXT` from an env file; only the `target` commands read it. `install` uses the process `KUBECONFIG`, else its existing defaults, and the kubeconfig's `current-context`. `KUBECONFIG` in the shared default file is not isolated: when the kubeconfig file is missing, `scripts/recipes/lib.sh` sources `config/netcup-kube.env`, then uses and fetches (scp) into that file's `KUBECONFIG`, resolved against the caller's working directory. Set `KUBECONFIG` there only with that effect in mind, or keep it in a separate `--env-file` deployment file.
+- `install` uses the same resolution. Direct recipe scripts read no env file and follow `KUBECONFIG` only.
 - A `KUBECONFIG` path list refuses; select one file. The selected context must exist exactly once, with its cluster and user entries.
 - Ambient isolation: for an env file, `KUBECONFIG`, `NETCUP_KUBE_CONTEXT`, `KUBE_TRANSPORT`, `DEFAULT_USER`, `MGMT_*`, `TUNNEL_*`, `EDGE_*`, `CADDY_*`, `HELM_KUBE*` and `HELM_NAMESPACE` are removed from the process environment before `${VAR}` interpolation. A reference to one of them must be assigned earlier in the same file, otherwise the command refuses. A reference to any other unset variable expands to the empty string. For example, `TUNNEL_HOST=${MGMT_HOST}` never picks up an ambient `MGMT_HOST`.
-- Legacy mode (no selector): at most one of `./config/netcup-kube.env`, then the checkout's `config/netcup-kube.env` (no merge). Kubeconfig is its `KUBECONFIG`, else an existing `/etc/rancher/k3s/k3s.yaml`, else the checkout's `config/k3s.yaml`. An unreadable selected candidate refuses and never falls through to the next one. A missing kubeconfig prints a copy instruction. The `target` commands never fetch a kubeconfig over SSH; `install` keeps its existing fetch in this release.
+- Legacy mode (no selector): at most one of `./config/netcup-kube.env`, then the checkout's `config/netcup-kube.env` (no merge). Kubeconfig is its `KUBECONFIG`, else an existing `/etc/rancher/k3s/k3s.yaml`, else the checkout's `config/k3s.yaml`. An unreadable selected candidate refuses and never falls through to the next one. A missing kubeconfig prints a copy instruction. No command fetches a kubeconfig over SSH.
 - Transport is `direct` unless the selected env file sets `KUBE_TRANSPORT=ssh`. The tunnel tuple comes from that file only: host `TUNNEL_HOST`, `MGMT_HOST`, `MGMT_IP`; user `TUNNEL_USER`, `MGMT_USER`, `DEFAULT_USER`, `ops`; local `127.0.0.1:${TUNNEL_LOCAL_PORT:-6443}`; remote `${TUNNEL_REMOTE_HOST:-127.0.0.1}:${TUNNEL_REMOTE_PORT:-6443}`. Ports must be decimal integers from 1 to 65535 without leading zeros; the ssh user, ssh host and remote host must be non-empty, contain no whitespace and not start with `-`. Otherwise the command refuses. The `target` commands never start a tunnel.
 
 **Identity:**
@@ -749,14 +755,14 @@ These elements define the public CLI contract and **must not change** without a 
    - `/etc/caddy/Caddyfile` for Caddy config
    - `/var/lib/rancher/k3s/server/node-token` for join token
    - `config/netcup-kube.env` for local config (relative to repo root)
-   - `config/k3s.yaml` for fetched kubeconfig (relative to repo root)
+   - `config/k3s.yaml` for the default local kubeconfig (relative to repo root)
 
 9. **Behavior Contracts**
    - TTY detection mechanism (stdin/stdout or `/dev/tty`)
    - Non-TTY mode returns defaults without prompting
    - `DRY_RUN=true` logs commands without executing
    - `netcup-kube remote run` forces TTY by default (unless `--no-tty`)
-   - `netcup-kube install` auto-fetches kubeconfig and starts tunnel if needed
+   - `netcup-kube install` fixes one cluster target per run and refuses when it cannot resolve it
 
 ### May Change (Non-Breaking Enhancements)
 
