@@ -127,7 +127,7 @@ Examples:
 
 		if isHelpRequest {
 			// "help" can also be an option value, so the recipe must not find any cluster.
-			recipeCmd.Env = append(target.WithoutTarget(recipeCmd.Env), "KUBECONFIG="+os.DevNull)
+			recipeCmd.Env = append(target.WithoutTarget(recipeCmd.Env, selected == ""), "KUBECONFIG="+os.DevNull)
 			err = recipeCmd.Run()
 		} else {
 			var resolver target.Resolver

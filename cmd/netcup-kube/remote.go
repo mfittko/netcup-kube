@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -252,8 +253,9 @@ Examples:
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Manual flag parsing since DisableFlagParsing is enabled
 		var (
-			recipeArgs []string
-			i          = 0
+			recipeArgs  []string
+			installArgs = []string{"install"}
+			i           = 0
 		)
 
 		// Parse remote flags
@@ -303,6 +305,16 @@ Examples:
 				i++
 				continue
 			}
+			// Flags of the remote install command
+			if arg == "--dry-run" || arg == "--dry-run-write-files" {
+				installArgs = append(installArgs, arg)
+				i++
+				continue
+			}
+			// Any other flag would end this loop and hide a later --config or --host.
+			if strings.HasPrefix(arg, "-") {
+				return fmt.Errorf("flag %s is not accepted between 'remote' and the recipe name", name)
+			}
 			// Everything else is recipe name + args
 			recipeArgs = args[i:]
 			break
@@ -310,6 +322,11 @@ Examples:
 
 		if len(recipeArgs) == 0 {
 			return cmd.Help()
+		}
+		for _, arg := range recipeArgs {
+			if name, _, _ := strings.Cut(arg, "="); name == "--env-file" && remoteConfigPath == "" && remoteHost == "" {
+				return errEnvFileServer
+			}
 		}
 
 		cfg, err := loadRemoteConfig(cmd)
@@ -322,8 +339,6 @@ Examples:
 			runPull = true
 		}
 
-		// Build install command arguments
-		installArgs := []string{"install"}
 		installArgs = append(installArgs, recipeArgs...)
 
 		opts := remote.RunOptions{
@@ -342,9 +357,17 @@ Examples:
 	},
 }
 
+var errEnvFileServer = errors.New("--env-file does not select the server of 'remote'; add --config <file> or --host <host>")
+
 func loadRemoteConfig(cmd *cobra.Command) (*remote.Config, error) {
+	// An empty server selector must not fall back to the default server.
+	for name, value := range map[string]string{"config": remoteConfigPath, "host": remoteHost} {
+		if cmd.Flags().Changed(name) && value == "" {
+			return nil, fmt.Errorf("flag --%s requires a value", name)
+		}
+	}
 	if cmd.Flags().Changed("env-file") && remoteConfigPath == "" && remoteHost == "" {
-		return nil, fmt.Errorf("--env-file does not select the server of 'remote'; add --config <file> or --host <host>")
+		return nil, errEnvFileServer
 	}
 	cfg := buildRemoteConfig(cmd)
 	if err := cfg.LoadConfigFromEnv(cfg.ConfigPath); err != nil {

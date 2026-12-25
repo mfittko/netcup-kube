@@ -240,6 +240,39 @@ func TestInstallExitCodes(t *testing.T) {
 	}
 }
 
+// The recipe inherits an ignored SIGHUP, so a hangup must not end it.
+func TestInstallKeepsIgnoredHangup(t *testing.T) {
+	f := newInstallFixture(t)
+	cmd := exec.Command("/bin/sh", "-c", `trap "" HUP; exec "$0" "$@"`, os.Args[0], "install", "probe", "--env-file", f.bEnv)
+	cmd.Dir, cmd.Env = f.cwd, append(f.env, "NETCUP_KUBE_TEST_RUN_MAIN=1", "PROBE=kill -HUP $$; exit 3")
+	out, _ := cmd.CombinedOutput()
+	if code := cmd.ProcessState.ExitCode(); code != 3 {
+		t.Fatalf("exit %d output %s", code, out)
+	}
+	f.assertCalls(t, "kubectl")
+}
+
+// Without --env-file the recipe may run the edge step of this host, which needs its settings.
+func TestInstallEdgeSettings(t *testing.T) {
+	f := newInstallFixture(t)
+	defaultEnv := filepath.Join(f.cwd, "config", "netcup-kube.env")
+	if err := os.Remove(defaultEnv); err != nil { // the fixture makes it unreadable
+		t.Fatal(err)
+	}
+	writeFile(t, defaultEnv, "EDGE_UPSTREAM=http://127.0.0.1:1\n", 0600)
+	env := append(f.env, "CADDY_CERT_MODE=http01", `PROBE=echo "edge:$EDGE_UPSTREAM,$CADDY_CERT_MODE,$MGMT_HOST"`)
+	for want, args := range map[string][]string{
+		"edge:http://127.0.0.1:1,http01,\n": {"install", "probe"},
+		"edge:,,\n":                         {"install", "probe", "--env-file", f.bEnv},
+	} {
+		res := runCLI(t, f.cwd, env, args...)
+		if res.code != 0 || !strings.HasSuffix(res.stdout, want) {
+			t.Fatalf("%q: exit %d stdout %q stderr %q", args, res.code, res.stdout, res.stderr)
+		}
+	}
+	f.assertClean(t)
+}
+
 // Recipes accept a host from the environment too, so the shared helper must not change an edge proxy.
 func TestInstallWithEnvFileSkipsEdgeStep(t *testing.T) {
 	f := newInstallFixture(t)
@@ -287,6 +320,14 @@ func TestRemoteSelectsServer(t *testing.T) {
 		{[]string{"remote", "--config=", "install", "redis"}, ""},
 		{[]string{"remote", "install", "--host", "--no-tty", "redis"}, ""},
 		{[]string{"remote", "install", "--config"}, ""},
+		{[]string{"remote", "--config=", "run", "pair"}, ""},
+		{[]string{"remote", "--host=", "--config", f.bEnv, "git"}, ""},
+		{[]string{"remote", "install", "redis", "--env-file", f.bEnv}, ""},
+		{[]string{"remote", "install", "redis", "--env-file=" + f.bEnv}, ""},
+		{[]string{"remote", "--pubkey", "k", "--config", f.bEnv, "install", "redis"}, ""},
+		{[]string{"--dry-run", "remote", "--config", f.bEnv, "install", "redis"}, "b-user@b-mgmt.example"},
+		{[]string{"remote", "install", "--dry-run-write-files", "--host", "b-host.example", "redis"}, "a-user@b-host.example"},
+		{[]string{"remote", "--config", f.bEnv, "install", "redis", "--env-file", "server.env"}, "b-user@b-mgmt.example"},
 		{[]string{"remote", "--config", f.bEnv, "install", "redis"}, "b-user@b-mgmt.example"},
 		{[]string{"remote", "--config=" + f.bEnv, "install", "redis"}, "b-user@b-mgmt.example"},
 		{[]string{"remote", "install", "--config", f.bEnv, "--env-file", f.bEnv, "redis"}, "b-user@b-mgmt.example"},
@@ -301,12 +342,19 @@ func TestRemoteSelectsServer(t *testing.T) {
 			res := runCLI(t, f.cwd, f.env, tc.args...)
 			log := readFile(t, f.remoteLog)
 			if tc.want == "" {
-				if res.code != 1 || log != "" || !(strings.Contains(res.stderr, "add --config <file> or --host <host>") || strings.Contains(res.stderr, "requires a value")) {
+				if res.code != 1 || log != "" || !(strings.Contains(res.stderr, "add --config <file> or --host <host>") ||
+					strings.Contains(res.stderr, "requires a value") || strings.Contains(res.stderr, "--pubkey is not accepted between")) {
 					t.Fatalf("exit %d stderr %q remote %q", res.code, res.stderr, log)
 				}
 				return
 			}
-			if res.code != 0 || !strings.Contains(log, "'install' 'redis'") || strings.Count(log, ".example") != strings.Count(log, tc.want) {
+			call := "'install' 'redis'"
+			for _, arg := range tc.args {
+				if strings.HasPrefix(arg, "--dry-run") {
+					call = "'install' '" + arg + "' 'redis'"
+				}
+			}
+			if res.code != 0 || !strings.Contains(log, call) || strings.Count(log, ".example") != strings.Count(log, tc.want) {
 				t.Fatalf("exit %d stderr %q remote %q", res.code, res.stderr, log)
 			}
 		})

@@ -16,10 +16,13 @@ import (
 )
 
 // WithoutTarget returns environ without the variables that may select or redirect a target.
-func WithoutTarget(environ []string) []string {
+// keepEdge keeps EDGE_* and CADDY_*, which the edge step of a recipe on the server reads.
+func WithoutTarget(environ []string, keepEdge bool) []string {
 	kept := make([]string, 0, len(environ))
 	for _, kv := range environ {
-		if key, _, _ := strings.Cut(kv, "="); !isolated(key) {
+		key, _, _ := strings.Cut(kv, "=")
+		edge := strings.HasPrefix(key, "EDGE_") || strings.HasPrefix(key, "CADDY_")
+		if !isolated(key) || keepEdge && edge {
 			kept = append(kept, kv)
 		}
 	}
@@ -61,16 +64,21 @@ func (r Resolver) Run(sel Selection, cmd *exec.Cmd) error {
 	}
 	defer func() { _ = os.Remove(private) }()
 
-	r.Environ = WithoutTarget(cmd.Env)
+	r.Environ = WithoutTarget(cmd.Env, sel.EnvFile == "")
 	ctx, stop := signal.NotifyContext(context.Background(), interruptSignals...)
-	defer stop()
 	env, cleanup, err := r.kubectlEnv(ctx, envMap(r.Environ))
+	stop() // before Start, so that cmd inherits an ignored SIGHUP
 	if err != nil {
 		return err
 	}
 	defer cleanup()
 	cmd.Env = append(env, "KUBECONFIG="+private+string(os.PathListSeparator)+t.Kubeconfig)
 
+	select {
+	case s := <-sigs:
+		return fmt.Errorf("interrupted by signal: %s", s)
+	default:
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
