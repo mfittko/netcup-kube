@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -23,7 +24,7 @@ func WithoutTarget(environ []string, keepEdge bool) []string {
 	for _, kv := range environ {
 		key, _, _ := strings.Cut(kv, "=")
 		edge := strings.HasPrefix(key, "EDGE_") || strings.HasPrefix(key, "CADDY_")
-		if !isolated(key) || keepEdge && edge {
+		if !Isolated(key) || keepEdge && edge {
 			kept = append(kept, kv)
 		}
 	}
@@ -103,6 +104,8 @@ func (r Resolver) Run(sel Selection, cmd *exec.Cmd) error {
 		case err := <-done:
 			// After a signal, a descendant may still start kubectl and must find the private file.
 			if signaled || len(sigs) > 0 {
+				// Without this, a write to a closed stderr ends the process before the cleanup.
+				signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 				fmt.Fprintln(os.Stderr, "install is waiting for the remaining processes of the recipe")
 				_, _ = io.Copy(io.Discard, alive)
 			}

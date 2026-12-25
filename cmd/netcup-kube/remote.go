@@ -3,10 +3,14 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/mfittko/netcup-kube/internal/config"
 	"github.com/mfittko/netcup-kube/internal/remote"
+	"github.com/mfittko/netcup-kube/internal/target"
 	"github.com/spf13/cobra"
 )
 
@@ -242,6 +246,7 @@ This command:
 
 Note: Remote flags (--config, --host, --user, --env-file, --branch, --pull, --no-tty) must come BEFORE the recipe name.
       --config or --host selects the server. --env-file only uploads a file and needs one of them.
+      --pubkey and --repo are not accepted.
       Recipe flags (--namespace, --storage, etc.) come AFTER the recipe name.
 
 Examples:
@@ -362,13 +367,21 @@ var errEnvFileServer = errors.New("--env-file does not select the server of 'rem
 
 func loadRemoteConfig(cmd *cobra.Command) (*remote.Config, error) {
 	// An empty server selector must not fall back to the default server.
-	for name, value := range map[string]string{"config": remoteConfigPath, "host": remoteHost} {
-		if cmd.Flags().Changed(name) && value == "" {
-			return nil, fmt.Errorf("flag --%s requires a value", name)
+	for _, flag := range [][2]string{{"config", remoteConfigPath}, {"host", remoteHost}} {
+		if cmd.Flags().Changed(flag[0]) && flag[1] == "" {
+			return nil, fmt.Errorf("flag --%s requires a value", flag[0])
 		}
 	}
 	if cmd.Flags().Changed("env-file") && remoteConfigPath == "" && remoteHost == "" {
 		return nil, errEnvFileServer
+	}
+	if remoteConfigPath != "" {
+		// LoadConfigFromEnv below would fill an unassigned ${VAR} from the environment, which may name
+		// another deployment. A missing file keeps its handling there.
+		lookup := func(name string) (string, bool) { return os.Getenv(name), !target.Isolated(name) }
+		if _, err := config.ParseEnvFile(remoteConfigPath, lookup); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("failed to load config: %w", err)
+		}
 	}
 	cfg := buildRemoteConfig(cmd)
 	if err := cfg.LoadConfigFromEnv(cfg.ConfigPath); err != nil {

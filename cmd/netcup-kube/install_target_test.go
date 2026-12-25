@@ -259,6 +259,29 @@ kill -TERM $PPID; wait`
 	f.assertCalls(t, "kubectl")
 }
 
+// In a pipeline, Ctrl-C can end the reader of stderr before install writes its wait message.
+func TestInstallCleansUpWhenStderrIsClosed(t *testing.T) {
+	f := newInstallFixture(t)
+	writeFile(t, filepath.Join(filepath.Dir(f.cwd), "bin", "kubectl"), strings.Replace(stubTool, "\n", `
+if [ "$1" = kuberc ]; then echo '{"apiVersion":"kubectl.config.k8s.io/v1beta1","kind":"Preference"}'; exit; fi
+`, 1), 0755)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close()
+	defer func() { _ = w.Close() }()
+	cmd := exec.Command(os.Args[0], "install", "probe", "--env-file", f.bEnv)
+	// Exit code 8 means that the recipe did not get both temporary files.
+	cmd.Dir, cmd.Stderr, cmd.Env = f.cwd, w, append(f.env, "NETCUP_KUBE_TEST_RUN_MAIN=1", "KUBERC=prefs",
+		`PROBE=[ -f "${KUBECONFIG%%:*}" ] && [ -f "$KUBERC" ] || exit 8
+trap "exit 9" TERM; kill -TERM $PPID; i=0; while [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done`)
+	if err := cmd.Run(); cmd.ProcessState.ExitCode() != 9 {
+		t.Errorf("install ended with %v, want exit status 9", err)
+	}
+	f.assertClean(t)
+}
+
 func TestInstallDoesNotWaitForChildAfterNormalExit(t *testing.T) {
 	f := newInstallFixture(t)
 	probe := `sleep 30 > /dev/null 2>&1 & echo "$!"`
@@ -340,11 +363,24 @@ func TestRemoteSelectsServer(t *testing.T) {
 	if err := os.Remove(defaultEnv); err != nil { // the fixture makes it unreadable
 		t.Fatal(err)
 	}
-	writeFile(t, defaultEnv, "MGMT_HOST=a-mgmt.example\nMGMT_USER=a-user\n", 0600)
+	// The environment names A in TUNNEL_HOST and DEFAULT_USER. Only the default file may use that.
+	writeFile(t, defaultEnv, "MGMT_HOST=${TUNNEL_HOST}\nMGMT_USER=a-user\n", 0600)
+	env := append(f.env, "B_HOST=b-mgmt.example")
+	file := func(name, content string) string {
+		writeFile(t, filepath.Join(f.bDir, name), content, 0600)
+		return filepath.Join(f.bDir, name)
+	}
+	ambient := file("ambient.env", "MGMT_HOST=${TUNNEL_HOST}\n")
 	for _, tc := range []struct {
 		args []string
-		want string // user@host, or "" for a refusal
+		want string // user@host, "" for a refusal, or the unresolved reference that refuses
 	}{
+		{[]string{"remote", "--config", ambient, "install", "redis"}, "unresolved ${TUNNEL_HOST}"},
+		{[]string{"remote", "--host", "b-host.example", "--config", ambient, "install", "redis"}, "unresolved ${TUNNEL_HOST}"},
+		{[]string{"remote", "--config", file("user.env", "MGMT_HOST=b-mgmt.example\nMGMT_USER=${DEFAULT_USER}\n"), "install", "redis"}, "unresolved ${DEFAULT_USER}"},
+		{[]string{"remote", "--config", file("assigned.env", "TUNNEL_HOST=b-mgmt.example\nMGMT_HOST=${TUNNEL_HOST}\n"), "install", "redis"}, "cubeadmin@b-mgmt.example"},
+		{[]string{"remote", "--config", file("other.env", "MGMT_HOST=${B_HOST}\n"), "install", "redis"}, "cubeadmin@b-mgmt.example"},
+		{[]string{"remote", "--host", "b-host.example", "--config", "none.env", "install", "redis"}, "cubeadmin@b-host.example"},
 		{[]string{"--env-file", f.bEnv, "remote", "run", "pair"}, ""},
 		{[]string{"remote", "run", "--env-file", f.bEnv, "pair"}, ""},
 		{[]string{"remote", "git", "--env-file", f.bEnv}, ""},
@@ -370,12 +406,18 @@ func TestRemoteSelectsServer(t *testing.T) {
 		{[]string{"remote", "--host", "b-host.example", "run", "--env-file", f.bEnv, "install", "redis"}, "a-user@b-host.example"},
 		{[]string{"remote", "install", "redis"}, "a-user@a-mgmt.example"},
 	} {
-		t.Run(strings.ReplaceAll(strings.Join(tc.args, " "), f.bEnv, "B"), func(t *testing.T) {
+		t.Run(strings.ReplaceAll(strings.Join(tc.args, " "), f.bDir, "B"), func(t *testing.T) {
 			if err := os.RemoveAll(f.remoteLog); err != nil {
 				t.Fatal(err)
 			}
-			res := runCLI(t, f.cwd, f.env, tc.args...)
+			res := runCLI(t, f.cwd, env, tc.args...)
 			log := readFile(t, f.remoteLog)
+			if strings.HasPrefix(tc.want, "unresolved") {
+				if res.code != 1 || log != "" || !strings.Contains(res.stderr, tc.want) {
+					t.Fatalf("exit %d stderr %q remote %q", res.code, res.stderr, log)
+				}
+				return
+			}
 			if tc.want == "" {
 				if res.code != 1 || log != "" || !(strings.Contains(res.stderr, "add --config <file> or --host <host>") ||
 					strings.Contains(res.stderr, "requires a value") || strings.Contains(res.stderr, "--pubkey is not accepted between")) {

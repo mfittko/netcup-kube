@@ -142,7 +142,7 @@ netcup-kube install <recipe> [recipe-options]
 - The recipe gets `KUBECONFIG=<private file>:<source kubeconfig>`. The private file (mode 0600) fixes the context, the namespace, the server and the CA for the whole run. It holds no user entry, and a `proxy-url` with userinfo refuses. It is removed after success, failure and `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGQUIT`; these signals are forwarded to the recipe. After a forwarded signal, `install` prints a message, waits without a time limit until every remaining process of the recipe has ended, and then removes the file.
 - The variables of "Ambient isolation" below are removed from the recipe environment, also when the env file sets them. Without `--env-file`, the recipe keeps `EDGE_*` and `CADDY_*`. `KUBERC` is controlled as described under "Kubectl calls".
 - The exit code of the recipe is kept. A recipe that a signal ends gives 128 plus the signal number.
-- `--host` and `--admin-host` refuse together with `--env-file`, because the edge proxy step changes the default server. Use `netcup-kube remote --config <file> install <recipe> --host <fqdn>`.
+- `--host` and `--admin-host` refuse together with `--env-file`, because the edge proxy step changes the default server. Use `netcup-kube remote --config <file> install <recipe> --host <fqdn>`. A host from the recipe environment, for example `OPENCLAW_HOST`, is accepted with `--env-file`. The recipe then changes no edge proxy and prints the command to run: `netcup-kube remote --config <file> run -- dns --type edge-http --add-domains <fqdn>`.
 - A recipe script that is started directly uses `KUBECONFIG`, else `/etc/rancher/k3s/k3s.yaml`, for `kubectl` and `helm`.
 - If `--host` is specified and recipe succeeds:
   - Auto-adds domain to Caddy edge-http domains (when running locally, not on server)
@@ -170,7 +170,7 @@ netcup-kube remote [--host <host-or-ip>] [--user <name>] [--pubkey <path>] [--re
 - `--user <name>` — SSH user (default: `cubeadmin`, or `MGMT_USER` from config)
 - `--pubkey <path>` — SSH public key to use (default: `~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub`)
 - `--repo <url>` — Git repository URL (default: `https://github.com/mfittko/netcup-kube.git` - this is the upstream repository)
-- `--config <path>` — Config file path (default: `config/netcup-kube.env`)
+- `--config <path>` — Config file path (default: `config/netcup-kube.env`). In a file given with `--config`, a `${VAR}` reference to a variable of "Ambient isolation" below must be assigned earlier in the same file, otherwise the command refuses before any SSH call. Other references expand from the environment.
 - `--env-file <path>` does not select the server. Every `remote` command refuses it without `--config` or `--host`.
 
 **Command: `provision`**

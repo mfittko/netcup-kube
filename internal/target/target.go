@@ -141,8 +141,8 @@ var fingerprintPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // ValidFingerprint reports whether s is "sha256:" followed by 64 lowercase hex digits.
 func ValidFingerprint(s string) bool { return fingerprintPattern.MatchString(s) }
 
-// isolated reports whether an ambient variable may select or redirect a target.
-func isolated(key string) bool {
+// Isolated reports whether an ambient variable may select or redirect a target.
+func Isolated(key string) bool {
 	switch key {
 	case "KUBECONFIG", "NETCUP_KUBE_CONTEXT", "KUBE_TRANSPORT", "DEFAULT_USER", "HELM_NAMESPACE":
 		return true
@@ -221,7 +221,7 @@ func loadEnvFile(p string, env map[string]string) (map[string]string, string, er
 		return nil, "", err
 	}
 	file, err := config.ParseEnvFile(source, func(name string) (string, bool) {
-		if isolated(name) {
+		if Isolated(name) {
 			return "", false
 		}
 		return env[name], true

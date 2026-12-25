@@ -55,7 +55,8 @@ Environment:
   KUBECONFIG                 Kubeconfig to use. If not set, defaults to /etc/rancher/k3s/k3s.yaml (on the node).
 
                              When running locally via `bin/netcup-kube install ...`, the kubeconfig defaults to
-                             ./config/k3s.yaml and is fetched automatically via scp if missing.
+                             ./config/k3s.yaml. A missing kubeconfig refuses. Copy it first:
+                             scp <user>@<host>:/etc/rancher/k3s/k3s.yaml <file>
   CONFIRM=true               Required for non-interactive destructive actions.
   LLM_PROXY_CHART_VERSION    Alternative to --chart-version.
   LLM_PROXY_USE_OCI          true|false (default: true) - use OCI chart from ghcr.io.
