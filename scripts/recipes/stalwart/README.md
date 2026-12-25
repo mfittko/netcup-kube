@@ -202,6 +202,8 @@ Failed orders are under Management, Tasks. If a DNS record appears too late, inc
 
 A new sending address can have a poor reputation, and receivers can treat its mail as spam. An outbound relay reduces this risk.
 
+Before you add the relay, allow outbound TCP to its port, 465 or 587, in the netcup firewall. The prerequisites open only the outbound TCP ports 25 and 443, and 53 for DNS.
+
 1. Under Settings, MTA, Outbound, Routes, create a route of the type `Relay` with the name `smarthost`. Set the host, the port, the user name and the password of the relay. For port 465, turn on `implicitTls`. For port 587, leave it off, because the connection uses STARTTLS.
 2. Under Settings, MTA, Outbound, Strategy, set the route expression. Keep the first rule, so that local mail stays local:
 
