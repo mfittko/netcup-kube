@@ -87,14 +87,6 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   exit 0
 fi
 
-KUBECONFIG="${KUBECONFIG:-}"
-if [[ -z "${KUBECONFIG}" ]]; then
-  if [[ -f "/etc/rancher/k3s/k3s.yaml" ]]; then
-    KUBECONFIG="/etc/rancher/k3s/k3s.yaml"
-  fi
-fi
-[[ -n "${KUBECONFIG}" ]] || die "KUBECONFIG not set and /etc/rancher/k3s/k3s.yaml not found"
-
 log "Installing Argo CD into namespace: ${ARGO_NS}"
 
 log "Ensuring namespace exists"
@@ -154,5 +146,4 @@ Next steps
     Then open: https://localhost:8080  (accept self-signed cert)
 
 - If you exposed via --host, ensure the domain resolves to the node IP and is in your Caddy edge-http list.
-    From laptop: bin/netcup-kube remote run dns --type edge-http --add-domains "${ARGO_HOST:-cd.example.com}"
 EOF

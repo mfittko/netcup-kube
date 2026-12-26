@@ -102,6 +102,8 @@ type Target struct {
 	Tunnel        *Tunnel `json:"tunnel"`
 	Fingerprint   string  `json:"fingerprint"`
 	LiveCheck     string  `json:"live_check"`
+
+	cluster clusterEntry // captured entry with its CA inlined, for Run
 }
 
 type canonical struct {
@@ -139,8 +141,8 @@ var fingerprintPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // ValidFingerprint reports whether s is "sha256:" followed by 64 lowercase hex digits.
 func ValidFingerprint(s string) bool { return fingerprintPattern.MatchString(s) }
 
-// isolated reports whether an ambient variable may select or redirect a target.
-func isolated(key string) bool {
+// Isolated reports whether an ambient variable may select or redirect a target.
+func Isolated(key string) bool {
 	switch key {
 	case "KUBECONFIG", "NETCUP_KUBE_CONTEXT", "KUBE_TRANSPORT", "DEFAULT_USER", "HELM_NAMESPACE":
 		return true
@@ -219,7 +221,7 @@ func loadEnvFile(p string, env map[string]string) (map[string]string, string, er
 		return nil, "", err
 	}
 	file, err := config.ParseEnvFile(source, func(name string) (string, bool) {
-		if isolated(name) {
+		if Isolated(name) {
 			return "", false
 		}
 		return env[name], true
@@ -266,7 +268,7 @@ func (r Resolver) Resolve(sel Selection, check bool) (*Target, error) {
 			}
 		}
 		if kubeconfig == "" {
-			return nil, fmt.Errorf("env file %s sets no KUBECONFIG; set it there or pass --kubeconfig", source)
+			return nil, fmt.Errorf("env file %s sets no KUBECONFIG; set it there (only the target commands accept --kubeconfig)", source)
 		}
 		contextName = firstNonEmpty(contextName, file["NETCUP_KUBE_CONTEXT"])
 	case sel.Kubeconfig != "" || sel.Context != "" || env["KUBECONFIG"] != "" || env["NETCUP_KUBE_CONTEXT"] != "":
@@ -276,7 +278,7 @@ func (r Resolver) Resolve(sel Selection, check bool) (*Target, error) {
 			}
 		}
 		if kubeconfig == "" {
-			return nil, errors.New("a context was selected without a kubeconfig; pass --kubeconfig or set KUBECONFIG")
+			return nil, errors.New("a context was selected without a kubeconfig; set KUBECONFIG (only the target commands accept --kubeconfig)")
 		}
 		// Ambient NETCUP_KUBE_CONTEXT selects only within the ambient KUBECONFIG.
 		if sel.Kubeconfig == "" {
@@ -291,7 +293,8 @@ func (r Resolver) Resolve(sel Selection, check bool) (*Target, error) {
 	}
 
 	if err := readable(kubeconfig); err != nil {
-		return nil, fmt.Errorf("kubeconfig is not readable: %w", err)
+		return nil, fmt.Errorf("kubeconfig is not readable: %w; if it is missing, copy it explicitly "+
+			"(for example: scp <user>@<host>:/etc/rancher/k3s/k3s.yaml %q)", err, kubeconfig)
 	}
 	if kubeconfig, err = realpath(kubeconfig); err != nil {
 		return nil, err
@@ -306,7 +309,7 @@ func (r Resolver) Resolve(sel Selection, check bool) (*Target, error) {
 
 	// One signal context covers every kubectl call, so an interrupt kills the running call and
 	// the deferred projection cleanup still runs.
-	ctx, stop := signal.NotifyContext(context.Background(), interruptSignals...)
+	ctx, stop := signal.NotifyContext(context.Background(), interruptSignals()...)
 	defer stop()
 	toolEnv, cleanup, err := r.kubectlEnv(ctx, env)
 	if err != nil {
@@ -385,7 +388,7 @@ func (r Resolver) legacy(env map[string]string, t *Target) (map[string]string, s
 	if _, err := os.Stat(kubeconfig); kubeconfig == "" || errors.Is(err, fs.ErrNotExist) {
 		return nil, "", fmt.Errorf("no kubeconfig found: copy the cluster kubeconfig explicitly "+
 			"(for example: scp <user>@<host>:/etc/rancher/k3s/k3s.yaml %s), set KUBECONFIG in the env file, "+
-			"or pass --kubeconfig; netcup-kube target never fetches a kubeconfig automatically",
+			"or set the KUBECONFIG variable; netcup-kube never fetches a kubeconfig automatically",
 			firstNonEmpty(kubeconfig, "config/k3s.yaml"))
 	}
 	return file, kubeconfig, nil
@@ -443,16 +446,20 @@ func validPort(s string) bool {
 	return err == nil && n <= 65535
 }
 
+type clusterEntry struct {
+	Server             string `json:"server"`
+	CAFile             string `json:"certificate-authority,omitempty"`
+	CAData             string `json:"certificate-authority-data,omitempty"`
+	Insecure           bool   `json:"insecure-skip-tls-verify,omitempty"`
+	ServerName         string `json:"tls-server-name,omitempty"`
+	ProxyURL           string `json:"proxy-url,omitempty"`
+	DisableCompression bool   `json:"disable-compression,omitempty"`
+}
+
 type kubeconfigView struct {
 	Clusters []struct {
-		Name    string `json:"name"`
-		Cluster struct {
-			Server     string `json:"server"`
-			CAFile     string `json:"certificate-authority"`
-			CAData     string `json:"certificate-authority-data"`
-			Insecure   bool   `json:"insecure-skip-tls-verify"`
-			ServerName string `json:"tls-server-name"`
-		} `json:"cluster"`
+		Name    string       `json:"name"`
+		Cluster clusterEntry `json:"cluster"`
 	} `json:"clusters"`
 	Users []struct {
 		Name string `json:"name"`
@@ -476,7 +483,8 @@ func identity(raw []byte, contextName string, t *Target) error {
 	}
 	contextName = firstNonEmpty(contextName, kc.CurrentContext)
 	if contextName == "" {
-		return fmt.Errorf("no context selected and kubeconfig %s has no current-context; pass --context", t.Kubeconfig)
+		return fmt.Errorf("no context selected and kubeconfig %s has no current-context; "+
+			"set NETCUP_KUBE_CONTEXT or its current-context (only the target commands accept --context)", t.Kubeconfig)
 	}
 	n, ci := 0, 0
 	for i, c := range kc.Contexts {
@@ -545,7 +553,9 @@ func identity(raw []byte, contextName string, t *Target) error {
 		sum := sha256.Sum256(ca)
 		digest := hex.EncodeToString(sum[:])
 		t.TLS.CASHA256 = &digest
+		c.CAFile, c.CAData = "", base64.StdEncoding.EncodeToString(ca)
 	}
+	t.cluster = c
 	t.TLS.SystemRoots = ca == nil
 	if c.ServerName != "" {
 		name := c.ServerName

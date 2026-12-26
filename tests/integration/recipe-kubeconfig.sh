@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# A recipe that is started directly without KUBECONFIG uses one kubeconfig for kubectl and helm.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+fixture="$(mktemp -d)"
+trap 'rm -rf "${fixture:?}"' EXIT
+cat > "${fixture}/kubectl" << 'STUB'
+#!/usr/bin/env bash
+echo "${0##*/} ${KUBECONFIG-<unset>}$(env | grep -E '^HELM_(KUBE|NAMESPACE)')" >> "${STUB_LOG}"
+STUB
+cp "${fixture}/kubectl" "${fixture}/helm"
+chmod +x "${fixture}/kubectl" "${fixture}/helm"
+
+env -u KUBECONFIG STUB_LOG="${fixture}/calls" PATH="${fixture}:${PATH}" \
+  HELM_KUBEAPISERVER=https://a.example:6443 HELM_KUBECONTEXT=a HELM_NAMESPACE=a \
+  bash scripts/recipes/sealed-secrets/install.sh > /dev/null
+calls="$(sort -u "${fixture}/calls")"
+if [[ "${calls}" != $'helm /etc/rancher/k3s/k3s.yaml\nkubectl /etc/rancher/k3s/k3s.yaml' ]]; then
+  echo "Error: direct recipe used different kubeconfigs: ${calls}" >&2
+  exit 1
+fi
+echo "  ✓ direct recipe uses one kubeconfig for kubectl and helm"

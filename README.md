@@ -80,7 +80,43 @@ Cluster target inspection
 - `netcup-kube target verify [selection flags] --fingerprint sha256:<hex>` exits 0 only when the resolved target matches.
 - An explicit `--env-file` is the only deployment configuration. Ambient `KUBECONFIG`, `NETCUP_KUBE_CONTEXT`, `KUBE_TRANSPORT`, `DEFAULT_USER`, `MGMT_*`, `TUNNEL_*`, `EDGE_*`, `CADDY_*`, `HELM_KUBE*` and `HELM_NAMESPACE` do not fill it in.
 - Without a selector the legacy defaults apply (`./config/netcup-kube.env`, else the checkout's file; then its `KUBECONFIG`, `/etc/rancher/k3s/k3s.yaml` or `config/k3s.yaml`). The `target` commands never copy a kubeconfig from the server; copy it yourself, for example `scp ops@<host>:/etc/rancher/k3s/k3s.yaml config/k3s.yaml`.
-- In this release only the `target` commands accept `--kubeconfig` and `--context`. `install` keeps its current behavior. See `docs/cli-contract.md`.
+- Only the `target` commands accept `--kubeconfig` and `--context`. `install` selects with `--env-file`. See [docs/cli-contract.md](docs/cli-contract.md).
+
+Manage a second cluster
+1) Create a directory outside the checkout, and copy the kubeconfig of the second server:
+   ```bash
+   mkdir -p ~/.config/netcup-kube/b
+   scp ops@b.example.com:/etc/rancher/k3s/k3s.yaml ~/.config/netcup-kube/b/kubeconfig.yaml
+   chmod 600 ~/.config/netcup-kube/b/kubeconfig.yaml
+   ```
+2) Give the cluster its own local tunnel port. The k3s cluster and context names are `default`:
+   ```bash
+   kubectl --kubeconfig ~/.config/netcup-kube/b/kubeconfig.yaml config set-cluster default --server https://127.0.0.1:16443
+   ```
+3) Create `~/.config/netcup-kube/b/b.env`. `KUBECONFIG` is relative to the directory of this file:
+   ```bash
+   KUBECONFIG=kubeconfig.yaml
+   MGMT_HOST=b.example.com
+   MGMT_USER=ops
+   TUNNEL_LOCAL_PORT=16443
+   ```
+4) Start the tunnel, check the target and install. `ssh tunnel` prefers `MGMT_*` and `TUNNEL_*` variables of your shell over the file, so unset them first:
+   ```bash
+   ./bin/netcup-kube ssh tunnel start --env-file ~/.config/netcup-kube/b/b.env
+   ./bin/netcup-kube target inspect --env-file ~/.config/netcup-kube/b/b.env --check
+   ./bin/netcup-kube install redis --env-file ~/.config/netcup-kube/b/b.env
+   ```
+5) For commands on the second server, use `remote --config`: `./bin/netcup-kube remote --config ~/.config/netcup-kube/b/b.env install argo-cd --host cd.example.com`
+
+`install` no longer copies a kubeconfig and no longer starts a tunnel, also for the default cluster. Run these commands yourself:
+- Missing kubeconfig: `scp ops@<host>:/etc/rancher/k3s/k3s.yaml config/k3s.yaml`
+- Closed tunnel: `./bin/netcup-kube ssh tunnel start`, for a second cluster with `--env-file <file>`
+
+Limits
+- Two deployments need different local tunnel ports and different CAs. `install` refuses `KUBE_TRANSPORT=ssh`.
+- The selection protects against mistakes. Recipe code that sets its own kubeconfig can bypass it.
+- `install --host` changes the edge proxy of the default server. For this reason `install` refuses `--host` and `--admin-host` together with `--env-file`.
+- `netcup-claw` has no target selection.
 
 Contributing: install recipes
 - Install recipes live under `scripts/recipes/<name>/` and are dispatched via `netcup-kube install <name>`.
