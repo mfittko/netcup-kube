@@ -252,12 +252,6 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   exit 0
 fi
 
-# read_object <kubectl args...>: empty output means "not found". Any other failure stops the install.
-read_object() {
-  k "$@" --ignore-not-found ||
-    die "Could not read the cluster state. Nothing was changed. Restore the cluster access and rerun the install."
-}
-
 if [[ "${BLOCK_PRIVATE_EGRESS}" == "true" ]]; then
   # These reads and refusals come before the first write. Only IPv4: the policies allow no IPv6 egress.
   ipv4='([0-9]{1,3}\.){3}[0-9]{1,3}'
