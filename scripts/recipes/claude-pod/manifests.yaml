@@ -42,6 +42,8 @@ metadata:
   namespace: "__NAMESPACE__"
 spec:
   replicas: 1
+  # Must exceed the 3600 seconds of the startup probe. Otherwise a rerun fails at once while the pod still starts.
+  progressDeadlineSeconds: 3900
   # Two pods must never share the volume.
   strategy:
     type: Recreate

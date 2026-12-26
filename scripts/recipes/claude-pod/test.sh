@@ -160,6 +160,7 @@ while IFS= read -r setting; do
     fail "not exactly once in the Deployment: ${setting}"
 done << EOF
 replicas: 1
+progressDeadlineSeconds: 3900
 matchLabels: {app: claude-pod}
 labels: {app: claude-pod}
 automountServiceAccountToken: false
