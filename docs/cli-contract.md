@@ -135,7 +135,7 @@ Limits of `--block-private-egress`:
 - The network controller applies the rules shortly after a pod starts. A service container or a `docker://` step starts at once and can open a connection in this short time. A connection that is already open survives.
 - Host processes on ports 30000 to 32767 of the node of the pod stay reachable.
 
-Remove the block for all scale sets in `arc-runners`. `--kubeconfig` and `--context` must select the cluster of the install, because the current ones of the shell can select another cluster. The output of `--uninstall` holds both values:
+Remove the block for all scale sets in `arc-runners`. `--kubeconfig` and `--context` must select the cluster of the install, because the current ones of the shell can select another cluster. The output of `--uninstall` holds both values. If you start the recipe script directly with a `KUBECONFIG` path list, the output holds `KUBECONFIG=<list> kubectl --context <context>` with the whole list. In all other cases, the commands have this form:
 
 ```bash
 kubectl --kubeconfig <file> --context <context> -n arc-runners delete networkpolicy gha-runners gha-runners-api --ignore-not-found

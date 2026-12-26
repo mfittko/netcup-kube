@@ -79,7 +79,7 @@ mkdir "${TMP}/live"
 # Most cases pass a token; it must never appear in the output.
 SENTINEL="fixture-canary"
 export PATH="${TMP}/bin:${PATH}" DRY_RUN=true KUBECONFIG="${TMP}/kubeconfig" GITHUB_PAT="${SENTINEL}" CALLS="${TMP}/calls" HELM_DRIVER=""
-unset STUB_INSTALLED STUB_READ_FAILURE STUB_STDIN_LOG STUB_FAIL STUB_KUBECONFIG
+unset STUB_INSTALLED STUB_READ_FAILURE STUB_STDIN_LOG STUB_FAIL STUB_KUBECONFIG NETCUP_KUBE_CONFIG_SOURCE
 export STUB_CONTEXT="fixture-context"
 export STUB_NODES=$'node-a InternalIP=192.0.2.10 ExternalIP=203.0.113.10 Hostname=node-a\nnode-b InternalIP=192.0.2.11 InternalIP=2001:db8::11 ExternalIP=192.0.2.11 Hostname=192.0.2.99\n'
 export STUB_SERVICE='10.43.0.1|443' STUB_SLICES=$'192.0.2.10 192.0.2.11|6443\n192.0.2.12|7443 8443\n'
@@ -306,25 +306,37 @@ done
 expect 0 "[DRY_RUN] k label namespace arc-runners --overwrite pod-security.kubernetes.io/enforce=baseline" -- --repo o/app --block-private-egress
 grep -Fq "kubectl fixture-kubeconfig get nodes " "${CALLS}" || fail "dry-run skips the address reads"
 # An uninstall keeps the policies and the label, reads no addresses and prints the removal commands.
-# uninstall_prints <KUBECONFIG> <context> <expected flags>
+# uninstall_prints <KUBECONFIG> <context> <expected command start>
 uninstall_prints() {
   : > "${TMP}/live/calls"
-  DRY_RUN=false CONFIRM=true CALLS="${TMP}/live/calls" KUBECONFIG="$1" STUB_KUBECONFIG="$1" STUB_CONTEXT="$2" expect 0 "  kubectl $3 -n arc-runners delete networkpolicy gha-runners gha-runners-api --ignore-not-found
-  kubectl $3 label namespace arc-runners pod-security.kubernetes.io/enforce-" -- --repo o/app --uninstall
+  DRY_RUN=false CONFIRM=true CALLS="${TMP}/live/calls" KUBECONFIG="$1" STUB_KUBECONFIG="$1" STUB_CONTEXT="$2" expect 0 "  $3 -n arc-runners delete networkpolicy gha-runners gha-runners-api --ignore-not-found
+  $3 label namespace arc-runners pod-security.kubernetes.io/enforce-" -- --repo o/app --uninstall
   grep -Fq " delete " "${TMP}/live/calls" || fail "uninstall deleted nothing"
   if grep -Eq 'jsonpath| label |networkpolic' "${TMP}/live/calls"; then fail "uninstall reads addresses or touches the policies"; fi
 }
-uninstall_prints "${TMP}/live/kubeconfig" fixture-context "--kubeconfig ${TMP}/live/kubeconfig --context fixture-context"
-# `netcup-kube install` puts a private file first, which is gone after the run.
-uninstall_prints "${TMP}/private.json:${TMP}/live/kubeconfig" fixture-context "--kubeconfig ${TMP}/live/kubeconfig --context fixture-context"
+uninstall_prints "${TMP}/live/kubeconfig" fixture-context "kubectl --kubeconfig ${TMP}/live/kubeconfig --context fixture-context"
+# `netcup-kube install` puts a private file first, which is gone after the run. It always sets the source.
+NETCUP_KUBE_CONFIG_SOURCE="" uninstall_prints "${TMP}/private.json:${TMP}/live/kubeconfig" fixture-context "kubectl --kubeconfig ${TMP}/live/kubeconfig --context fixture-context"
 [[ "${OUT}" != *"private.json"* ]] || fail "uninstall prints the private kubeconfig"
 mkdir "${TMP}/a b"
 : > "${TMP}/a b/kubeconfig"
-uninstall_prints "${TMP}/a b/kubeconfig" "my context" "--kubeconfig ${TMP}/a\\ b/kubeconfig --context my\\ context"
+uninstall_prints "${TMP}/a b/kubeconfig" "my context" "kubectl --kubeconfig ${TMP}/a\\ b/kubeconfig --context my\\ context"
+# In a direct run, the first file of a list wins, so the commands need the whole list.
+uninstall_prints "${TMP}/a b/kubeconfig:${TMP}/live/kubeconfig" "my context" "KUBECONFIG=${TMP}/a\\ b/kubeconfig:${TMP}/live/kubeconfig kubectl --context my\\ context"
+# The commands also work from another directory. An empty list entry stays empty, as kubectl skips it.
+cd "${TMP}"
+uninstall_prints live/kubeconfig fixture-context "kubectl --kubeconfig ${TMP}/live/kubeconfig --context fixture-context"
+uninstall_prints ":a b/kubeconfig::${TMP}/kubeconfig:live/kubeconfig" fixture-context "KUBECONFIG=:${TMP}/a\\ b/kubeconfig::${TMP}/kubeconfig:${TMP}/live/kubeconfig kubectl --context fixture-context"
+cd "${OLDPWD}"
 # An unset context refuses before the confirmation, and the context read is the only call.
-: > "${TMP}/live/calls"
-DRY_RUN=false CONFIRM=false CALLS="${TMP}/live/calls" KUBECONFIG="${TMP}/live/kubeconfig" STUB_CONTEXT="" expect 1 "Could not read the current context of ${TMP}/live/kubeconfig. Nothing was changed." -- --repo o/app --uninstall
-[[ "$(cat "${TMP}/live/calls")" == "${call} config current-context" ]] || fail "a call other than the context read before refusing"
+# uninstall_refuses <KUBECONFIG> <expected command start>
+uninstall_refuses() {
+  : > "${TMP}/live/calls"
+  DRY_RUN=false CONFIRM=false CALLS="${TMP}/live/calls" KUBECONFIG="$1" STUB_KUBECONFIG="$1" STUB_CONTEXT="" expect 1 "Could not read the current context of $1. Nothing was changed. Set one with: $2 config use-context <context>. Then rerun the uninstall." -- --repo o/app --uninstall
+  [[ "$(cat "${TMP}/live/calls")" == "${call} config current-context" ]] || fail "a call other than the context read before refusing"
+}
+uninstall_refuses "${TMP}/a b/kubeconfig" "kubectl --kubeconfig ${TMP}/a\\ b/kubeconfig"
+uninstall_refuses "${TMP}/a b/kubeconfig:${TMP}/live/kubeconfig" "KUBECONFIG=${TMP}/a\\ b/kubeconfig:${TMP}/live/kubeconfig kubectl"
 # The default needs a file in /etc, so this proves the selected path through the refusal. With the
 # file present, the stub refuses the context read, and that refusal names the path too.
 unset KUBECONFIG
