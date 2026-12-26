@@ -500,36 +500,67 @@ const secretStub = `case "$*" in *admin-password*) echo dA==; exit ;; esac
 if [ "$1 $2" = "get secret" ]; then echo '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"llm-proxy-secrets","namespace":"platform"},"data":{"MANAGEMENT_TOKEN":"dA==","ENCRYPTION_KEY":"aw=="}}'; fi
 `
 
-// curlStub records the URL and reports success for every host, so no caller retries.
+// forwardStub stands in for the port-forward to Grafana and records its process id. It lives until it
+// is killed, except with FORWARD=fail. With FORWARD=silent it never reports a port.
+const forwardStub = `if [ "$1" = port-forward ]; then
+  echo $$ >> "$CALLS.pid"
+  if [ "$*" != "port-forward --address 127.0.0.1 -n monitoring svc/kube-prometheus-stack-grafana :80" ]; then echo "unexpected: $*" >&2; exit 2; fi
+  case "$FORWARD" in
+    fail) echo "error: fixture has no Grafana pod" >&2; exit 1 ;;
+    silent) echo "fixture waits for the pod" >&2 ;;
+    *) echo "Forwarding from 127.0.0.1:41234 -> 3000" ;;
+  esac
+  exec /bin/sleep 30
+fi
+`
+
+// curlStub records the URL and reports success for every host, so no caller retries. With
+// FORWARD=ends, the port-forward ends during the health request.
 const curlStub = `#!/bin/sh
 for a in "$@"; do case "$a" in http*) echo "$a" >> "$CALLS.curl" ;; esac; done
+if [ "$FORWARD" = ends ]; then
+  pid=$(tail -n 1 "$CALLS.pid"); kill "$pid"; i=0
+  while kill -0 "$pid" 2> /dev/null && [ $i -lt 100 ]; do /bin/sleep 0.01; i=$((i+1)); done
+fi
 echo 200
 `
 
 func TestRecipesLeaveEdgeAlone(t *testing.T) {
 	f, _ := newEdgeFixture(t)
 	bin := filepath.Join(filepath.Dir(f.cwd), "bin")
-	writeFile(t, filepath.Join(bin, "kubectl"), stubTool+secretStub, 0755)
+	writeFile(t, filepath.Join(bin, "kubectl"), stubTool+secretStub+forwardStub, 0755)
 	writeFile(t, filepath.Join(bin, "curl"), curlStub, 0755)
-	writeFile(t, filepath.Join(bin, "sleep"), "#!/bin/sh\n", 0755)
-	grafana := "http://localhost:3000/api/health\n" + strings.Repeat("http://localhost:3000/api/dashboards/import\n", 3)
+	writeFile(t, filepath.Join(bin, "sleep"), "#!/bin/sh\n[ \"$FORWARD\" = silent ] || exec /bin/sleep 0.01\n", 0755)
+	const health, imports = "http://127.0.0.1:41234/api/health\n", "http://127.0.0.1:41234/api/dashboards/import\n"
+	const warning = "WARNING: Dashboard import encountered errors"
 	for _, tc := range []struct {
 		recipe, args string
 		env          []string
 		hosts        []string // of the printed commands
 		code         int
+		curl         string   // the requests; a new host is absent because Caddy does not serve it yet
+		text         []string // of the output
 	}{
-		{"argo-cd", "--host cd.example.com", nil, []string{"cd.example.com"}, 0},
-		{"kube-prometheus-stack", "--host grafana.example.com", nil, []string{"grafana.example.com"}, 0},
-		{"llm-proxy", "--db-driver sqlite --host llm.example.com --admin-host admin.example.com", nil, []string{"llm.example.com", "admin.example.com"}, 0},
-		{"llm-proxy", "--db-driver sqlite --admin-host=admin.example.com", []string{"DRY_RUN=true"}, []string{"admin.example.com"}, 0},
-		{"llm-proxy", "--db-driver sqlite", nil, nil, 0},
-		{"probe", "--host cd.example.com", []string{"PROBE=exit 7"}, nil, 7},
+		{"argo-cd", "--host cd.example.com", nil, []string{"cd.example.com"}, 0, "", nil},
+		{"kube-prometheus-stack", "--host grafana.example.com", nil, []string{"grafana.example.com"}, 0, health + strings.Repeat(imports, 3),
+			[]string{"Dashboard import complete!", "kubectl port-forward -n monitoring svc/kube-prometheus-stack-grafana 3000:80"}},
+		{"kube-prometheus-stack", "--host grafana.example.com", []string{"FORWARD=fail"}, []string{"grafana.example.com"}, 0, "",
+			[]string{"kubectl port-forward ended: error: fixture has no Grafana pod", warning}},
+		{"kube-prometheus-stack", "--host grafana.example.com", []string{"FORWARD=silent"}, []string{"grafana.example.com"}, 0, "",
+			[]string{"kubectl port-forward reported no local port in time: fixture waits for the pod", warning}},
+		{"kube-prometheus-stack", "--host grafana.example.com", []string{"FORWARD=ends"}, []string{"grafana.example.com"}, 0, health,
+			[]string{"kubectl port-forward ended: Forwarding from", warning}},
+		{"llm-proxy", "--db-driver sqlite --host llm.example.com --admin-host admin.example.com", nil, []string{"llm.example.com", "admin.example.com"}, 0, "", nil},
+		{"llm-proxy", "--db-driver sqlite --admin-host=admin.example.com", []string{"DRY_RUN=true"}, []string{"admin.example.com"}, 0, "", nil},
+		{"llm-proxy", "--db-driver sqlite", nil, nil, 0, "", nil},
+		{"probe", "--host cd.example.com", []string{"PROBE=exit 7"}, nil, 7, "", nil},
 	} {
 		for _, direct := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s %s direct=%v", tc.recipe, tc.args, direct), func(t *testing.T) {
-				if err := os.RemoveAll(f.calls + ".curl"); err != nil {
-					t.Fatal(err)
+			t.Run(fmt.Sprintf("%s %s %v direct=%v", tc.recipe, tc.args, tc.env, direct), func(t *testing.T) {
+				for _, suffix := range []string{".curl", ".pid"} {
+					if err := os.RemoveAll(f.calls + suffix); err != nil {
+						t.Fatal(err)
+					}
 				}
 				args := strings.Fields(tc.args)
 				var code int
@@ -552,13 +583,27 @@ func TestRecipesLeaveEdgeAlone(t *testing.T) {
 						t.Errorf("command %q does not name %s", commands[i], host)
 					}
 				}
-				// Caddy does not serve the new host yet, so the recipe must not contact it.
-				want := ""
-				if tc.recipe == "kube-prometheus-stack" {
-					want = grafana
+				if got := readFile(t, f.calls+".curl"); got != tc.curl {
+					t.Errorf("curl contacted %q, want %q", got, tc.curl)
 				}
-				if got := readFile(t, f.calls+".curl"); got != want {
-					t.Errorf("curl contacted %q, want %q", got, want)
+				for _, text := range tc.text {
+					if !strings.Contains(stdout+stderr, text) {
+						t.Errorf("output lacks %q: stdout %s stderr %s", text, stdout, stderr)
+					}
+				}
+				pids := strings.Fields(readFile(t, f.calls+".pid"))
+				if (len(pids) == 1) != (tc.recipe == "kube-prometheus-stack") {
+					t.Errorf("port-forward processes %q", pids)
+				}
+				for _, field := range pids {
+					pid, err := strconv.Atoi(field)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
+						_ = syscall.Kill(pid, syscall.SIGKILL)
+						t.Errorf("port-forward process %d remains: %v", pid, err)
+					}
 				}
 				f.assertClean(t)
 			})

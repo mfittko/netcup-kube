@@ -66,16 +66,46 @@ log "Importing Grafana dashboards into namespace: ${NAMESPACE}"
 # Get Grafana admin password
 GRAFANA_PASSWORD=$(k get secret --namespace "${NAMESPACE}" kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' | base64 -d)
 
+PORT_FORWARD_PID=""
+PORT_FORWARD_LOG=""
+
+stop_port_forward() {
+  if [[ -n "${PORT_FORWARD_PID}" ]]; then
+    kill "${PORT_FORWARD_PID}" 2> /dev/null || true
+    wait "${PORT_FORWARD_PID}" 2> /dev/null || true
+  fi
+  rm -f "${PORT_FORWARD_LOG}"
+}
+
+# Call this before every request with the password. After kubectl ends, another process can take its port.
+require_port_forward() {
+  [[ -z "${PORT_FORWARD_PID}" ]] || kill -0 "${PORT_FORWARD_PID}" 2> /dev/null ||
+    die "kubectl port-forward ended: $(cat "${PORT_FORWARD_LOG}")"
+}
+
 # Determine Grafana URL
 if [[ -n "${GRAFANA_HOST}" ]]; then
   GRAFANA_URL="https://${GRAFANA_HOST}"
 else
   log "Starting port-forward to Grafana..."
-  k port-forward -n "${NAMESPACE}" svc/kube-prometheus-stack-grafana 3000:80 > /dev/null 2>&1 &
+  # k() would run in a subshell, so $! would not be kubectl itself.
+  kubectl_cmd=(kubectl)
+  command -v kubectl > /dev/null 2>&1 || kubectl_cmd=(k3s kubectl)
+  PORT_FORWARD_LOG="$(mktemp "${TMPDIR:-/tmp}/netcup-kube-port-forward.XXXXXX")"
+  trap stop_port_forward EXIT
+  KUBECONFIG="${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}" "${kubectl_cmd[@]}" port-forward --address 127.0.0.1 \
+    -n "${NAMESPACE}" svc/kube-prometheus-stack-grafana :80 > "${PORT_FORWARD_LOG}" 2>&1 &
   PORT_FORWARD_PID=$!
-  trap 'kill ${PORT_FORWARD_PID} 2>/dev/null || true' EXIT
-  sleep 2
-  GRAFANA_URL="http://localhost:3000"
+  # kubectl selects a free local port and reports it. Wait about 30 seconds for it.
+  local_port=""
+  for ((i = 0; i < 300; i++)); do
+    local_port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9][0-9]*\) -> .*/\1/p' "${PORT_FORWARD_LOG}")"
+    [[ -z "${local_port}" ]] || break
+    require_port_forward
+    sleep 0.1
+  done
+  [[ -n "${local_port}" ]] || die "kubectl port-forward reported no local port in time: $(cat "${PORT_FORWARD_LOG}")"
+  GRAFANA_URL="http://127.0.0.1:${local_port}"
 fi
 
 # Wait for Grafana to be ready and accepting authentication
@@ -83,6 +113,7 @@ log "Waiting for Grafana to be ready..."
 max_retries=30
 retry_count=0
 while [[ $retry_count -lt $max_retries ]]; do
+  require_port_forward
   if curl -sf -u "admin:${GRAFANA_PASSWORD}" "${GRAFANA_URL}/api/health" > /dev/null 2>&1; then
     log "Grafana is ready!"
     break
@@ -101,6 +132,7 @@ import_dashboard() {
 
   log "Importing dashboard: ${dashboard_name} (ID: ${dashboard_id})"
 
+  require_port_forward
   local response
   response=$(
     curl -s -w "\n%{http_code}" -X POST "${GRAFANA_URL}/api/dashboards/import" \
@@ -180,7 +212,7 @@ echo "Access Grafana:"
 if [[ -n "${GRAFANA_HOST}" ]]; then
   echo "  URL: https://${GRAFANA_HOST}/"
 else
-  echo "  URL: http://localhost:3000/"
+  echo "  Port-forward: kubectl port-forward -n ${NAMESPACE} svc/kube-prometheus-stack-grafana 3000:80"
 fi
 echo "  Username: admin"
 echo
