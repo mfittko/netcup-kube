@@ -46,6 +46,7 @@ Available recipes:
   openclaw                 Install OpenClaw with kernel-level network monitoring
   gha-runners              Install self-hosted GitHub Actions runners (ARC scale set)
   cloudroom                Install a self-hosted Cloudroom Core with Claude Code (Tailscale access)
+  stalwart                 Install a Stalwart mail, calendar and contacts server (--node and --host required)
 
 Examples:
   netcup-kube install argo-cd --help
