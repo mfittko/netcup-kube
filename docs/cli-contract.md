@@ -152,11 +152,11 @@ netcup-kube install <recipe> [recipe-options]
   | No env file known | the same command with the literal placeholder `<deployment.env>` |
   | No explicit env file, and `/etc/caddy/Caddyfile` exists | `sudo <bin> dns --type edge-http --add-domains <host>` |
 
-  - `install` passes the absolute path of the env file to the recipe as `NETCUP_KUBE_CONFIG_SOURCE`. The default env file is `config/netcup-kube.env` of the working directory, else of the checkout. No env file is known when `KUBECONFIG` or `NETCUP_KUBE_CONTEXT` is set in the environment, or when the script is started directly.
+  - `install` passes the absolute path of the env file to the recipe as `NETCUP_KUBE_CONFIG_SOURCE`. The default env file is `config/netcup-kube.env` of the working directory, else of the checkout. No env file is known when `KUBECONFIG` or `NETCUP_KUBE_CONTEXT` is set in the environment, when no default env file exists, or when the script is started directly.
   - The command rewrites the whole Caddyfile. Settings that are not passed to it, such as the dashboard sign-in, the ACME address and sites added by hand, are lost. Save `/etc/caddy/Caddyfile` first.
   - No step is needed when a wildcard certificate already covers the host. The command refuses in that mode.
   - `remote --config` selects the server. `run --env-file` uploads a file with settings for the command and selects no server. Without a TTY, use `remote --config <file> run --no-tty --env-file <file with CONFIRM=true> -- dns ...`. A local `CONFIRM=true` does not reach the server.
-  - The `dns` command keeps its own checks for root and confirmation, and its own exit code. A successful recipe does not mean that Caddy serves the host.
+  - The `dns` command keeps its own checks for root and confirmation. A failure of the command gives a nonzero exit code. A successful recipe does not mean that Caddy serves the host.
 
 **Migration: the automatic Caddy step is removed**
 - Earlier versions added the host to Caddy after a successful `install --host` or `install --admin-host`. Automation that relied on this step still exits with 0, but the host is not served until the explicit command above runs.
