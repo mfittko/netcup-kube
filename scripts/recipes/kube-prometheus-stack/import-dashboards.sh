@@ -106,6 +106,8 @@ else
   done
   [[ -n "${local_port}" ]] || die "kubectl port-forward reported no local port in time: $(cat "${PORT_FORWARD_LOG}")"
   GRAFANA_URL="http://127.0.0.1:${local_port}"
+  # An ambient proxy must not get the password. curl reads no_proxy before NO_PROXY.
+  export no_proxy=127.0.0.1
 fi
 
 # Wait for Grafana to be ready and accepting authentication
@@ -114,7 +116,7 @@ max_retries=30
 retry_count=0
 while [[ $retry_count -lt $max_retries ]]; do
   require_port_forward
-  if curl -sf --noproxy 127.0.0.1 -u "admin:${GRAFANA_PASSWORD}" "${GRAFANA_URL}/api/health" > /dev/null 2>&1; then
+  if curl -sf -u "admin:${GRAFANA_PASSWORD}" "${GRAFANA_URL}/api/health" > /dev/null 2>&1; then
     log "Grafana is ready!"
     break
   fi
@@ -135,7 +137,7 @@ import_dashboard() {
   require_port_forward
   local response
   response=$(
-    curl -s --noproxy 127.0.0.1 -w "\n%{http_code}" -X POST "${GRAFANA_URL}/api/dashboards/import" \
+    curl -s -w "\n%{http_code}" -X POST "${GRAFANA_URL}/api/dashboards/import" \
       -H "Content-Type: application/json" \
       -u "admin:${GRAFANA_PASSWORD}" \
       -d @- << EOF
