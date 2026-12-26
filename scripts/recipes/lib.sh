@@ -7,6 +7,11 @@ set -euo pipefail
 # - Recipes already source `scripts/lib/common.sh` (for log/die/is_tty/prompt/k).
 # - Recipes set SCRIPTS_DIR to the repo's scripts/ directory.
 
+# The default of k() in common.sh, exported so that helm uses the same cluster as kubectl.
+export KUBECONFIG="${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}"
+# These would send helm to another cluster or namespace than kubectl.
+unset "${!HELM_KUBE@}" HELM_NAMESPACE
+
 recipe_require_binary() {
   NETCUP_KUBE_BIN="${NETCUP_KUBE_BIN:-${SCRIPTS_DIR}/../bin/netcup-kube}"
   [[ -f "${NETCUP_KUBE_BIN}" && -x "${NETCUP_KUBE_BIN}" ]] || die "Build bin/netcup-kube before running this recipe directly."
@@ -33,44 +38,31 @@ recipe_ensure_namespace() {
 }
 
 recipe_maybe_add_edge_http_domain() {
+  # Print the command that adds a host to Caddy. This function never runs it.
   local host="$1"
   [[ -n "${host}" ]] || return 0
+  local bin config="<deployment.env>" remote="true"
+  printf -v bin '%q' "${NETCUP_KUBE_BIN:-${SCRIPTS_DIR}/../bin/netcup-kube}"
+  printf -v host '%q' "${host}"
+  # `install` sets the absolute path of the selected or default env file. Without --env-file, it is
+  # empty when KUBECONFIG or NETCUP_KUBE_CONTEXT is set in the environment, or when no default env
+  # file exists. A script that is started directly knows no env file either.
+  [[ -z "${NETCUP_KUBE_CONFIG_SOURCE:-}" ]] || printf -v config '%q' "${NETCUP_KUBE_CONFIG_SOURCE}"
+  if [[ -z "${NETCUP_KUBE_ENV_FILE:-}" && -f "/etc/caddy/Caddyfile" ]]; then
+    remote="false"
+  fi
 
-  log "NOTE: Ensure ${host} is in your edge-http domains before accessing the UI."
-  if [[ -f "/etc/caddy/Caddyfile" ]]; then
-    # We are on the server; append domain using the dedicated subcommand.
-    if command -v "${SCRIPTS_DIR}/main.sh" > /dev/null 2>&1; then
-      log "  Appending ${host} to Caddy edge-http domains (if needed)."
-      "${SCRIPTS_DIR}/main.sh" dns --type edge-http --add-domains "${host}"
-    else
-      echo "  Run: sudo ./bin/netcup-kube dns --type edge-http --add-domains \"${host}\""
-    fi
+  log "NOTE: This recipe does not change Caddy. If Caddy does not serve ${host} yet, run:"
+  if [[ "${remote}" == "true" ]]; then
+    echo "    ${bin} remote --config ${config} run -- dns --type edge-http --add-domains ${host}"
   else
-    local project_root
-    project_root="$(cd "${SCRIPTS_DIR}/.." && pwd)"
-    local netcup_kube_bin="${project_root}/bin/netcup-kube"
-
-    if [[ -x "${netcup_kube_bin}" ]]; then
-      log "  Appending ${host} to Caddy edge-http domains on management node (remote run)."
-      local tmp_env_file
-      tmp_env_file="$(mktemp -t netcup-kube-install.env.XXXXXX)"
-      printf 'CONFIRM=true\n' > "${tmp_env_file}"
-
-      if "${netcup_kube_bin}" remote run --no-tty --env-file "${tmp_env_file}" -- dns --type edge-http --add-domains "${host}"; then
-        log "  Added ${host} to Caddy edge-http domains."
-        rm -f "${tmp_env_file}"
-        return 0
-      fi
-
-      rm -f "${tmp_env_file}"
-      log "  WARNING: Automatic remote DNS update failed; run manually:"
-    else
-      log "  WARNING: ${netcup_kube_bin} not found or not executable; run manually:"
-    fi
-
-    echo "  From your laptop:"
-    echo "    bin/netcup-kube remote run -- dns --show --type edge-http --format csv  # to see current list"
-    echo "    CONFIRM=true bin/netcup-kube remote run --no-tty -- dns --type edge-http --add-domains \"${host}\""
+    echo "    sudo ${bin} dns --type edge-http --add-domains ${host}"
+  fi
+  echo "  - The command rewrites the whole Caddyfile. Settings that are not passed to it, such as the"
+  echo "    dashboard sign-in, the ACME address and sites added by hand, are lost. Save the file first."
+  echo "  - No step is needed when a wildcard certificate already covers the host. The command refuses in that mode."
+  if [[ "${remote}" == "true" ]]; then
+    echo "  - Without a TTY, add '--no-tty --env-file <file with CONFIRM=true>' after 'run'."
   fi
 }
 
@@ -103,48 +95,7 @@ recipe_helm_repo_add() {
 }
 
 recipe_check_kubeconfig() {
-  # Ensure KUBECONFIG is set.
-  #
-  # Behavior:
-  # - On the server: default to /etc/rancher/k3s/k3s.yaml.
-  # - Locally: default to ./config/k3s.yaml (repo-relative), and if missing fetch it
-  #   via scp from the management host using ./config/netcup-kube.env.
-  local kubeconfig="${KUBECONFIG:-}"
-  local resolved_dry_run="${1:-}"
-
-  # SCRIPTS_DIR points at <repo>/scripts; infer repo root.
-  local project_root
-  project_root="$(cd "${SCRIPTS_DIR}/.." && pwd)"
-
-  if [[ -z "${kubeconfig}" ]]; then
-    if [[ -f "/etc/rancher/k3s/k3s.yaml" ]]; then
-      export KUBECONFIG="/etc/rancher/k3s/k3s.yaml"
-      return 0
-    fi
-    kubeconfig="${project_root}/config/k3s.yaml"
-    export KUBECONFIG="${kubeconfig}"
-  fi
-
-  # If kubeconfig points to a local path and doesn't exist, fetch it.
-  if [[ "${KUBECONFIG}" != "/etc/rancher/k3s/k3s.yaml" ]] && [[ ! -f "${KUBECONFIG}" ]]; then
-    local env_file
-    env_file="${project_root}/config/netcup-kube.env"
-    [[ -f "${env_file}" ]] || die "${env_file} not found. Please create it from the example."
-
-    # shellcheck disable=SC1090
-    source "${env_file}"
-    # Preserve an opting-in caller's resolved mode before any kubeconfig mutations.
-    if [[ -n "${resolved_dry_run}" ]]; then
-      export DRY_RUN="${resolved_dry_run}"
-    fi
-
-    local remote_host="${MGMT_HOST:-${MGMT_IP:-}}"
-    [[ -n "${remote_host}" ]] || die "MGMT_HOST not set in ${env_file}"
-    local remote_user="${MGMT_USER:-ops}"
-
-    need_cmd scp
-    run mkdir -p "$(dirname "${KUBECONFIG}")"
-    log "Fetching kubeconfig from ${remote_user}@${remote_host}:/etc/rancher/k3s/k3s.yaml -> ${KUBECONFIG}"
-    run scp "${remote_user}@${remote_host}:/etc/rancher/k3s/k3s.yaml" "${KUBECONFIG}"
-  fi
+  # Refuse a missing kubeconfig. In a path list, the last file holds the sign-in data.
+  local kubeconfig="${KUBECONFIG##*:}"
+  [[ -f "${kubeconfig}" ]] || die "Kubeconfig ${kubeconfig} not found. Copy it from the server (scp <user>@<host>:/etc/rancher/k3s/k3s.yaml <file>), then set KUBECONFIG=<file>."
 }

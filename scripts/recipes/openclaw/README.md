@@ -79,7 +79,7 @@ This host is used for both OpenClaw UI/API and gateway/webhooks by default.
 
 Notes:
 - `--host` routes to OpenClaw gateway service port `18789`.
-- The recipe auto-adds used hostnames to Caddy edge-http domains when possible.
+- The recipe does not change Caddy. It prints the command that adds the host: `netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <fqdn>`. The command rewrites the whole Caddyfile, so read the printed notes first.
 - You still need a public DNS `A`/`AAAA` record for the host(s) pointing to your edge node.
 - You can set defaults in `config/netcup-kube.env` via `OPENCLAW_HOST` (CLI flags override env).
 - If `CHART_VERSION_OPENCLAW=latest` is set in `scripts/recipes/recipes.conf` (or env), installer resolves the newest chart version each run.

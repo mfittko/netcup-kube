@@ -27,7 +27,9 @@ Environment:
 Notes:
   - This installs Argo CD from the upstream "stable" install.yaml.
   - If you terminate TLS at Caddy (recommended in this repo), Argo CD is configured with server.insecure=true.
-  - If you pass --host and are running on the server, it will auto-append to Caddy edge-http domains.
+  - --host does not change Caddy. The recipe prints the command to run next:
+    netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <fqdn>
+    The dns command rewrites the whole Caddyfile. Save the file first.
 EOF
 }
 
@@ -86,14 +88,6 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   log "Uninstall requested. Note: namespace '${ARGO_NS}' was not deleted."
   exit 0
 fi
-
-KUBECONFIG="${KUBECONFIG:-}"
-if [[ -z "${KUBECONFIG}" ]]; then
-  if [[ -f "/etc/rancher/k3s/k3s.yaml" ]]; then
-    KUBECONFIG="/etc/rancher/k3s/k3s.yaml"
-  fi
-fi
-[[ -n "${KUBECONFIG}" ]] || die "KUBECONFIG not set and /etc/rancher/k3s/k3s.yaml not found"
 
 log "Installing Argo CD into namespace: ${ARGO_NS}"
 
@@ -154,5 +148,4 @@ Next steps
     Then open: https://localhost:8080  (accept self-signed cert)
 
 - If you exposed via --host, ensure the domain resolves to the node IP and is in your Caddy edge-http list.
-    From laptop: bin/netcup-kube remote run dns --type edge-http --add-domains "${ARGO_HOST:-cd.example.com}"
 EOF

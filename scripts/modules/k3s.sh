@@ -3,6 +3,18 @@ set -euo pipefail
 
 # Requires: common.sh sourced
 
+# Read-only. A leftover k3s server unit next to k3s-agent keeps retrying the etcd join
+# and keeps the node NotReady. Without systemctl both queries fail and the check passes.
+# The unit-file state is compared because is-enabled also exits 0 for static units.
+k3s_refuse_server_unit_on_join() {
+  local unit_file_state
+  unit_file_state="$(systemctl is-enabled k3s 2> /dev/null || true)"
+  if [[ "${unit_file_state}" == "enabled" || "${unit_file_state}" == "enabled-runtime" ]] ||
+    systemctl is-active --quiet k3s 2> /dev/null; then
+    die "k3s.service (a K3s server) is enabled or active on ${HOSTNAME}, which join would make a worker. If ${HOSTNAME} is the intended worker and its K3s server is no longer needed, run 'systemctl disable --now k3s' on ${HOSTNAME}, then re-run join."
+  fi
+}
+
 k3s_build_tls_sans_yaml() {
   local node_ip="$1"
   local hn fqdn

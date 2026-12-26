@@ -1,0 +1,91 @@
+# Node.js 24.24.0
+ARG NODE_IMAGE=node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6
+
+# Download stage: runs on the build platform, so that an unknown target architecture reaches the check.
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS download
+
+ARG TARGETARCH
+ARG CORE_VERSION=0.1.174
+ARG GH_VERSION=2.108.0
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+  && rm -rf /var/lib/apt/lists/*
+
+RUN set -eu; \
+  case "${TARGETARCH}" in \
+    amd64) target=x86_64 core_sha256=5790eee1a489c7bc73478c6907f16621efdd7ac06687b49bfbbfd75984ff21fd gh_sha256=09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e ;; \
+    arm64) target=aarch64 core_sha256=3a44f10d50aa29531df50562b346410e6aa1f7b60d277267ac80d7b8f1038357 gh_sha256=46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02 ;; \
+    *) echo "Unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+  esac; \
+  curl -fsSL --retry 3 -o /tmp/core.tar.gz \
+    "https://github.com/davidondrej/cloudroom/releases/download/core-v${CORE_VERSION}/cloudroom-core-${CORE_VERSION}-linux-${target}.tar.gz"; \
+  echo "${core_sha256}  /tmp/core.tar.gz" | sha256sum -c -; \
+  tar -xzf /tmp/core.tar.gz -C /usr/local/bin --no-same-owner cloudroom; \
+  gh="gh_${GH_VERSION}_linux_${TARGETARCH}"; \
+  curl -fsSL --retry 3 -o /tmp/gh.tar.gz "https://github.com/cli/cli/releases/download/v${GH_VERSION}/${gh}.tar.gz"; \
+  echo "${gh_sha256}  /tmp/gh.tar.gz" | sha256sum -c -; \
+  tar -xzf /tmp/gh.tar.gz -C /usr/local/bin --no-same-owner --strip-components=2 "${gh}/bin/gh"
+
+# Runtime stage
+FROM ${NODE_IMAGE}
+
+# Upstream tested this version with the pinned Core release.
+ARG CLAUDE_CODE_VERSION=2.1.281
+# Matches the packageManager value of dev-loops.
+ARG BUN_VERSION=1.4.1
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    git \
+    lsof \
+    procps \
+    python3 \
+    tini \
+    unzip \
+    zip \
+  && rm -rf /var/lib/apt/lists/*
+
+# The agent that the image contains. The published tags name it.
+ARG HARNESS=claude
+
+RUN set -eu; \
+  case "${HARNESS}" in \
+    claude) npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" ;; \
+    *) echo "Unsupported harness: ${HARNESS}" >&2; exit 1 ;; \
+  esac; \
+  npm install -g --no-audit --no-fund "bun@${BUN_VERSION}"; \
+  npm cache clean --force
+
+COPY --from=download /usr/local/bin/cloudroom /usr/local/lib/cloudroom/cloudroom
+COPY --from=download /usr/local/bin/gh /usr/local/bin/gh
+
+# Agents call Core by these names, for example for web previews and child threads.
+RUN ln -s /usr/local/lib/cloudroom/cloudroom /usr/local/bin/room-cli \
+  && ln -s /usr/local/lib/cloudroom/cloudroom /usr/local/bin/cloudroom
+
+# The base image already uses uid and gid 1000 for its "node" account.
+# Core rejects the policy if the agent account can write to it or to a parent directory.
+# "agent_sudo" selects the container mode of Core. The image has no sudo.
+RUN groupmod -n cloudroom-agent node \
+  && usermod -l cloudroom-agent -d /home/cloudroom-agent -m node \
+  && install -d -o 1000 -g 1000 /code /var/lib/cloudroom/history /var/cache/cloudroom-agent /run/cloudroom \
+  && install -d -m 0755 /etc/cloudroom \
+  && echo '{"agent_uid":1000,"agent_gid":1000,"cache_dir":"/var/cache/cloudroom-agent","cgroup_root":null,"agent_sudo":true}' \
+    > /etc/cloudroom/storage.json \
+  && chmod 0644 /etc/cloudroom/storage.json
+
+ENV HOME=/home/cloudroom-agent \
+  CLOUDROOM_ACCOUNT_HOME=/home/cloudroom-agent \
+  CLOUDROOM_STATE_DIR=/var/lib/cloudroom/history \
+  CLOUDROOM_STORAGE_POLICY=/etc/cloudroom/storage.json
+
+USER 1000:1000
+
+# Core leaves defunct child processes when it is PID 1.
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["/usr/local/lib/cloudroom/cloudroom"]

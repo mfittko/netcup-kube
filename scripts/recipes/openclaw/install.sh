@@ -58,6 +58,9 @@ Notes:
   - Network monitoring provides visibility into outbound calls at the kernel/eBPF level.
   - Recipe fails fast if monitoring prerequisites are not met.
   - A persistent volume claim (PVC) will be created for OpenClaw state.
+  - --host does not change Caddy. The recipe prints the command to run next:
+    netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <fqdn>
+    The dns command rewrites the whole Caddyfile. Save the file first.
 EOF
 }
 

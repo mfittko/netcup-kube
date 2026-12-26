@@ -55,7 +55,8 @@ Environment:
   KUBECONFIG                 Kubeconfig to use. If not set, defaults to /etc/rancher/k3s/k3s.yaml (on the node).
 
                              When running locally via `bin/netcup-kube install ...`, the kubeconfig defaults to
-                             ./config/k3s.yaml and is fetched automatically via scp if missing.
+                             ./config/k3s.yaml. A missing kubeconfig refuses. Copy it first:
+                             scp <user>@<host>:/etc/rancher/k3s/k3s.yaml <file>
   CONFIRM=true               Required for non-interactive destructive actions.
   LLM_PROXY_CHART_VERSION    Alternative to --chart-version.
   LLM_PROXY_USE_OCI          true|false (default: true) - use OCI chart from ghcr.io.
@@ -94,6 +95,9 @@ Notes:
   - Redis (dedicated): installing dedicated Redis with AUTH disabled is insecure and must be explicitly enabled with
     --enable-redis (preferred) or --allow-insecure-redis-no-auth / LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH=true.
   - Prometheus: When enabled, configures ServiceMonitor (if Prometheus Operator is available) and service annotations.
+  - --host and --admin-host do not change Caddy. The recipe prints the command to run next for each host:
+    netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <hostname>
+    The dns command rewrites the whole Caddyfile. Save the file first.
 EOF
 }
 
@@ -809,6 +813,8 @@ fi
 
 echo
 log "llm-proxy installed successfully."
+recipe_maybe_add_edge_http_domain "${HOSTNAME_MAIN}"
+recipe_maybe_add_edge_http_domain "${HOSTNAME_ADMIN}"
 echo
 echo "Inspect resources:"
 echo "  kubectl get all -n ${NAMESPACE} -l app.kubernetes.io/instance=${RELEASE}"

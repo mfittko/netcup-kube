@@ -30,6 +30,17 @@ Container image (`netcup-claw`)
   - Semver tags on `v*` pushes (for example `v1.2.3`, `v1.2`)
   - Immutable short-SHA tags (`sha-<shortsha>`)
 
+Container image (`cloudroom`)
+- Contents: [Cloudroom](https://github.com/davidondrej/cloudroom) Core (commands `room-cli` and `cloudroom`), Claude Code, `gh` and `bun`, at the versions pinned in `Dockerfile.cloudroom`, and the Debian packages `lsof`, `unzip` and `zip`
+- Canonical image reference: `ghcr.io/mfittko/cloudroom` (amd64 and arm64)
+- Published by GitHub Actions workflow: `.github/workflows/publish-cloudroom.yml`, after the image test in CI passes
+- Agent: the build argument `HARNESS` selects it. The default and only supported value is `claude`.
+- Tags (each tag names the agent):
+  - `claude` on `main`
+  - `claude-<version>` on `v*` pushes (for example `claude-1.2.3` for `v1.2.3`)
+  - `claude-sha-<shortsha>` on both
+- Test the image locally: `tests/integration/cloudroom-image.sh` (requires Docker 26+)
+
 Remote bootstrap from Netcup root credentials
 - Use the Go CLI subcommand: `./bin/netcup-kube remote`
 - Examples:
@@ -63,6 +74,59 @@ Commands
   - HTTP-01 explicit hosts (can span multiple base domains): `sudo ./bin/netcup-kube dns --type edge-http --domains "abc.com,abc.org"`
   - Optional dashboard host in HTTP-01 mode: `sudo ./bin/netcup-kube dns --type edge-http --domains "abc.com,abc.org" --dash-host "kube.abc.com"`
   - Safety: this overwrites `/etc/caddy/Caddyfile` and restarts Caddy (requires TTY confirmation or `CONFIRM=true`)
+
+Cluster target inspection
+- `netcup-kube target inspect [--env-file <file>] [--kubeconfig <file>] [--context <name>] [-o|--output text|json] [--check]` prints the cluster target that netcup-kube resolves and its `sha256:` fingerprint.
+- `netcup-kube target verify [selection flags] --fingerprint sha256:<hex>` exits 0 only when the resolved target matches.
+- An explicit `--env-file` is the only deployment configuration. Ambient `KUBECONFIG`, `NETCUP_KUBE_CONTEXT`, `KUBE_TRANSPORT`, `DEFAULT_USER`, `MGMT_*`, `TUNNEL_*`, `EDGE_*`, `CADDY_*`, `HELM_KUBE*` and `HELM_NAMESPACE` do not fill it in.
+- Without a selector the legacy defaults apply (`./config/netcup-kube.env`, else the checkout's file; then its `KUBECONFIG`, `/etc/rancher/k3s/k3s.yaml` or `config/k3s.yaml`). The `target` commands never copy a kubeconfig from the server; copy it yourself, for example `scp ops@<host>:/etc/rancher/k3s/k3s.yaml config/k3s.yaml`.
+- Only the `target` commands accept `--kubeconfig` and `--context`. `install` selects with `--env-file`. See [docs/cli-contract.md](docs/cli-contract.md).
+
+Manage a second cluster
+1) Create a directory outside the checkout, and copy the kubeconfig of the second server:
+   ```bash
+   mkdir -p ~/.config/netcup-kube/b
+   scp ops@b.example.com:/etc/rancher/k3s/k3s.yaml ~/.config/netcup-kube/b/kubeconfig.yaml
+   chmod 600 ~/.config/netcup-kube/b/kubeconfig.yaml
+   ```
+2) Give the cluster its own local tunnel port. The k3s cluster and context names are `default`:
+   ```bash
+   kubectl --kubeconfig ~/.config/netcup-kube/b/kubeconfig.yaml config set-cluster default --server https://127.0.0.1:16443
+   ```
+3) Create `~/.config/netcup-kube/b/b.env`. `KUBECONFIG` is relative to the directory of this file:
+   ```bash
+   KUBECONFIG=kubeconfig.yaml
+   MGMT_HOST=b.example.com
+   MGMT_USER=ops
+   TUNNEL_LOCAL_PORT=16443
+   ```
+4) Start the tunnel, check the target and install. `ssh tunnel` prefers `MGMT_*` and `TUNNEL_*` variables of your shell over the file, so unset them first:
+   ```bash
+   ./bin/netcup-kube ssh tunnel start --env-file ~/.config/netcup-kube/b/b.env
+   ./bin/netcup-kube target inspect --env-file ~/.config/netcup-kube/b/b.env --check
+   ./bin/netcup-kube install redis --env-file ~/.config/netcup-kube/b/b.env
+   ```
+5) For commands on the second server, use `remote --config`: `./bin/netcup-kube remote --config ~/.config/netcup-kube/b/b.env install argo-cd --host cd.example.com`
+
+`install` no longer copies a kubeconfig and no longer starts a tunnel, also for the default cluster. Run these commands yourself:
+- Missing kubeconfig: `scp ops@<host>:/etc/rancher/k3s/k3s.yaml config/k3s.yaml`
+- Closed tunnel: `./bin/netcup-kube ssh tunnel start`, for a second cluster with `--env-file <file>`
+
+Limits
+- Two deployments need different local tunnel ports and different CAs. `install` refuses `KUBE_TRANSPORT=ssh`.
+- The selection protects against mistakes. Recipe code that sets its own kubeconfig can bypass it.
+- `netcup-claw` has no target selection.
+
+Serve a recipe host through Caddy
+- `install <recipe> --host <fqdn>` creates the Ingress and no longer changes Caddy. The same applies to `--admin-host` of `llm-proxy`. The recipe prints the command to run next, for example:
+  ```bash
+  ./bin/netcup-kube install argo-cd --env-file ~/.config/netcup-kube/b/b.env --host cd.example.com
+  ./bin/netcup-kube remote --config ~/.config/netcup-kube/b/b.env run -- dns --type edge-http --add-domains cd.example.com
+  ```
+- `remote install` runs the recipe on the server. If that server has `/etc/caddy/Caddyfile` and the recipe gets no explicit env file there, the recipe prints a `sudo ... dns` command. Run that command on the server.
+- The `dns` command rewrites the whole Caddyfile. Settings that are not passed to it, such as the dashboard sign-in, the ACME address and sites added by hand, are lost. Save `/etc/caddy/Caddyfile` first.
+- No step is needed when a wildcard certificate already covers the host. The command refuses in that mode.
+- Without a TTY, write `CONFIRM=true` to a file and pass it after `run`: `remote --config <deployment.env> run --no-tty --env-file <file> -- dns ...`. `--config` selects the server. `run --env-file` uploads settings for the command. A local `CONFIRM=true` does not reach the server.
 
 Contributing: install recipes
 - Install recipes live under `scripts/recipes/<name>/` and are dispatched via `netcup-kube install <name>`.

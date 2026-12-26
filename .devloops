@@ -1,0 +1,23 @@
+version: 1
+
+workflow:
+  baseBranch: main
+  requireDraftFirst: true
+
+tracker:
+  board:
+    number: 8  # https://github.com/users/mfittko/projects/8 (stable; survives project renames)
+
+queue:
+  # Board uses the GitHub kanban template names; Backlog is the dev-loops default.
+  statusColumns:
+    next_up: Ready
+    in_progress: In progress
+    ready_for_review: In review
+    done: Done
+
+refinement:
+  maxCopilotRounds: 0  # Copilot monthly review quota is exhausted; 0 disables Copilot review.
+
+autonomy:
+  humanMergeOnly: false  # agent merges drain PRs under docs/decisions/0001; escalated merges need a per-merge approval; stopAt keeps merge
