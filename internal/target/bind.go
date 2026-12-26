@@ -18,13 +18,11 @@ import (
 )
 
 // WithoutTarget returns environ without the variables that may select or redirect a target.
-// keepEdge keeps EDGE_* and CADDY_*, which the edge step of a recipe on the server reads.
-func WithoutTarget(environ []string, keepEdge bool) []string {
+func WithoutTarget(environ []string) []string {
 	kept := make([]string, 0, len(environ))
 	for _, kv := range environ {
 		key, _, _ := strings.Cut(kv, "=")
-		edge := strings.HasPrefix(key, "EDGE_") || strings.HasPrefix(key, "CADDY_")
-		if !Isolated(key) || keepEdge && edge {
+		if !Isolated(key) {
 			kept = append(kept, kv)
 		}
 	}
@@ -64,7 +62,7 @@ func (r Resolver) Run(sel Selection, cmd *exec.Cmd) (*Target, error) {
 	}
 	defer func() { _ = os.Remove(private) }()
 
-	r.Environ = WithoutTarget(cmd.Env, sel.EnvFile == "")
+	r.Environ = WithoutTarget(cmd.Env)
 	ctx, stop := signal.NotifyContext(context.Background(), interruptSignals()...)
 	env, cleanup, err := r.kubectlEnv(ctx, envMap(r.Environ))
 	stop()

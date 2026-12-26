@@ -28,7 +28,8 @@ Notes:
   - This installs Kubernetes Dashboard from the official Helm chart.
   - The Dashboard provides a web UI for managing Kubernetes resources.
   - Requires token-based authentication or kubeconfig for access.
-  - If you pass --host, the domain will be auto-added to Caddy edge-http domains (if on server).
+  - --host does not change Caddy. The recipe prints the command to run next:
+    netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <fqdn>
 EOF
 }
 

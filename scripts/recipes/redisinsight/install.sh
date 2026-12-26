@@ -52,7 +52,8 @@ Environment:
 Notes:
   - This installs RedisInsight from the official Helm chart.
   - RedisInsight provides a web GUI to manage Redis instances.
-  - If you pass --host, the domain will be auto-added to Caddy edge-http domains (if on server).
+  - --host does not change Caddy. The recipe prints the command to run next:
+    netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <fqdn>
   - You can connect to Redis instances in the cluster via their service names.
   - If you pass --with-redis, RedisInsight will be preconfigured to connect to the in-cluster service:
     redis-master.<namespace>.svc.cluster.local:6379

@@ -108,6 +108,16 @@ Manage a second cluster
    ```
 5) For commands on the second server, use `remote --config`: `./bin/netcup-kube remote --config ~/.config/netcup-kube/b/b.env install argo-cd --host cd.example.com`
 
+Serve a recipe host through Caddy
+- `install <recipe> --host <fqdn>` creates the Ingress and no longer changes Caddy. The same applies to `--admin-host` of `llm-proxy`. The recipe prints the command to run next, for example:
+  ```bash
+  ./bin/netcup-kube install argo-cd --env-file ~/.config/netcup-kube/b/b.env --host cd.example.com
+  ./bin/netcup-kube remote --config ~/.config/netcup-kube/b/b.env run -- dns --type edge-http --add-domains cd.example.com
+  ```
+- The `dns` command rewrites the whole Caddyfile. Settings that are not passed to it, such as the dashboard sign-in, the ACME address and sites added by hand, are lost. Save `/etc/caddy/Caddyfile` first.
+- No step is needed when a wildcard certificate already covers the host. The command refuses in that mode.
+- Without a TTY, write `CONFIRM=true` to a file and pass it after `run`: `remote --config <deployment.env> run --no-tty --env-file <file> -- dns ...`. `--config` selects the server. `run --env-file` uploads settings for the command. A local `CONFIRM=true` does not reach the server.
+
 `install` no longer copies a kubeconfig and no longer starts a tunnel, also for the default cluster. Run these commands yourself:
 - Missing kubeconfig: `scp ops@<host>:/etc/rancher/k3s/k3s.yaml config/k3s.yaml`
 - Closed tunnel: `./bin/netcup-kube ssh tunnel start`, for a second cluster with `--env-file <file>`
@@ -115,7 +125,6 @@ Manage a second cluster
 Limits
 - Two deployments need different local tunnel ports and different CAs. `install` refuses `KUBE_TRANSPORT=ssh`.
 - The selection protects against mistakes. Recipe code that sets its own kubeconfig can bypass it.
-- `install --host` changes the edge proxy of the default server. For this reason `install` refuses `--host` and `--admin-host` together with `--env-file`.
 - `netcup-claw` has no target selection.
 
 Contributing: install recipes

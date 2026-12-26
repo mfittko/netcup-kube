@@ -30,7 +30,8 @@ Notes:
   - Includes: Grafana (dashboards), Prometheus (metrics), Alertmanager (alerts)
   - Pre-configured with dashboards for Kubernetes monitoring
   - Grafana admin password: auto-generated (or specify with --password)
-  - If you pass --host, the domain will be auto-added to Caddy edge-http domains (if on server).
+  - --host does not change Caddy. The recipe prints the command to run next:
+    netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <fqdn>
 EOF
 }
 
