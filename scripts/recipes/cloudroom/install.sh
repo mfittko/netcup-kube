@@ -119,12 +119,6 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   exit 0
 fi
 
-# read_object <kubectl args...>: empty output means "not found". Any other failure stops the install.
-read_object() {
-  k "$@" --ignore-not-found ||
-    die "Could not read the cluster state. Nothing was changed. Restore the cluster access and rerun the install."
-}
-
 # write_secret <create|replace> <name> <key> <value>: the value travels on stdin. "kubectl apply" would copy it into
 # an annotation.
 write_secret() {

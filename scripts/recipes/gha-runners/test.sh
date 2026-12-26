@@ -11,6 +11,8 @@ INSTALL="${SCRIPT_DIR}/install.sh"
 TMP="$(mktemp -d)"
 trap 'command rm -f -r "${TMP}"' EXIT
 export NETCUP_KUBE_BIN="${NETCUP_KUBE_BIN:-${SCRIPT_DIR}/../../../bin/netcup-kube}"
+# Some checks run from another directory.
+[[ "${NETCUP_KUBE_BIN}" == /* ]] || NETCUP_KUBE_BIN="${PWD}/${NETCUP_KUBE_BIN}"
 [[ -x "${NETCUP_KUBE_BIN}" ]] || {
   echo "Build bin/netcup-kube before running these checks" >&2
   exit 1
@@ -20,7 +22,7 @@ mkdir -p "${TMP}/bin"
 # These external-command fakes exercise the actual hidden command, never a helper stub.
 cat > "${TMP}/bin/helm" << 'EOF'
 #!/usr/bin/env bash
-[[ "${KUBECONFIG}" == "${CALLS%/calls}/kubeconfig" ]] || exit 1
+[[ "${KUBECONFIG}" == "${STUB_KUBECONFIG:-${CALLS%/calls}/kubeconfig}" ]] || exit 1
 printf 'helm fixture-kubeconfig %s\n' "$*" >> "${CALLS}"
 if [[ "$1" == upgrade ]]; then cat >> "${STUB_STDIN_LOG:-/dev/null}"; fi
 case "$1 ${2:-}" in
@@ -34,8 +36,13 @@ esac
 EOF
 cat > "${TMP}/bin/kubectl" << 'EOF'
 #!/usr/bin/env bash
-[[ "${KUBECONFIG}" == "${CALLS%/calls}/kubeconfig" ]] || exit 1
+[[ "${KUBECONFIG}" == "${STUB_KUBECONFIG:-${CALLS%/calls}/kubeconfig}" ]] || exit 1
 printf 'kubectl fixture-kubeconfig %s\n' "$*" >> "${CALLS}"
+if [[ "$*" == "config current-context" ]]; then
+  # Like kubectl, an unset context is an error.
+  [[ -n "${STUB_CONTEXT}" ]] || { echo "error: current-context is not set" >&2 && exit 1; }
+  echo "${STUB_CONTEXT}"
+fi
 if [[ "${STUB_READ_FAILURE:-false}" == true && "$1" == get ]]; then
   echo "fixture-canary" >&2
   exit 1
@@ -50,6 +57,19 @@ STUB_JSON
   fi
 fi
 if [[ "$1" == apply ]]; then cat >> "${STUB_STDIN_LOG:-/dev/null}"; fi
+# The answers have the shape that kubectl prints for exactly these jsonpath queries.
+if [[ "$*" == *jsonpath=* ]]; then
+  if [[ -n "${STUB_FAIL:-}" && "$*" == *"${STUB_FAIL}"* ]]; then exit 1; fi
+  case "$*" in
+    'get nodes -o jsonpath={range .items[*]}{.metadata.name}{range .status.addresses[*]} {.type}={.address}{end}{"\n"}{end} --ignore-not-found') printf '%s' "${STUB_NODES}" ;;
+    '-n default get service kubernetes -o jsonpath={.spec.clusterIP}|{.spec.ports[*].port} --ignore-not-found') printf '%s' "${STUB_SERVICE}" ;;
+    '-n default get endpointslices -l kubernetes.io/service-name=kubernetes -o jsonpath={range .items[?(@.addressType=="IPv4")]}{.endpoints[*].addresses[*]}|{.ports[*].port}{"\n"}{end} --ignore-not-found') printf '%s' "${STUB_SLICES}" ;;
+    *)
+      echo "unexpected query: $*" >&2
+      exit 1
+      ;;
+  esac
+fi
 exit 0
 EOF
 chmod +x "${TMP}/bin/helm" "${TMP}/bin/kubectl"
@@ -61,7 +81,10 @@ mkdir "${TMP}/live"
 # Most cases pass a token; it must never appear in the output.
 SENTINEL="fixture-canary"
 export PATH="${TMP}/bin:${PATH}" DRY_RUN=true KUBECONFIG="${TMP}/kubeconfig" GITHUB_PAT="${SENTINEL}" CALLS="${TMP}/calls" HELM_DRIVER=""
-unset STUB_INSTALLED STUB_READ_FAILURE STUB_STDIN_LOG
+unset STUB_INSTALLED STUB_READ_FAILURE STUB_STDIN_LOG STUB_FAIL STUB_KUBECONFIG NETCUP_KUBE_CONFIG_SOURCE
+export STUB_CONTEXT="fixture-context"
+export STUB_NODES=$'node-a InternalIP=192.0.2.10 ExternalIP=203.0.113.10 Hostname=node-a\nnode-b InternalIP=192.0.2.11 InternalIP=2001:db8::11 ExternalIP=192.0.2.11 Hostname=192.0.2.99\n'
+export STUB_SERVICE='10.43.0.1|443' STUB_SLICES=$'192.0.2.10 192.0.2.11|6443\n192.0.2.12|7443 8443\n'
 # Inherited Helm target overrides would make install.sh refuse before any stub runs.
 for name in $(compgen -e); do
   if [[ "${name}" == HELM_KUBE* ]]; then unset "${name}"; fi
@@ -204,6 +227,124 @@ for m in runner kubernetes; do
   [[ "${SENT}" == *$'name: pull-0\n          image: "123"'*$'name: pull-1\n          image: "true"'*$'name: runner\n        image: "123"'* ]] || fail "${m} mode does not keep a YAML-typed image reference as a string"
 done
 
+# Private egress block. With the option, exactly the reads, the label and the policies are added.
+# The except list holds the node and API addresses. 192.0.2.10 and .11 are both and appear once.
+policies='apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gha-runners
+  namespace: arc-runners
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 10.43.0.1/32, 192.0.2.10/32, 192.0.2.11/32, 192.0.2.12/32, 203.0.113.10/32]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gha-runners-api
+  namespace: arc-runners
+spec:
+  podSelector:
+    matchLabels: {actions-ephemeral-runner: "True"}
+  policyTypes: [Egress]
+  egress:
+    - {to: [{ipBlock: {cidr: 10.43.0.1/32}}], ports: [{protocol: TCP, port: 443}]}
+    - {to: [{ipBlock: {cidr: 192.0.2.10/32}}, {ipBlock: {cidr: 192.0.2.11/32}}], ports: [{protocol: TCP, port: 6443}]}
+    - {to: [{ipBlock: {cidr: 192.0.2.12/32}}], ports: [{protocol: TCP, port: 7443}, {protocol: TCP, port: 8443}]}
+'
+call="kubectl fixture-kubeconfig"
+created="${call} create -f -"$'\n'
+label_and_apply="${call} label namespace arc-runners --overwrite pod-security.kubernetes.io/enforce=baseline
+${call} apply -f -
+"
+for m in runner kubernetes; do
+  sent --repo o/app --container-mode "${m}" --block-private-egress
+  with_calls="${LIVE_CALLS}" with_sent="${SENT}"
+  # This run without the option is also the rerun that leaves the policies and the label alone.
+  sent --repo o/app --container-mode "${m}"
+  if grep -Eq 'jsonpath| label |networkpolic' <<< "${LIVE_CALLS}" || [[ "${SENT}" == *NetworkPolicy* ]]; then fail "${m} mode without the option reads addresses or touches the policies"; fi
+  reads="$(head -n 3 <<< "${with_calls}")"
+  [[ "${reads}" == *" get nodes "*" get service kubernetes "*" get endpointslices "* ]] || fail "${m} mode does not read all addresses first"
+  [[ "${with_calls}" == "${reads}"$'\n'"${LIVE_CALLS%%"${created}"*}${created}${label_and_apply}${LIVE_CALLS#*"${created}"}" ]] || fail "${m} mode: the option changes other calls or the order"
+  prepull="apiVersion: apps/v1"
+  [[ "${with_sent}" == "${SENT%%"${prepull}"*}${policies}${prepull}${SENT#*"${prepull}"}" ]] || fail "${m} mode: the option sends wrong policies or changes other YAML"
+done
+# A rerun follows changed addresses.
+STUB_NODES=$'node-a InternalIP=198.51.100.7\n' STUB_SERVICE='10.96.0.1|8443' STUB_SLICES=$'198.51.100.7|9443\n' sent --repo o/app --block-private-egress
+[[ "${SENT}" == *"100.64.0.0/10, 10.96.0.1/32, 198.51.100.7/32]"*"cidr: 10.96.0.1/32}}], ports: [{protocol: TCP, port: 8443}"*"cidr: 198.51.100.7/32}}], ports: [{protocol: TCP, port: 9443}"* && "${SENT}" != *"192.0.2."* && "${SENT}" != *"10.43.0.1"* ]] || fail "rerun does not update the addresses"
+# Every refusal comes before the first write.
+refuse_block() {
+  : > "${TMP}/live/calls"
+  DRY_RUN=false CALLS="${TMP}/live/calls" KUBECONFIG="${TMP}/live/kubeconfig" expect 1 "$1" -- --repo o/app --block-private-egress
+  if grep -Evq ' get (nodes|service|endpointslices) ' "${TMP}/live/calls"; then fail "a call other than the address reads before refusing: $1"; fi
+}
+for read in "get nodes" "get service" "get endpointslices"; do
+  STUB_FAIL="${read}" refuse_block "Could not read the cluster state. Nothing was changed."
+done
+STUB_NODES="" refuse_block "The cluster reports no nodes"
+for bad in "" " Hostname=192.0.2.9" " InternalIP=2001:db8::9 Hostname=node-x" " InternalIP=192.0.2.9.example"; do
+  STUB_NODES=$'node-a InternalIP=192.0.2.10\nnode-x'"${bad}"$'\nnode-z InternalIP=192.0.2.12\n' refuse_block "Node node-x has no IPv4 address"
+done
+for service in "" "|" "|443" "10.43.0.1|" "None|443" "2001:db8::1|443"; do
+  STUB_SERVICE="${service}" refuse_block "The kubernetes service has no IPv4 address or no port"
+done
+for slices in "" $'|\n' $'|6443\n' $'192.0.2.10|\n' $'192.0.2.10|6443\n192.0.2.11|\n'; do
+  STUB_SLICES="${slices}" refuse_block "The kubernetes service has no IPv4 endpoint or no endpoint port"
+done
+# A dry run reads and previews; the check at the end proves that it writes nothing.
+expect 0 "[DRY_RUN] k label namespace arc-runners --overwrite pod-security.kubernetes.io/enforce=baseline" -- --repo o/app --block-private-egress
+grep -Fq "kubectl fixture-kubeconfig get nodes " "${CALLS}" || fail "dry-run skips the address reads"
+# An uninstall keeps the policies and the label, reads no addresses and prints the removal commands.
+# uninstall_prints <KUBECONFIG> <context> <expected command start>
+uninstall_prints() {
+  : > "${TMP}/live/calls"
+  DRY_RUN=false CONFIRM=true CALLS="${TMP}/live/calls" KUBECONFIG="$1" STUB_KUBECONFIG="$1" STUB_CONTEXT="$2" expect 0 "  $3 -n arc-runners delete networkpolicy gha-runners gha-runners-api --ignore-not-found
+  $3 label namespace arc-runners pod-security.kubernetes.io/enforce-" -- --repo o/app --uninstall
+  grep -Fq " delete " "${TMP}/live/calls" || fail "uninstall deleted nothing"
+  if grep -Eq 'jsonpath| label |networkpolic' "${TMP}/live/calls"; then fail "uninstall reads addresses or touches the policies"; fi
+}
+uninstall_prints "${TMP}/live/kubeconfig" fixture-context "kubectl --kubeconfig ${TMP}/live/kubeconfig --context fixture-context"
+# `netcup-kube install` puts a private file first, which is gone after the run. It always sets the source.
+NETCUP_KUBE_CONFIG_SOURCE="" uninstall_prints "${TMP}/private.json:${TMP}/live/kubeconfig" fixture-context "kubectl --kubeconfig ${TMP}/live/kubeconfig --context fixture-context"
+[[ "${OUT}" != *"private.json"* ]] || fail "uninstall prints the private kubeconfig"
+mkdir "${TMP}/a b"
+: > "${TMP}/a b/kubeconfig"
+uninstall_prints "${TMP}/a b/kubeconfig" "my context" "kubectl --kubeconfig ${TMP}/a\\ b/kubeconfig --context my\\ context"
+# In a direct run, the first file of a list wins, so the commands need the whole list.
+uninstall_prints "${TMP}/a b/kubeconfig:${TMP}/live/kubeconfig" "my context" "KUBECONFIG=${TMP}/a\\ b/kubeconfig:${TMP}/live/kubeconfig kubectl --context my\\ context"
+# The commands also work from another directory. An empty list entry stays empty, as kubectl skips it.
+cd "${TMP}"
+uninstall_prints live/kubeconfig fixture-context "kubectl --kubeconfig ${TMP}/live/kubeconfig --context fixture-context"
+uninstall_prints ":a b/kubeconfig::${TMP}/kubeconfig:live/kubeconfig" fixture-context "KUBECONFIG=:${TMP}/a\\ b/kubeconfig::${TMP}/kubeconfig:${TMP}/live/kubeconfig kubectl --context fixture-context"
+cd "${OLDPWD}"
+# An unset context refuses before the confirmation, and the context read is the only call.
+# uninstall_refuses <KUBECONFIG> <expected command start>
+uninstall_refuses() {
+  : > "${TMP}/live/calls"
+  DRY_RUN=false CONFIRM=false CALLS="${TMP}/live/calls" KUBECONFIG="$1" STUB_KUBECONFIG="$1" STUB_CONTEXT="" expect 1 "Could not read the current context of $1. Nothing was changed. Set one with: $2 config use-context <context>. Then rerun the uninstall." -- --repo o/app --uninstall
+  [[ "$(cat "${TMP}/live/calls")" == "${call} config current-context" ]] || fail "a call other than the context read before refusing"
+}
+uninstall_refuses "${TMP}/a b/kubeconfig" "kubectl --kubeconfig ${TMP}/a\\ b/kubeconfig"
+uninstall_refuses "${TMP}/a b/kubeconfig:${TMP}/live/kubeconfig" "KUBECONFIG=${TMP}/a\\ b/kubeconfig:${TMP}/live/kubeconfig kubectl"
+# The default needs a file in /etc, so this proves the selected path through the refusal. With the
+# file present, the stub refuses the context read, and that refusal names the path too.
+unset KUBECONFIG
+expect 1 "/etc/rancher/k3s/k3s.yaml" -- --repo o/app --uninstall
+export KUBECONFIG="${TMP}/kubeconfig"
+
 # Token file.
 expect 1 "Token file is empty" -- --repo o/app --token-file "${TMP}/empty-token"
 expect 1 "--token-file requires a path" -- --repo o/app --token-file
@@ -231,7 +372,7 @@ done
 NETCUP_KUBE_BIN="${TMP}/missing" expect 1 "Build bin/netcup-kube" -- --repo o/app
 grep -Fq "kubectl fixture-kubeconfig get secrets --namespace arc-runners --selector owner=helm,name=app -o json" "${CALLS}" || fail "missing live Helm storage guard in dry-run"
 grep -Fq "kubectl fixture-kubeconfig get autoscalingrunnerset app --namespace arc-runners --ignore-not-found=true -o json" "${CALLS}" || fail "missing exact live RunnerSet target"
-if grep -Eq ' (apply|create|replace|delete|uninstall|upgrade) ' "${CALLS}"; then fail "dry-run mutated"; fi
+if grep -Eq ' (apply|create|replace|delete|label|uninstall|upgrade) ' "${CALLS}"; then fail "dry-run mutated"; fi
 if grep -Fq "${SENTINEL}" "${CALLS}"; then fail "token in argv"; fi
 
 if ((fails > 0)); then
