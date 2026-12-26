@@ -221,7 +221,7 @@ func Uninstall(ctx context.Context, o Options, run recipes.Command, out io.Write
 			return fmt.Errorf("AutoscalingRunnerSet %s/%s still exists; Secret retained; retry --uninstall later", o.Namespace, o.Name)
 		}
 	}
-	for _, target := range []struct{ kind, name string }{{"daemonset", "gha-" + o.Name + "-prepull"}, {"secret", secretName}} {
+	for _, target := range []struct{ kind, name string }{{"daemonset", "gha-" + o.Name + "-prepull"}, {"configmap", "gha-" + o.Name + "-hook"}, {"secret", secretName}} {
 		if err := mutate(ctx, o, run, out, "kubectl", []string{"delete", "--ignore-not-found=true", target.kind, target.name, "--namespace", o.Namespace}, nil); err != nil {
 			return fmt.Errorf("%w; Helm release may already be removed; retry cleanup", err)
 		}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Offline input/chart checks and real-binary lifecycle wiring smoke.
 # State-policy cases live in internal/recipes/gharunners/lifecycle_test.go.
-# DRY_RUN with stub helm/kubectl on PATH:
+# Stub helm/kubectl on PATH, with DRY_RUN except where the sent YAML is checked:
 # nothing reaches a cluster. tests/integration/smoke.sh runs it in CI.
 # Usage: scripts/recipes/gha-runners/test.sh
 set -euo pipefail
@@ -22,6 +22,7 @@ cat > "${TMP}/bin/helm" << 'EOF'
 #!/usr/bin/env bash
 [[ "${KUBECONFIG}" == "${CALLS%/calls}/kubeconfig" ]] || exit 1
 printf 'helm fixture-kubeconfig %s\n' "$*" >> "${CALLS}"
+if [[ "$1" == upgrade ]]; then cat >> "${STUB_STDIN_LOG:-/dev/null}"; fi
 case "$1 ${2:-}" in
   "get values")
     cat << STUB_JSON
@@ -48,17 +49,19 @@ STUB_JSON
     printf '{"items":[]}'
   fi
 fi
-if [[ "$1" == apply ]]; then cat > /dev/null; fi
+if [[ "$1" == apply ]]; then cat >> "${STUB_STDIN_LOG:-/dev/null}"; fi
 exit 0
 EOF
 chmod +x "${TMP}/bin/helm" "${TMP}/bin/kubectl"
 : > "${TMP}/kubeconfig"
+mkdir "${TMP}/live"
+: > "${TMP}/live/kubeconfig"
 : > "${TMP}/empty-token"
 
 # Most cases pass a token; it must never appear in the output.
 SENTINEL="fixture-canary"
 export PATH="${TMP}/bin:${PATH}" DRY_RUN=true KUBECONFIG="${TMP}/kubeconfig" GITHUB_PAT="${SENTINEL}" CALLS="${TMP}/calls" HELM_DRIVER=""
-unset STUB_INSTALLED STUB_READ_FAILURE
+unset STUB_INSTALLED STUB_READ_FAILURE STUB_STDIN_LOG
 # Inherited Helm target overrides would make install.sh refuse before any stub runs.
 for name in $(compgen -e); do
   if [[ "${name}" == HELM_KUBE* ]]; then unset "${name}"; fi
@@ -154,6 +157,52 @@ expect 0 "Pre-pulling ghcr.io/mfittko/ci-runner:" -- --repo o/app
 for img in "" --uninstall -h "ghcr.io/x/runner:v2 #old" "a b" $'a\nb' "{x}" "a: b" "ghcr.io/x/runner:"; do
   expect 1 "--image must be an image reference" -- --repo o/app --image "${img}"
 done
+for img in "" "a b" "x:"; do
+  expect 1 "--prepull-image must be an image reference" -- --repo o/app --prepull-image "${img}"
+done
+
+# Container mode.
+for m in "" docker Kubernetes; do
+  expect 1 "--container-mode must be runner or kubernetes" -- --repo o/app --container-mode "${m}"
+  expect 1 "--container-mode must be runner or kubernetes" -- --repo o/app "--container-mode=${m}"
+done
+expect 0 "(kubernetes mode, min 1, max 2)" -- --repo o/app --container-mode kubernetes
+expect 0 "(runner mode, min 1, max 2)" -- --repo o/app --container-mode runner
+expect 0 "(runner mode, min 1, max 2)" -- --repo o/app
+[[ "${OUT}" == *"recipe_kdelete configmap gha-app-hook"* ]] || fail "dry-run does not preview the job pod template removal"
+
+# Without DRY_RUN the stubs log their stdin, so the sent YAML is checked. These runs
+# mutate, so they use their own CALLS file: the dry-run check at the end reads the other one.
+sent() {
+  : > "${TMP}/live/calls"
+  : > "${TMP}/live/stdin"
+  DRY_RUN=false CALLS="${TMP}/live/calls" KUBECONFIG="${TMP}/live/kubeconfig" STUB_STDIN_LOG="${TMP}/live/stdin" expect 0 "installed" -- "$@"
+  SENT="$(cat "${TMP}/live/stdin")"
+  LIVE_CALLS="$(cat "${TMP}/live/calls")"
+  [[ "${LIVE_CALLS}${SENT}" != *"${SENTINEL}"* ]] || fail "token in argv or in applied YAML: $*"
+  if grep -E 'image: ' <<< "${SENT}" | grep -Evq 'image: "[^"]+"$'; then fail "image value not quoted: $*"; fi
+}
+hook_delete="delete --ignore-not-found=true configmap gha-app-hook -n arc-runners"
+sent --repo o/app --container-mode kubernetes --image r:1 --prepull-image j:1 --prepull-image r:1 --prepull-image j:2 --prepull-image j:1 --cpu-request 3 --cpu-limit 4 --memory-request 5Mi --memory-limit 5Gi
+[[ "${SENT}" == *$'name: pull-0\n          image: "r:1"'*$'name: pull-1\n          image: "j:1"'*$'name: pull-2\n          image: "j:2"'* ]] || fail "pre-pull images missing or out of order"
+[[ "${SENT}" != *"pull-3"* ]] || fail "duplicate pre-pull image not dropped"
+# Contiguous lines bind the sizing to the $job container of job.yaml, not the runner container.
+job_tpl=$'        - name: $job\n          resources:\n            requests: {cpu: "3", memory: "5Mi"}\n            limits: {cpu: "4", memory: "5Gi"}'
+[[ "${SENT}" == *"name: gha-app-hook"*"job.yaml: |"*"${job_tpl}"* ]] || fail "job pod template missing or not sized"
+[[ "${SENT}" == *"type: kubernetes"*"accessModes: [ReadWriteOnce]"*"storage: 10Gi"*"requiredDuringSchedulingIgnoredDuringExecution"*"topologyKey: kubernetes.io/hostname"*"actions.github.com/scale-set-name: app"*$'name: runner\n        image: "r:1"'*"ACTIONS_RUNNER_CONTAINER_HOOK_TEMPLATE"*"ACTIONS_RUNNER_REQUIRE_JOB_CONTAINER, value: \"false\""*"cpu: 100m, memory: 256Mi"*"limits: {memory: 1Gi}"*"configMap: {name: gha-app-hook}"* ]] || fail "kubernetes mode values incomplete"
+[[ "${LIVE_CALLS}" != *"${hook_delete}"* ]] || fail "kubernetes mode deletes its job pod template"
+# The --flag=value forms.
+sent --repo o/app --container-mode=kubernetes --image r:1 --prepull-image=j:1
+[[ "${SENT}" == *$'name: pull-1\n          image: "j:1"'*"type: kubernetes"* ]] || fail "--container-mode= or --prepull-image= form ignored"
+sent --repo o/app --container-mode=runner --image r:1
+[[ "${SENT}" == *$'name: pull-0\n          image: "r:1"'*$'name: runner\n        image: "r:1"'* && "${SENT}" != *"pull-1"* ]] || fail "runner mode images wrong"
+[[ "${SENT}" != *"containerMode"* && "${SENT}" != *"gha-app-hook"* && "${SENT}" == *'memory: "4Gi"'* ]] || fail "runner mode values wrong"
+[[ "${LIVE_CALLS}" == *"helm fixture-kubeconfig upgrade --install app "*"${hook_delete}"* ]] || fail "runner mode does not delete a leftover job pod template after the upgrade"
+# References that YAML would read as a number or boolean stay strings.
+for m in runner kubernetes; do
+  sent --repo o/app --container-mode "${m}" --image 123 --prepull-image true
+  [[ "${SENT}" == *$'name: pull-0\n          image: "123"'*$'name: pull-1\n          image: "true"'*$'name: runner\n        image: "123"'* ]] || fail "${m} mode does not keep a YAML-typed image reference as a string"
+done
 
 # Token file.
 expect 1 "Token file is empty" -- --repo o/app --token-file "${TMP}/empty-token"
@@ -168,9 +217,17 @@ expect 1 "Unknown argument" -- --repo o/app --namespace other
 expect 1 "Unknown argument" -- --repo o/app --host example.test
 CONFIRM=false expect 1 "requires CONFIRM=true" -- --repo o/app --uninstall
 CONFIRM=true expect 0 "secret gha-app-github" -- --repo=o/app --uninstall
+[[ "${OUT}" == *"daemonset gha-app-prepull"*"configmap gha-app-hook"*"secret gha-app-github"* ]] || fail "uninstall cleanup incomplete or out of order"
 STUB_INSTALLED=true CONFIRM=true expect 0 "helm uninstall app" -- --repo o/app --uninstall
 STUB_READ_FAILURE=true CONFIRM=true expect 1 "could not list runner release" -- --repo o/app --uninstall
 NETCUP_KUBE_BIN="${TMP}/missing" expect 0 "Usage:" -- --help
+# The help wraps its lines, so compare with whitespace collapsed.
+help_text="$(tr -s ' \n' ' ' <<< "${OUT}")"
+for text in \
+  "service account, which can read every Secret in arc-runners, including the GitHub tokens of other repositories, and can execute commands in other runner pods" \
+  "Use kubernetes mode only when everyone who can run a workflow in any repository served from arc-runners is trusted with all of those tokens"; do
+  [[ "${help_text}" == *"${text}"* ]] || fail "--help does not state the trust boundary of kubernetes mode: ${text}"
+done
 NETCUP_KUBE_BIN="${TMP}/missing" expect 1 "Build bin/netcup-kube" -- --repo o/app
 grep -Fq "kubectl fixture-kubeconfig get secrets --namespace arc-runners --selector owner=helm,name=app -o json" "${CALLS}" || fail "missing live Helm storage guard in dry-run"
 grep -Fq "kubectl fixture-kubeconfig get autoscalingrunnerset app --namespace arc-runners --ignore-not-found=true -o json" "${CALLS}" || fail "missing exact live RunnerSet target"
