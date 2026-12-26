@@ -11,6 +11,8 @@ INSTALL="${SCRIPT_DIR}/install.sh"
 TMP="$(mktemp -d)"
 trap 'command rm -f -r "${TMP}"' EXIT
 export NETCUP_KUBE_BIN="${NETCUP_KUBE_BIN:-${SCRIPT_DIR}/../../../bin/netcup-kube}"
+# Some checks run from another directory.
+[[ "${NETCUP_KUBE_BIN}" == /* ]] || NETCUP_KUBE_BIN="${PWD}/${NETCUP_KUBE_BIN}"
 [[ -x "${NETCUP_KUBE_BIN}" ]] || {
   echo "Build bin/netcup-kube before running these checks" >&2
   exit 1
