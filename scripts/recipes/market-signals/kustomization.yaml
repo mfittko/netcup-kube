@@ -16,5 +16,8 @@ configMapGenerator:
       - TZ=Europe/Berlin
     # The generated name has a hash. The uninstall finds the config maps by this label.
     options: {labels: {app.kubernetes.io/managed-by: netcup-kube}}
-# One line, because install.sh deletes it when no node is selected.
-patches: [{target: {kind: Deployment}, patch: '[{"op": "add", "path": "/spec/template/spec/affinity", "value": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchFields": [{"key": "metadata.name", "operator": "In", "values": ["__NODE__"]}]}]}}}}]'}]
+patches:
+  # After this time, "rollout status" fails at once. The default of 10 minutes would stop a rerun before it waits.
+  - {target: {kind: Deployment}, patch: '[{"op": "add", "path": "/spec/progressDeadlineSeconds", "value": 3600}]'}
+  # One line, because install.sh deletes it when no node is selected.
+  - {target: {kind: Deployment}, patch: '[{"op": "add", "path": "/spec/template/spec/affinity", "value": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchFields": [{"key": "metadata.name", "operator": "In", "values": ["__NODE__"]}]}]}}}}]'}

@@ -251,6 +251,7 @@ if [[ "${REAL_BASE:-false}" == "true" ]]; then
     fail "unexpected containers in the pod of the copy"
   [[ "$(grep -A 3 'matchFields:' "${STATE}/copy" | xargs)" == "- matchFields: - key: metadata.name operator: In values:" ]] || fail "no node selection"
   [[ "$(grep -A 4 'matchFields:' "${STATE}/copy" | tail -n 1 | xargs)" == "- node-a" ]] || fail "the wrong node"
+  [[ "$(grep -c '^  progressDeadlineSeconds: 3600$' "${STATE}/copy")" == 1 ]] || fail "the copy lacks the progress deadline"
   # The parts of the base files that the recipe uses by name.
   file_has copy "app: market-signals" "claimName: market-signals-db" "type: Recreate" "port: 3000"
   finish " with the real base files"
@@ -287,6 +288,7 @@ expect_version() {
   done
   file_has kustomization "newTag: \"$1\""
 }
+deadline_patch='"path": "/spec/progressDeadlineSeconds", "value": 3600'
 printf '%s\n' "${AUTHKEY}" > "${TMP}/authkey"
 for version in "${NEW}" "${PIN}"; do
   reset
@@ -302,8 +304,8 @@ ${copy_writes}"
 done
 out_has "https://market-signals.example.ts.net" "get secret market-signals -o jsonpath='{.data.MS_LOGIN}' | base64 -d"
 file_has kustomization "- MS_ALLOWED_ORIGINS=market-signals.example.ts.net,127.0.0.1:3100" "- TZ=Europe/Berlin" \
-  'namespace: "market-signals"' "options: {labels: {app.kubernetes.io/managed-by: netcup-kube}}"
-if grep -q 'patches:\|__[A-Z]' "${STATE}/kustomization" "${STATE}/tailscale"; then fail "a node selection without --node, or an open placeholder"; fi
+  'namespace: "market-signals"' "options: {labels: {app.kubernetes.io/managed-by: netcup-kube}}" "${deadline_patch}"
+if grep -q 'matchFields\|__[A-Z]' "${STATE}/kustomization" "${STATE}/tailscale"; then fail "a node selection without --node, or an open placeholder"; fi
 file_has secret-market-signals-tailscale "  TS_AUTHKEY: $(b64 "${AUTHKEY}")"
 [[ "$(stored MS_LOGIN)" =~ ^owner:[0-9a-f]{32}$ ]] || fail "unexpected form of the login"
 [[ "$(for key in WORKER INGEST OPERATOR; do stored "MS_${key}_TOKEN" && echo; done | sort -u | grep -Ecx '[0-9a-f]{64}')" == 3 ]] ||
@@ -337,6 +339,7 @@ deployment="$(awk '/^kind: Deployment$/{on=1} on' "${STATE}/tailscale")"
 if grep -Eiq '127\.0\.0|localhost|SOCKS|HTTP_PROXY|METRICS|DEBUG|EXTRA_ARGS|DEST_IP|funnel|privileged:|hostNetwork|add:' <<< "${deployment}"; then
   fail "a listener on loopback or a forbidden setting"
 fi
+[[ "${deployment}" == *$'\n  progressDeadlineSeconds: 3600\n'* ]] || fail "the Tailscale deployment lacks the progress deadline"
 # setting <name> <value line>: one environment variable of the Tailscale container.
 setting() { [[ "${deployment}" == *"- name: $1"$'\n'"              value: $2"$'\n'* ]] || fail "$1 is not $2"; }
 # shellcheck disable=SC2016 # Kubernetes replaces the variable.
@@ -410,6 +413,10 @@ set_running "${OLD}"
 STUB_FAIL="status deployment/market-signals " expect 1 "backup written to /backup/20260102-030405" -- --version "${NEW}"
 out_has "The previous version is ${OLD}" "after it with --version ${OLD}" "\"Way back\"" "logs deployment/market-signals -c api" \
   "logs deployment/market-signals -c backup"
+# A rerun with the same version does not know the previous one, but it still names the way out.
+STUB_FAIL="status deployment/market-signals " expect 1 "If an earlier run updated the copy to this version, follow \"Way back\"" -- --version "${NEW}"
+expect_writes "${rerun_writes%$'\n'*}"
+if [[ "${OUT}" == *"previous version"* ]]; then fail "a rerun names a previous version"; fi
 
 # A missing command stops the run before the first call.
 mkdir "${TMP}/tools"
@@ -458,7 +465,7 @@ expect_dry_run --uninstall
 reset
 refuse "Node node-c does not exist" -- --node node-c
 STUB_SCHEDULED_NODE=node-b STUB_NAMESPACE=signals-2 expect 0 "" -- --node=node-b --namespace=signals-2
-file_has kustomization '"key": "metadata.name", "operator": "In", "values": ["node-b"]' 'namespace: "signals-2"'
+file_has kustomization '"key": "metadata.name", "operator": "In", "values": ["node-b"]' 'namespace: "signals-2"' "${deadline_patch}"
 [[ "$(grep -c '^  namespace: "signals-2"$' "${STATE}/tailscale")" == 4 ]] || fail "a Tailscale part is not in the namespace"
 file_has tailscale 'value: "signals-2"'
 STUB_NAMESPACE=signals-2 refuse "Use --node node-b" -- --node node-a --namespace signals-2

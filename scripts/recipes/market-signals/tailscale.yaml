@@ -52,6 +52,8 @@ metadata:
   namespace: "__NAMESPACE__"
 spec:
   replicas: 1
+  # After this time, "rollout status" fails at once. The default of 10 minutes would stop a rerun before it waits.
+  progressDeadlineSeconds: 3600
   # Two processes must never share the login state.
   strategy:
     type: Recreate

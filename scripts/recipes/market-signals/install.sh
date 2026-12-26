@@ -246,7 +246,8 @@ run k apply -f - <<< "${copy_manifests}"
 
 log "Waiting for Market Signals to be ready"
 if ! run k -n "${NAMESPACE}" rollout status deployment/market-signals --timeout=600s; then
-  recovery="Repair the cause, then run the install again with --version ${wanted}."
+  recovery="Repair the cause, then run the install again with --version ${wanted}.
+If an earlier run updated the copy to this version, follow ${way_back}."
   if [[ -n "${previous}" ]]; then
     recovery="The previous version is ${previous}. The output above names the folder of the backup.
 When the new image never started, the database is unchanged: run the install with --uninstall, and after it with --version ${previous}.
