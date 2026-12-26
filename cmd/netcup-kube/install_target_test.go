@@ -517,6 +517,7 @@ fi
 // curlStub records the URL and reports success for every host, so no caller retries. With
 // FORWARD=ends, the port-forward ends during the health request.
 const curlStub = `#!/bin/sh
+case " $* " in *" --noproxy 127.0.0.1 "*) ;; *http://127.0.0.1:*) echo "without --noproxy 127.0.0.1:" >> "$CALLS.curl" ;; esac
 for a in "$@"; do case "$a" in http*) echo "$a" >> "$CALLS.curl" ;; esac; done
 if [ "$FORWARD" = ends ]; then
   pid=$(tail -n 1 "$CALLS.pid"); kill "$pid"; i=0

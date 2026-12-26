@@ -114,7 +114,7 @@ max_retries=30
 retry_count=0
 while [[ $retry_count -lt $max_retries ]]; do
   require_port_forward
-  if curl -sf -u "admin:${GRAFANA_PASSWORD}" "${GRAFANA_URL}/api/health" > /dev/null 2>&1; then
+  if curl -sf --noproxy 127.0.0.1 -u "admin:${GRAFANA_PASSWORD}" "${GRAFANA_URL}/api/health" > /dev/null 2>&1; then
     log "Grafana is ready!"
     break
   fi
@@ -135,7 +135,7 @@ import_dashboard() {
   require_port_forward
   local response
   response=$(
-    curl -s -w "\n%{http_code}" -X POST "${GRAFANA_URL}/api/dashboards/import" \
+    curl -s --noproxy 127.0.0.1 -w "\n%{http_code}" -X POST "${GRAFANA_URL}/api/dashboards/import" \
       -H "Content-Type: application/json" \
       -u "admin:${GRAFANA_PASSWORD}" \
       -d @- << EOF
