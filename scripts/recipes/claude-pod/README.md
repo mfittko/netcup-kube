@@ -76,7 +76,7 @@ kubectl -n claude-pod logs deployment/claude-pod
 
 ## Limits
 
-- An install with a new image and a rerun that omits an earlier `--node` end running work. Wait until the sessions are idle.
+- An install that changes the image, the node selection or the pod template of the recipe ends running work. Adding or omitting `--node` changes the node selection. Wait until the sessions are idle.
 - The `local-path` storage class ties the volume to one node and does not enforce its size. The pod can fill the disk of the node.
 - All code and all sessions in a pod can read its logins. Put only trusted repositories into a pod.
 - The NetworkPolicy denies incoming connections. It blocks outgoing connections to private ranges, the nodes and the Kubernetes API, and all IPv6 traffic. It does not filter the public internet.
