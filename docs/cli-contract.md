@@ -153,7 +153,7 @@ netcup-kube install <recipe> [recipe-options]
   | No explicit env file, and `/etc/caddy/Caddyfile` exists | `sudo <bin> dns --type edge-http --add-domains <host>` |
 
   - Without `--env-file`, the `/etc/caddy/Caddyfile` row applies when that file exists, also when a default env file exists.
-  - `install` passes the absolute path of the env file to the recipe as `NETCUP_KUBE_CONFIG_SOURCE`. The default env file is `config/netcup-kube.env` of the working directory, else of the checkout. No env file is known when `KUBECONFIG` or `NETCUP_KUBE_CONTEXT` is set in the environment, when no default env file exists, or when the script is started directly.
+  - `install` passes the absolute path of the env file to the recipe as `NETCUP_KUBE_CONFIG_SOURCE`. The default env file is `config/netcup-kube.env` of the working directory, else of the checkout. Without `--env-file`, no env file is known when `KUBECONFIG` or `NETCUP_KUBE_CONTEXT` is set in the environment, or when no default env file exists. A script that is started directly knows none either.
   - The command rewrites the whole Caddyfile. Settings that are not passed to it, such as the dashboard sign-in, the ACME address and sites added by hand, are lost. Save `/etc/caddy/Caddyfile` first.
   - No step is needed when a wildcard certificate already covers the host. The command refuses in that mode.
   - `remote --config` selects the server. `run --env-file` uploads a file with settings for the command and selects no server. Without a TTY, use `remote --config <file> run --no-tty --env-file <file with CONFIRM=true> -- dns ...`. A local `CONFIRM=true` does not reach the server.
@@ -161,7 +161,7 @@ netcup-kube install <recipe> [recipe-options]
 
 **Migration: the automatic Caddy step is removed**
 - Earlier versions added the host to Caddy after a successful `install --host` or `install --admin-host`. Automation that relied on this step still exits with 0, but the host is not served until the explicit command above runs.
-- `remote install` runs the checkout of the server. A server with an older checkout keeps the automatic step until `netcup-kube remote --config <file> git --pull` and `netcup-kube remote --config <file> build` update it.
+- `remote install` runs the checkout of the server. A server with an older checkout keeps the automatic step until `netcup-kube remote --config <file> git --branch <name> --pull` and `netcup-kube remote --config <file> build` update it.
 
 ---
 

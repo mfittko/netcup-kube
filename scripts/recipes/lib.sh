@@ -44,9 +44,9 @@ recipe_maybe_add_edge_http_domain() {
   local bin config="<deployment.env>" remote="true"
   printf -v bin '%q' "${NETCUP_KUBE_BIN:-${SCRIPTS_DIR}/../bin/netcup-kube}"
   printf -v host '%q' "${host}"
-  # `install` sets the absolute path of the selected or default env file. It is empty when KUBECONFIG
-  # or NETCUP_KUBE_CONTEXT is set in the environment, when no default env file exists, or when the
-  # script is started directly.
+  # `install` sets the absolute path of the selected or default env file. Without --env-file, it is
+  # empty when KUBECONFIG or NETCUP_KUBE_CONTEXT is set in the environment, or when no default env
+  # file exists. A script that is started directly knows no env file either.
   [[ -z "${NETCUP_KUBE_CONFIG_SOURCE:-}" ]] || printf -v config '%q' "${NETCUP_KUBE_CONFIG_SOURCE}"
   if [[ -z "${NETCUP_KUBE_ENV_FILE:-}" && -f "/etc/caddy/Caddyfile" ]]; then
     remote="false"
