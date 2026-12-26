@@ -19,21 +19,21 @@ All Helm chart versions, container images, and default settings are centrally ma
 - **Image Versions**: `IMAGE_VERSION_*` - Container image tags
 - **Images**: `IMAGE_*` (without `VERSION_`) - Full image references, for example `IMAGE_GHA_RUNNER`
 - **Namespaces**: `NAMESPACE_*` - Default namespaces for each recipe
-- **Storage**: `DEFAULT_STORAGE_*` - Default PV sizes per service (override with `STORAGE=`)
+- **Storage**: `DEFAULT_STORAGE_*` - Default PV sizes per service (override with the storage flag of the recipe)
 
 ### Overriding Defaults
 
-All config values can be overridden via environment variables, except those of `claude-pod`, which takes flags only:
+Override the defaults with the flags of the recipe. `netcup-kube install <recipe> --help` lists the flags and any environment alternatives.
 
 ```bash
 # Use custom storage size
-STORAGE=20Gi netcup-kube install redis
+netcup-kube install redis --storage 20Gi
 
 # Use custom namespace
-NAMESPACE=my-monitoring netcup-kube install kube-prometheus-stack
+netcup-kube install kube-prometheus-stack --namespace my-monitoring
 
 # Combine overrides
-NAMESPACE=prod-db STORAGE=50Gi netcup-kube install postgres
+netcup-kube install postgres --namespace prod-db --storage 50Gi
 ```
 
 ## Available Recipes
@@ -65,8 +65,7 @@ netcup-kube install kube-prometheus-stack
 netcup-kube remote --host kube.example.com install kube-prometheus-stack
 
 # With custom options
-STORAGE=20Gi netcup-kube install redis
-PASSWORD=mysecret netcup-kube install kube-prometheus-stack
+netcup-kube install redis --storage 20Gi
 ```
 
 ## Recipe Structure

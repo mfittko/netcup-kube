@@ -11,6 +11,7 @@ trap 'command rm -f -r "${TMP}"' EXIT
 mkdir -p "${TMP}/bin" "${TMP}/probe" "${TMP}/state"
 # Each sent object is one file: ${STATE}/<namespace>.<kind>.<name>. Every write goes to ${WRITES}, every call to ${CALLS}.
 # STUB_FAIL makes the calls fail that contain this text.
+# STUB_REJECT rejects the objects of this kind. As with kubectl, the other objects of the same call are still written.
 cat > "${TMP}/bin/kubectl" << 'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -34,11 +35,16 @@ case "${ns}|$*" in
     if [[ -e "${claim}" ]]; then echo "$(sed -n 's/^ *storage: "\(.*\)"$/\1/p' "${claim}") node-a"; fi
     ;;
   "|apply -f -")
-    awk -v state="${STATE}" '
+    awk -v state="${STATE}" -v reject="${STUB_REJECT:-}" '
       function save() {
-        file = state "/" (ns ? ns : "cluster") "." kind "." name
-        printf "%s", text > file
-        print "apply " kind " " name
+        if (kind == reject) {
+          print "stub: rejected " kind > "/dev/stderr"
+          rc = 1
+        } else {
+          file = state "/" (ns ? ns : "cluster") "." kind "." name
+          printf "%s", text > file
+          print "apply " kind " " name
+        }
         text = kind = name = ns = ""
       }
       /^---$/ {save(); next}
@@ -46,7 +52,7 @@ case "${ns}|$*" in
       /^  name: / {name = $2}
       /^  namespace: / {ns = $2; gsub(/"/, "", ns)}
       {text = text $0 "\n"}
-      END {save()}' >> "${WRITES}"
+      END {save(); exit rc}' >> "${WRITES}"
     ;;
   *"|rollout status deployment/claude-pod --timeout=600s") ;;
   "|delete --ignore-not-found=true "*) echo "$*" >> "${WRITES}" ;;
@@ -62,7 +68,7 @@ export PATH="${TMP}/bin:${PATH}" KUBECONFIG="${TMP}/kubeconfig"
 export STATE="${TMP}/state" CALLS="${TMP}/calls" WRITES="${TMP}/writes"
 export STUB_NODES=$'node-a InternalIP=192.0.2.10 ExternalIP=203.0.113.10 Hostname=192.0.2.99\nnode-b InternalIP=192.0.2.11 InternalIP=2001:db8::11\n'
 export STUB_SERVICE='10.43.0.1|443' STUB_SLICES=$'192.0.2.10 198.51.100.12|6443\n'
-unset DRY_RUN CONFIRM STUB_FAIL
+unset DRY_RUN CONFIRM STUB_FAIL STUB_REJECT
 
 # is_tty also accepts an openable /dev/tty, so the installer runs in a new session without a terminal.
 if command -v setsid > /dev/null; then
@@ -221,6 +227,10 @@ expect 0 "keeps its size of 20Gi" -- --storage 40Gi --node node-a
 refuse "requires a data migration" -- --node=node-b
 expect 0 "" -- --namespace third --storage=500Mi --node=node-b
 [[ "$(sent third)" == *'values: ["node-b"]'*'storage: "500Mi"'* ]] || fail "--storage or --node is ignored"
+
+# A rejected policy ends the install before the claim and the Deployment, so that no pod runs without it.
+STUB_REJECT=NetworkPolicy expect 1 "stub: rejected NetworkPolicy" -- --namespace fourth
+expect_writes "apply Namespace fourth"
 
 # A failed rollout is an error with the commands for the diagnosis.
 STUB_FAIL="rollout status" expect 1 "kubectl -n claude-pod logs deployment/claude-pod" --

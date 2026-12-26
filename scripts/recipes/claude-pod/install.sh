@@ -125,7 +125,9 @@ manifests="$(
     -e "${node_edit}" \
     "${SCRIPT_DIR}/manifests.yaml"
 )"
-run k apply -f - <<< "${manifests}"
+# The policy is the first document. It has its own call, because kubectl apply continues after an object fails.
+run k apply -f - <<< "${manifests%%$'\n---\n'*}"
+run k apply -f - <<< "${manifests#*$'\n---\n'}"
 
 log "Waiting for the installation of Claude Code in the pod"
 run k -n "${NAMESPACE}" rollout status deployment/claude-pod --timeout=600s ||
