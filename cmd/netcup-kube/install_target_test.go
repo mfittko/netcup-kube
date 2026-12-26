@@ -495,13 +495,24 @@ func TestDNSRefusesWithoutConfirmation(t *testing.T) {
 	f.assertClean(t)
 }
 
-// secretStub answers the read of the application Secret by llm-proxy.
-const secretStub = `if [ "$1 $2" = "get secret" ]; then echo '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"llm-proxy-secrets","namespace":"platform"},"data":{"MANAGEMENT_TOKEN":"dA==","ENCRYPTION_KEY":"aw=="}}'; fi
+// secretStub answers the reads of the Grafana password and of the application Secret by llm-proxy.
+const secretStub = `case "$*" in *admin-password*) echo dA==; exit ;; esac
+if [ "$1 $2" = "get secret" ]; then echo '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"llm-proxy-secrets","namespace":"platform"},"data":{"MANAGEMENT_TOKEN":"dA==","ENCRYPTION_KEY":"aw=="}}'; fi
+`
+
+// curlStub records the URL and reports success for every host, so no caller retries.
+const curlStub = `#!/bin/sh
+for a in "$@"; do case "$a" in http*) echo "$a" >> "$CALLS.curl" ;; esac; done
+echo 200
 `
 
 func TestRecipesLeaveEdgeAlone(t *testing.T) {
 	f, _ := newEdgeFixture(t)
-	writeFile(t, filepath.Join(filepath.Dir(f.cwd), "bin", "kubectl"), stubTool+secretStub, 0755)
+	bin := filepath.Join(filepath.Dir(f.cwd), "bin")
+	writeFile(t, filepath.Join(bin, "kubectl"), stubTool+secretStub, 0755)
+	writeFile(t, filepath.Join(bin, "curl"), curlStub, 0755)
+	writeFile(t, filepath.Join(bin, "sleep"), "#!/bin/sh\n", 0755)
+	grafana := "http://localhost:3000/api/health\n" + strings.Repeat("http://localhost:3000/api/dashboards/import\n", 3)
 	for _, tc := range []struct {
 		recipe, args string
 		env          []string
@@ -509,6 +520,7 @@ func TestRecipesLeaveEdgeAlone(t *testing.T) {
 		code         int
 	}{
 		{"argo-cd", "--host cd.example.com", nil, []string{"cd.example.com"}, 0},
+		{"kube-prometheus-stack", "--host grafana.example.com", nil, []string{"grafana.example.com"}, 0},
 		{"llm-proxy", "--db-driver sqlite --host llm.example.com --admin-host admin.example.com", nil, []string{"llm.example.com", "admin.example.com"}, 0},
 		{"llm-proxy", "--db-driver sqlite --admin-host=admin.example.com", []string{"DRY_RUN=true"}, []string{"admin.example.com"}, 0},
 		{"llm-proxy", "--db-driver sqlite", nil, nil, 0},
@@ -516,6 +528,9 @@ func TestRecipesLeaveEdgeAlone(t *testing.T) {
 	} {
 		for _, direct := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s %s direct=%v", tc.recipe, tc.args, direct), func(t *testing.T) {
+				if err := os.RemoveAll(f.calls + ".curl"); err != nil {
+					t.Fatal(err)
+				}
 				args := strings.Fields(tc.args)
 				var code int
 				var stdout, stderr string
@@ -536,6 +551,14 @@ func TestRecipesLeaveEdgeAlone(t *testing.T) {
 					if !strings.HasSuffix(commands[i], " --add-domains "+host) {
 						t.Errorf("command %q does not name %s", commands[i], host)
 					}
+				}
+				// Caddy does not serve the new host yet, so the recipe must not contact it.
+				want := ""
+				if tc.recipe == "kube-prometheus-stack" {
+					want = grafana
+				}
+				if got := readFile(t, f.calls+".curl"); got != want {
+					t.Errorf("curl contacted %q, want %q", got, want)
 				}
 				f.assertClean(t)
 			})
