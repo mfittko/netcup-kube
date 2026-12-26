@@ -26,7 +26,7 @@ mkdir -p "${TMP}/bin"
 # ${CALLS}. Every write, backup and wait goes to ${WRITES}.
 # STUB_FAIL makes the calls fail that contain this text. STUB_FAIL_WRITE does the same for one object.
 # STUB_NAMESPACE is the only namespace that is accepted. STUB_ANCESTOR is the exit code of the ancestor check.
-# STUB_HOST is the host name that Tailscale reports.
+# STUB_HOST is the host name that Tailscale reports. STUB_KUBECONFIG is the only KUBECONFIG that is accepted.
 cat > "${TMP}/bin/kubectl" << 'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -55,17 +55,18 @@ if [[ "${name}" == curl ]]; then
   esac
   exit 0
 fi
-[[ "${KUBECONFIG}" == "${STATE%/state}/kubeconfig" ]] || exit 1
+[[ "${KUBECONFIG}" == "${STUB_KUBECONFIG:-${STATE%/state}/kubeconfig}" ]] || exit 1
 ns=""
 if [[ "$1" == -n ]]; then
   ns="$2"
   shift 2
 fi
 case "$*" in
-  "get node "* | "create "* | "kustomize "* | "apply "* | "replace "* | "delete "*) ;;
+  "config "* | "get node "* | "create "* | "kustomize "* | "apply "* | "replace "* | "delete "*) ;;
   *) [[ "${ns}" == "${STUB_NAMESPACE:-market-signals}" ]] ;;
 esac
 case "$*" in
+  "config current-context") echo "my context" ;;
   "create namespace "*" --dry-run=client -o yaml") printf 'kind: Namespace\nmetadata:\n  name: %s\n' "$3" ;;
   "get secret "*" -o name --ignore-not-found" | "get node "*" -o name --ignore-not-found")
     if [[ -e "${STATE}/$2-$3" ]]; then echo "$2/$3"; fi
@@ -142,7 +143,8 @@ AUTHKEY="tskey-auth-canary1-fixture"
 AUTHKEY2="tskey-auth-canary2-fixture"
 export PATH="${TMP}/bin:${PATH}" KUBECONFIG="${TMP}/kubeconfig"
 export STATE="${TMP}/state" CALLS="${TMP}/calls" WRITES="${TMP}/writes"
-unset DRY_RUN CONFIRM TS_AUTHKEY STUB_FAIL STUB_FAIL_WRITE STUB_NAMESPACE STUB_SCHEDULED_NODE STUB_ANCESTOR STUB_HOST
+unset DRY_RUN CONFIRM TS_AUTHKEY STUB_FAIL STUB_FAIL_WRITE STUB_NAMESPACE STUB_SCHEDULED_NODE STUB_ANCESTOR STUB_HOST \
+  STUB_KUBECONFIG NETCUP_KUBE_CONFIG_SOURCE
 
 # Without a controlling terminal, the uninstall cannot wait for input. macOS has no setsid.
 if command -v setsid > /dev/null; then
@@ -479,15 +481,24 @@ refuse "requires CONFIRM=true" -- --uninstall
 grep 'options: {labels:' "${STATE}/kustomization" | tee "${STATE}/configmap-market-signals-h1" > "${STATE}/configmap-market-signals-h2"
 awk '/^---$/{exit} 1' "${STATE}/tailscale" > "${STATE}/configmap-market-signals-serve"
 echo "labels: {}" > "${STATE}/configmap-other"
+# Without the context, the printed commands could reach another cluster. The refusal comes before every other call.
+STUB_FAIL="config current-context" CONFIRM=true refuse "Could not read the current context of ${TMP}/kubeconfig. Nothing was changed." -- --uninstall
+[[ "$(cat "${CALLS}")" == "kubectl config current-context" ]] || fail "a call other than the context read before the refusal"
 CONFIRM=true expect 0 "Deployed version: ${PIN}" -- --uninstall
 [[ "$(echo "${STATE}"/configmap-*)" == "${STATE}/configmap-other" ]] || fail "the uninstall deletes the wrong config maps"
 expect_writes "delete --ignore-not-found=true --cascade=foreground deployment/market-signals -n market-signals
 delete --ignore-not-found=true deployment/market-signals-tailscale service/market-signals networkpolicy/market-signals -n market-signals
 delete --ignore-not-found=true configmap -l app.kubernetes.io/managed-by=netcup-kube -n market-signals"
 out_has "netcup-kube install market-signals --namespace market-signals --version ${PIN}" \
-  "delete pvc/market-signals-db pvc/market-signals-backup pvc/market-signals-tailscale secret/market-signals secret/market-signals-tailscale" \
-  "kubectl delete namespace market-signals"
-CONFIRM=true expect 0 "--namespace market-signals --version <commit>" -- --uninstall
+  "  kubectl --kubeconfig ${TMP}/kubeconfig --context my\\ context -n market-signals delete pvc/market-signals-db pvc/market-signals-backup pvc/market-signals-tailscale secret/market-signals secret/market-signals-tailscale" \
+  "  kubectl --kubeconfig ${TMP}/kubeconfig --context my\\ context delete namespace market-signals"
+# "netcup-kube install" sets the env file, and puts a kubeconfig first that is gone after the run.
+list="${TMP}/private.json:${TMP}/a b/kubeconfig"
+NETCUP_KUBE_CONFIG_SOURCE="${TMP}/a b/a.env" KUBECONFIG="${list}" STUB_KUBECONFIG="${list}" CONFIRM=true \
+  expect 0 "netcup-kube install market-signals --namespace market-signals --env-file ${TMP}/a\\ b/a.env --version <commit>" -- --uninstall
+out_has "  kubectl --kubeconfig ${TMP}/a\\ b/kubeconfig --context my\\ context -n market-signals delete pvc/market-signals-db" \
+  "  kubectl --kubeconfig ${TMP}/a\\ b/kubeconfig --context my\\ context delete namespace market-signals"
+[[ "${OUT}" != *"private.json"* ]] || fail "the uninstall prints the private kubeconfig"
 unset TS_AUTHKEY
 refuse "Use the version that the uninstall printed, or the version that made the restored backup" --
 expect 0 "makes no backup" -- --version "${OLD}"

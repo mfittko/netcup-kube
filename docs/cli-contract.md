@@ -108,7 +108,7 @@ netcup-kube install <recipe> [recipe-options]
 - `--namespace <name>` — Namespace to install into, and the machine name in the tailnet (default: `market-signals`).
 - `--node <name>` — Node for the pod of the copy (default: the scheduler chooses). The install refuses an unknown node, and a node that differs from the node of the existing database PVC. Repeat the option on each run.
 - `--ts-authkey-file <path>` — File with the Tailscale auth key (env alternative: `TS_AUTHKEY`). Required when no Tailscale Secret exists. On a rerun, a supplied key replaces the stored key and restarts the Tailscale pod.
-- `--uninstall` — Remove the workload. The PVCs, the Secrets and the namespace stay. The output names the deployed version. Requires confirmation (`CONFIRM=true` without a TTY).
+- `--uninstall` — Remove the workload. The PVCs, the Secrets and the namespace stay. The output names the deployed version. The printed commands that delete the data hold the kubeconfig and the context of the run. The uninstall refuses without a change when it cannot read the context. Requires confirmation (`CONFIRM=true` without a TTY).
 - `--host` is not accepted, because the recipe creates no Ingress.
 - An install needs `git`, `curl` and `openssl`, and access to GitHub and `ghcr.io`. A missing command, base files that do not load, and an image that the registry does not confirm are refused before the first change.
 - An update to another version is refused when the running version is unknown or is not an ancestor of the wanted one. Otherwise, the install makes a backup before the first change. A failed backup stops it.

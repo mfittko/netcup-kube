@@ -76,6 +76,6 @@ If the new image never started, the database is unchanged. Then skip step 2 and 
 netcup-kube install market-signals --uninstall
 ```
 
-Without a TTY, set `CONFIRM=true`. The volumes, both Secrets and the namespace stay. The output names the deployed version, the command that installs it again, and the commands that delete the data. The next install needs `--version`, because the version of the database is then unknown. It makes no backup before the change.
+Without a TTY, set `CONFIRM=true`. The volumes, both Secrets and the namespace stay. The output names the deployed version, the command that installs it again, and the commands that delete the data in the cluster of the run. The next install needs `--version`, because the version of the database is then unknown. It makes no backup before the change.
 
 Remove the machine in the Tailscale admin console yourself. After that, supply a new auth key on the next install, because the removal invalidates the login state on the kept volume.

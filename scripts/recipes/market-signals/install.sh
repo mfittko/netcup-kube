@@ -91,10 +91,13 @@ while [[ $# -gt 0 ]]; do
 done
 
 wanted="${VERSION:-${MARKET_SIGNALS_VERSION}}"
-install_command="netcup-kube install market-signals --namespace ${NAMESPACE}"
 way_back='"Way back" in scripts/recipes/market-signals/README.md'
 
 if [[ "${UNINSTALL}" == "true" ]]; then
+  kubectl="$(recipe_kubectl_command)"
+  install_command="netcup-kube install market-signals --namespace ${NAMESPACE}"
+  [[ -z "${NETCUP_KUBE_CONFIG_SOURCE:-}" ]] ||
+    printf -v install_command '%s --env-file %q' "${install_command}" "${NETCUP_KUBE_CONFIG_SOURCE}"
   recipe_confirm_or_die "Uninstall Market Signals from namespace ${NAMESPACE} (the PVCs, the Secrets and the namespace stay)"
 else
   for cmd in git curl openssl; do
@@ -121,9 +124,9 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   echo "Install the same version again:"
   echo "  ${install_command} --version ${running}"
   echo "Delete the database, the backups, the login and the Tailscale state (this cannot be undone):"
-  echo "  kubectl -n ${NAMESPACE} delete pvc/market-signals-db pvc/market-signals-backup pvc/market-signals-tailscale secret/market-signals secret/market-signals-tailscale"
+  echo "  ${kubectl} -n ${NAMESPACE} delete pvc/market-signals-db pvc/market-signals-backup pvc/market-signals-tailscale secret/market-signals secret/market-signals-tailscale"
   echo "Delete the namespace too, if nothing else uses it:"
-  echo "  kubectl delete namespace ${NAMESPACE}"
+  echo "  ${kubectl} delete namespace ${NAMESPACE}"
   exit 0
 fi
 

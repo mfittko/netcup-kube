@@ -109,6 +109,26 @@ read_object() {
     die "Could not read the cluster state. Nothing was changed. Restore the cluster access and rerun the install."
 }
 
+# recipe_kubectl_command: prints the start of a kubectl command that reaches the cluster of this run from any shell.
+# An uninstall calls it before the first deletion, because a failed read of the context stops the run.
+recipe_kubectl_command() {
+  # Only `netcup-kube install` sets the source. It puts a file that is private to this run first.
+  local config="${KUBECONFIG}" files="" file rest kubectl context
+  [[ -z "${NETCUP_KUBE_CONFIG_SOURCE+set}" ]] || config="${KUBECONFIG##*:}"
+  # Absolute paths, because the operator can run the printed commands from another directory.
+  rest="${config}:"
+  while [[ -n "${rest}" ]]; do
+    file="${rest%%:*}" rest="${rest#*:}"
+    [[ -z "${file}" || "${file}" == /* ]] || file="${PWD}/${file}"
+    files+=":${file}"
+  done
+  printf -v kubectl 'kubectl --kubeconfig %q' "${files#:}"
+  [[ "${config}" != *:* ]] || printf -v kubectl 'KUBECONFIG=%q kubectl' "${files#:}"
+  context="$(k config current-context)" ||
+    die "Could not read the current context of ${config}. Nothing was changed. Set one with: ${kubectl} config use-context <context>. Then rerun the uninstall."
+  printf '%s --context %q' "${kubectl}" "${context}"
+}
+
 recipe_helm_repo_add() {
   # Add a Helm repository if it doesn't already exist, then update.
   # Usage: recipe_helm_repo_add <name> <url> [--force-update]
