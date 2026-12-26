@@ -152,6 +152,7 @@ netcup-kube install <recipe> [recipe-options]
   | No env file known | the same command with the literal placeholder `<deployment.env>` |
   | No explicit env file, and `/etc/caddy/Caddyfile` exists | `sudo <bin> dns --type edge-http --add-domains <host>` |
 
+  - Without `--env-file`, the `/etc/caddy/Caddyfile` row applies when that file exists, also when a default env file exists.
   - `install` passes the absolute path of the env file to the recipe as `NETCUP_KUBE_CONFIG_SOURCE`. The default env file is `config/netcup-kube.env` of the working directory, else of the checkout. No env file is known when `KUBECONFIG` or `NETCUP_KUBE_CONTEXT` is set in the environment, when no default env file exists, or when the script is started directly.
   - The command rewrites the whole Caddyfile. Settings that are not passed to it, such as the dashboard sign-in, the ACME address and sites added by hand, are lost. Save `/etc/caddy/Caddyfile` first.
   - No step is needed when a wildcard certificate already covers the host. The command refuses in that mode.

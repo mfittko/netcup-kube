@@ -118,7 +118,7 @@ Examples:
 			if resolver, err = newTargetResolver(); err != nil {
 				return err
 			}
-			_, err = resolver.Run(target.Selection{EnvFile: selected}, recipeCmd)
+			err = resolver.Run(target.Selection{EnvFile: selected}, recipeCmd)
 		}
 		if err != nil {
 			var exitErr *exec.ExitError
