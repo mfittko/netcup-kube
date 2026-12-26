@@ -45,12 +45,13 @@ Options:
   --memory-limit <q>        Memory limit per job (default: 4Gi).
                             In runner mode they size the runner pod. In kubernetes mode they
                             size the job pod, and the runner pod gets a small fixed size.
-  --block-private-egress    Block private networks, the nodes and all ingress for every pod in
-                            arc-runners, also for the scale sets of other repositories. Public
-                            IPv4 addresses and the cluster DNS stay reachable, and runner pods
-                            also reach the Kubernetes API. Pods on the host network, privileged
-                            pods and host path volumes are refused. Rerun with this option after
-                            a node or API address changes. A rerun without it keeps the block.
+  --block-private-egress    Block private networks, the nodes, the API server addresses and all
+                            ingress for every pod in arc-runners, also for the scale sets of
+                            other repositories. Other public IPv4 addresses and the cluster DNS
+                            stay reachable. Only runner pods reach the Kubernetes API. Pods on
+                            the host network, privileged pods and host path volumes are refused.
+                            Rerun with this option after a node or API address changes. A rerun
+                            without it keeps the block.
                             Limits and removal: docs/cli-contract.md.
   --token-file <path>       File with a GitHub token for ARC (see Credentials).
   --uninstall               Remove this repo's scale set, its secret, its job pod template and its
@@ -243,12 +244,17 @@ HOOK_CM="gha-${NAME}-hook"
 operation_args=(--repo "${REPO}" --name "${NAME}" --namespace "${RUNNER_NS}" --controller-namespace "${CONTROLLER_NS}")
 [[ "${DRY_RUN:-false}" != "true" ]] || operation_args+=(--dry-run)
 if [[ "${UNINSTALL}" == "true" ]]; then
+  # The last file is the kubeconfig of the operator. A file before it is private to this run.
+  config_file="${KUBECONFIG##*:}"
+  context="$(k config current-context)" ||
+    die "Could not read the current context of ${config_file}. Nothing was changed. Set one with: kubectl config use-context <context>. Then rerun the uninstall."
+  printf -v target '%q ' --kubeconfig "${config_file}" --context "${context}"
   recipe_confirm_or_die "Uninstall runner scale set '${NAME}' (repo ${REPO}) from namespace ${RUNNER_NS}"
   "${NETCUP_KUBE_BIN}" recipe-internal gha-runners-uninstall "${operation_args[@]}" --confirmed
   echo "If --block-private-egress was used, its policies and label stay, because other scale sets can use ${RUNNER_NS}."
   echo "Remove them for all scale sets with:"
-  echo "  kubectl -n ${RUNNER_NS} delete networkpolicy gha-runners gha-runners-api --ignore-not-found"
-  echo "  kubectl label namespace ${RUNNER_NS} pod-security.kubernetes.io/enforce-"
+  echo "  kubectl ${target}-n ${RUNNER_NS} delete networkpolicy gha-runners gha-runners-api --ignore-not-found"
+  echo "  kubectl ${target}label namespace ${RUNNER_NS} pod-security.kubernetes.io/enforce-"
   exit 0
 fi
 
@@ -258,14 +264,12 @@ if [[ "${BLOCK_PRIVATE_EGRESS}" == "true" ]]; then
   nodes="$(read_object get nodes \
     -o 'jsonpath={range .items[*]}{.metadata.name}{range .status.addresses[*]} {.type}={.address}{end}{"\n"}{end}')"
   [[ -n "${nodes}" ]] || die "The cluster reports no nodes, so the policies cannot block them. Nothing was changed. Check: kubectl get nodes -o wide"
-  node_cidrs=""
+  blocked_cidrs=""
   while read -r node addresses; do
     cidrs="$(tr ' ' '\n' <<< "${addresses}" | sed -nE "s/^(InternalIP|ExternalIP)=(${ipv4})\$/\2\/32/p")"
     [[ -n "${cidrs}" ]] || die "Node ${node} has no IPv4 address, so the policies cannot block it. Nothing was changed. Check its InternalIP and ExternalIP with: kubectl get nodes -o wide. Then rerun the install."
-    node_cidrs+="${cidrs}"$'\n'
+    blocked_cidrs+="${cidrs}"$'\n'
   done <<< "${nodes}"
-  node_cidrs="$(LC_ALL=C sort -u <<< "${node_cidrs%$'\n'}")"
-  node_cidrs="${node_cidrs//$'\n'/, }"
 
   # One line per target: "<address> <address>...|<port> <port>...".
   api_re="^${ipv4}( ${ipv4})*\|[0-9]+( [0-9]+)*\$"
@@ -279,10 +283,16 @@ if [[ "${BLOCK_PRIVATE_EGRESS}" == "true" ]]; then
     [[ "${target}" =~ ${api_re} ]] ||
       die "The kubernetes service has no IPv4 endpoint or no endpoint port, so the runner pods could not reach the API server. Nothing was changed. Check: kubectl -n default get endpointslices -l kubernetes.io/service-name=kubernetes"
     to="" ports=""
-    for address in ${target%|*}; do to+=", {ipBlock: {cidr: ${address}/32}}"; done
+    for address in ${target%|*}; do
+      to+=", {ipBlock: {cidr: ${address}/32}}"
+      # An API server can have a public address that no node reports.
+      blocked_cidrs+="${address}/32"$'\n'
+    done
     for port in ${target#*|}; do ports+=", {protocol: TCP, port: ${port}}"; done
     api_egress+=$'\n'"    - {to: [${to#, }], ports: [${ports#, }]}"
   done <<< "${api_service}"$'\n'"${api_slices}"
+  blocked_cidrs="$(LC_ALL=C sort -u <<< "${blocked_cidrs%$'\n'}")"
+  blocked_cidrs="${blocked_cidrs//$'\n'/, }"
 fi
 
 if [[ "${TOKEN_FILE_GIVEN}" == "true" ]]; then
@@ -316,7 +326,7 @@ spec:
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
-            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, ${node_cidrs}]
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, ${blocked_cidrs}]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

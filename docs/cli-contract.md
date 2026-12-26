@@ -109,17 +109,17 @@ netcup-kube install <recipe> [recipe-options]
 - `--token-file <path>` — File with the GitHub token for ARC. `GITHUB_PAT` is the env alternative. Without either, the existing Secret is reused when the scale set release exists or the Secret was written for the same `--repo`.
 - `--container-mode <runner|kubernetes>` — `runner` (default) runs jobs in the runner pod on `--image`. `kubernetes` runs each job that sets `container: <image>` in its own pod on that image; a job without it runs in the small runner pod (100m CPU and 256Mi memory request, 1Gi memory limit), which suits only light jobs. The resource options then size the job pod through ConfigMap `gha-<name>-hook`, and the scale set keeps at most one runner per node. An install in runner mode deletes a leftover ConfigMap of that name. Warning: in `kubernetes` mode, a job without a container runs with the runner's service account, which can read every Secret in `arc-runners`, including the GitHub tokens of other repositories, and can execute commands in other runner pods. Use `kubernetes` mode only when everyone who can run a workflow in any repository served from `arc-runners` is trusted with all of those tokens.
 - `--prepull-image <ref>` — Extra image to pre-pull on every node (repeatable), for example the job images of the kubernetes mode. Duplicates are dropped.
-- `--block-private-egress` — Block private networks, the nodes and all ingress for every pod in `arc-runners` (default: off). Details, limits and removal follow this list.
+- `--block-private-egress` — Block private networks, the nodes, the API server addresses and all ingress for every pod in `arc-runners` (default: off). Details, limits and removal follow this list.
 - `--uninstall` — Remove the repo's scale set, Secret, job pod template (ConfigMap `gha-<name>-hook`) and image pre-pull. The shared controller stays. The policies and the label of `--block-private-egress` stay too, because other scale sets can use the namespace. The output shows the commands that remove them.
 - Runner lifecycle operations require the existing `netcup-kube` binary. The CLI supplies its own executable; direct scripts use `bin/netcup-kube` or `NETCUP_KUBE_BIN`. Help remains available without a binary.
 - Ownership checks read structured Helm/Kubernetes JSON and refuse unreadable or mismatched identities before writes. An owned release permits tokenless Secret reuse even without a matching annotation; without a release, tokenless install requires matching `gha-runners.netcup-kube/repo` provenance. Explicit credentials may replace the intended Secret and record that provenance.
 - Release presence uses status-independent Kubernetes storage reads, including Helm `unknown` releases. This requires list permission on Secrets (default `HELM_DRIVER`, `secret`/`secrets`) or ConfigMaps (`configmap`/`configmaps`) in the runner namespace. Other drivers are refused. The recipe script ignores `HELM_KUBE*` connection overrides, and the internal ownership check refuses nonempty ones; select the shared Kubernetes target through `KUBECONFIG`.
-- Uninstall requires confirmation (`CONFIRM=true` without a TTY). The confirmation prompt, or the `CONFIRM=true` check without a TTY, comes first; the live ownership and provenance reads run after confirmation, and a refusal after confirmation mutates nothing. Without a release, missing or unannotated Secrets are accepted, but conflicting provenance is refused. The Secret is retained if Helm fails/times out or the exact AutoscalingRunnerSet remains or cannot be read. Cleanup deletes the image pre-pull, then ConfigMap `gha-<name>-hook`, then the Secret.
+- Uninstall requires confirmation (`CONFIRM=true` without a TTY). It first reads the current context of the kubeconfig, and refuses without a change when the read fails or no context is set. The confirmation prompt, or the `CONFIRM=true` check without a TTY, comes next; the live ownership and provenance reads run after confirmation, and a refusal after confirmation mutates nothing. Without a release, missing or unannotated Secrets are accepted, but conflicting provenance is refused. The Secret is retained if Helm fails/times out or the exact AutoscalingRunnerSet remains or cannot be read. Cleanup deletes the image pre-pull, then ConfigMap `gha-<name>-hook`, then the Secret.
 - Dry-run performs live ownership reads, with `--block-private-egress` also the address reads, and no mutations. Installed-release uninstall previews Helm and cleanup without requiring the still-live RunnerSet to disappear; absent-release uninstall still requires live RunnerSet absence. Tokens travel through environment/file input and Secret stdin, never command arguments or preview output.
 - See `--help` for image, runner count and resource options.
 
 `gha-runners --block-private-egress` applies the same objects in each container mode. They cover all scale sets in `arc-runners`, including those of other repositories:
-- NetworkPolicy `gha-runners` selects all pods. It denies all ingress. It allows egress to the cluster DNS on port 53, and to all IPv4 addresses except private, link-local and CGNAT ranges and the InternalIP and ExternalIP addresses of all nodes. IPv6 egress is denied.
+- NetworkPolicy `gha-runners` selects all pods. It denies all ingress. It allows egress to the cluster DNS on port 53, and to all IPv4 addresses except private, link-local and CGNAT ranges, the InternalIP and ExternalIP addresses of all nodes, and the API server addresses (the `kubernetes` service and its IPv4 endpoints). IPv6 egress is denied.
 - NetworkPolicy `gha-runners-api` selects the runner pods. It allows egress to the address and port of the `kubernetes` service and of its IPv4 endpoints.
 - The namespace label `pod-security.kubernetes.io/enforce=baseline` makes Kubernetes refuse new pods on the host network, privileged pods and host path volumes.
 - The install reads the addresses before its first write. It refuses when a read fails, when the cluster has no nodes, when a node has no IPv4 address, or when the `kubernetes` service has no IPv4 address, port, IPv4 endpoint or endpoint port.
@@ -128,18 +128,18 @@ netcup-kube install <recipe> [recipe-options]
 Limits of `--block-private-egress`:
 - A repository whose CI needs a service in the cluster, a private registry or a privileged container cannot use the option.
 - There is no filter for internet targets. CI code can still send data to any other public IPv4 address.
-- Public host names that point to a node of the cluster are blocked too.
+- Public host names that point to a node or to the API server of the cluster are blocked too.
 - A step without a job container runs in the runner pod. It can reach the API server with the rights of the runner's service account. In `runner` mode, this account has no rights.
 - The recipe knows only the addresses that a node reports. If a node uses a private interface (`PRIVATE_IFACE`), set its public address as `NODE_EXTERNAL_IP` when you run `bootstrap` or `join` on that node. Otherwise the public address stays reachable.
 - If `CLUSTER_CIDR` or `SERVICE_CIDR` is outside the private and CGNAT ranges, pods or services of the cluster can stay reachable. The default ranges are blocked.
 - The network controller applies the rules shortly after a pod starts. A service container or a `docker://` step starts at once and can open a connection in this short time. A connection that is already open survives.
 - Host processes on ports 30000 to 32767 of the node of the pod stay reachable.
 
-Remove the block for all scale sets in `arc-runners`:
+Remove the block for all scale sets in `arc-runners`. `--kubeconfig` and `--context` must select the cluster of the install, because the current ones of the shell can select another cluster. The output of `--uninstall` holds both values:
 
 ```bash
-kubectl -n arc-runners delete networkpolicy gha-runners gha-runners-api --ignore-not-found
-kubectl label namespace arc-runners pod-security.kubernetes.io/enforce-
+kubectl --kubeconfig <file> --context <context> -n arc-runners delete networkpolicy gha-runners gha-runners-api --ignore-not-found
+kubectl --kubeconfig <file> --context <context> label namespace arc-runners pod-security.kubernetes.io/enforce-
 ```
 
 Restore the block with a rerun of the install. Pass the same other options as in the last install (for example `--name`, `--container-mode` and `--prepull-image`), because a rerun uses the default of each omitted option:

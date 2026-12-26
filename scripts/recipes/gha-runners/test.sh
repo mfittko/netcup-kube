@@ -20,7 +20,7 @@ mkdir -p "${TMP}/bin"
 # These external-command fakes exercise the actual hidden command, never a helper stub.
 cat > "${TMP}/bin/helm" << 'EOF'
 #!/usr/bin/env bash
-[[ "${KUBECONFIG}" == "${CALLS%/calls}/kubeconfig" ]] || exit 1
+[[ "${KUBECONFIG}" == "${STUB_KUBECONFIG:-${CALLS%/calls}/kubeconfig}" ]] || exit 1
 printf 'helm fixture-kubeconfig %s\n' "$*" >> "${CALLS}"
 if [[ "$1" == upgrade ]]; then cat >> "${STUB_STDIN_LOG:-/dev/null}"; fi
 case "$1 ${2:-}" in
@@ -34,8 +34,13 @@ esac
 EOF
 cat > "${TMP}/bin/kubectl" << 'EOF'
 #!/usr/bin/env bash
-[[ "${KUBECONFIG}" == "${CALLS%/calls}/kubeconfig" ]] || exit 1
+[[ "${KUBECONFIG}" == "${STUB_KUBECONFIG:-${CALLS%/calls}/kubeconfig}" ]] || exit 1
 printf 'kubectl fixture-kubeconfig %s\n' "$*" >> "${CALLS}"
+if [[ "$*" == "config current-context" ]]; then
+  # Like kubectl, an unset context is an error.
+  [[ -n "${STUB_CONTEXT}" ]] || { echo "error: current-context is not set" >&2 && exit 1; }
+  echo "${STUB_CONTEXT}"
+fi
 if [[ "${STUB_READ_FAILURE:-false}" == true && "$1" == get ]]; then
   echo "fixture-canary" >&2
   exit 1
@@ -74,7 +79,8 @@ mkdir "${TMP}/live"
 # Most cases pass a token; it must never appear in the output.
 SENTINEL="fixture-canary"
 export PATH="${TMP}/bin:${PATH}" DRY_RUN=true KUBECONFIG="${TMP}/kubeconfig" GITHUB_PAT="${SENTINEL}" CALLS="${TMP}/calls" HELM_DRIVER=""
-unset STUB_INSTALLED STUB_READ_FAILURE STUB_STDIN_LOG STUB_FAIL
+unset STUB_INSTALLED STUB_READ_FAILURE STUB_STDIN_LOG STUB_FAIL STUB_KUBECONFIG
+export STUB_CONTEXT="fixture-context"
 export STUB_NODES=$'node-a InternalIP=192.0.2.10 ExternalIP=203.0.113.10 Hostname=node-a\nnode-b InternalIP=192.0.2.11 InternalIP=2001:db8::11 ExternalIP=192.0.2.11 Hostname=192.0.2.99\n'
 export STUB_SERVICE='10.43.0.1|443' STUB_SLICES=$'192.0.2.10 192.0.2.11|6443\n192.0.2.12|7443 8443\n'
 # Inherited Helm target overrides would make install.sh refuse before any stub runs.
@@ -220,6 +226,7 @@ for m in runner kubernetes; do
 done
 
 # Private egress block. With the option, exactly the reads, the label and the policies are added.
+# The except list holds the node and API addresses. 192.0.2.10 and .11 are both and appear once.
 policies='apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -240,7 +247,7 @@ spec:
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
-            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 192.0.2.10/32, 192.0.2.11/32, 203.0.113.10/32]
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 10.43.0.1/32, 192.0.2.10/32, 192.0.2.11/32, 192.0.2.12/32, 203.0.113.10/32]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -275,7 +282,7 @@ for m in runner kubernetes; do
 done
 # A rerun follows changed addresses.
 STUB_NODES=$'node-a InternalIP=198.51.100.7\n' STUB_SERVICE='10.96.0.1|8443' STUB_SLICES=$'198.51.100.7|9443\n' sent --repo o/app --block-private-egress
-[[ "${SENT}" == *"100.64.0.0/10, 198.51.100.7/32]"*"cidr: 10.96.0.1/32}}], ports: [{protocol: TCP, port: 8443}"*"cidr: 198.51.100.7/32}}], ports: [{protocol: TCP, port: 9443}"* && "${SENT}" != *"192.0.2."* && "${SENT}" != *"10.43.0.1"* ]] || fail "rerun does not update the addresses"
+[[ "${SENT}" == *"100.64.0.0/10, 10.96.0.1/32, 198.51.100.7/32]"*"cidr: 10.96.0.1/32}}], ports: [{protocol: TCP, port: 8443}"*"cidr: 198.51.100.7/32}}], ports: [{protocol: TCP, port: 9443}"* && "${SENT}" != *"192.0.2."* && "${SENT}" != *"10.43.0.1"* ]] || fail "rerun does not update the addresses"
 # Every refusal comes before the first write.
 refuse_block() {
   : > "${TMP}/live/calls"
@@ -299,11 +306,30 @@ done
 expect 0 "[DRY_RUN] k label namespace arc-runners --overwrite pod-security.kubernetes.io/enforce=baseline" -- --repo o/app --block-private-egress
 grep -Fq "kubectl fixture-kubeconfig get nodes " "${CALLS}" || fail "dry-run skips the address reads"
 # An uninstall keeps the policies and the label, reads no addresses and prints the removal commands.
+# uninstall_prints <KUBECONFIG> <context> <expected flags>
+uninstall_prints() {
+  : > "${TMP}/live/calls"
+  DRY_RUN=false CONFIRM=true CALLS="${TMP}/live/calls" KUBECONFIG="$1" STUB_KUBECONFIG="$1" STUB_CONTEXT="$2" expect 0 "  kubectl $3 -n arc-runners delete networkpolicy gha-runners gha-runners-api --ignore-not-found
+  kubectl $3 label namespace arc-runners pod-security.kubernetes.io/enforce-" -- --repo o/app --uninstall
+  grep -Fq " delete " "${TMP}/live/calls" || fail "uninstall deleted nothing"
+  if grep -Eq 'jsonpath| label |networkpolic' "${TMP}/live/calls"; then fail "uninstall reads addresses or touches the policies"; fi
+}
+uninstall_prints "${TMP}/live/kubeconfig" fixture-context "--kubeconfig ${TMP}/live/kubeconfig --context fixture-context"
+# `netcup-kube install` puts a private file first, which is gone after the run.
+uninstall_prints "${TMP}/private.json:${TMP}/live/kubeconfig" fixture-context "--kubeconfig ${TMP}/live/kubeconfig --context fixture-context"
+[[ "${OUT}" != *"private.json"* ]] || fail "uninstall prints the private kubeconfig"
+mkdir "${TMP}/a b"
+: > "${TMP}/a b/kubeconfig"
+uninstall_prints "${TMP}/a b/kubeconfig" "my context" "--kubeconfig ${TMP}/a\\ b/kubeconfig --context my\\ context"
+# An unset context refuses before the confirmation, and the context read is the only call.
 : > "${TMP}/live/calls"
-DRY_RUN=false CONFIRM=true CALLS="${TMP}/live/calls" KUBECONFIG="${TMP}/live/kubeconfig" expect 0 "  kubectl -n arc-runners delete networkpolicy gha-runners gha-runners-api --ignore-not-found
-  kubectl label namespace arc-runners pod-security.kubernetes.io/enforce-" -- --repo o/app --uninstall
-grep -Fq " delete " "${TMP}/live/calls" || fail "uninstall deleted nothing"
-if grep -Eq 'jsonpath| label |networkpolic' "${TMP}/live/calls"; then fail "uninstall reads addresses or touches the policies"; fi
+DRY_RUN=false CONFIRM=false CALLS="${TMP}/live/calls" KUBECONFIG="${TMP}/live/kubeconfig" STUB_CONTEXT="" expect 1 "Could not read the current context of ${TMP}/live/kubeconfig. Nothing was changed." -- --repo o/app --uninstall
+[[ "$(cat "${TMP}/live/calls")" == "${call} config current-context" ]] || fail "a call other than the context read before refusing"
+# The default needs a file in /etc, so this proves the selected path through the refusal. With the
+# file present, the stub refuses the context read, and that refusal names the path too.
+unset KUBECONFIG
+expect 1 "/etc/rancher/k3s/k3s.yaml" -- --repo o/app --uninstall
+export KUBECONFIG="${TMP}/kubeconfig"
 
 # Token file.
 expect 1 "Token file is empty" -- --repo o/app --token-file "${TMP}/empty-token"
