@@ -45,6 +45,7 @@ Available recipes:
   openclaw                 Install OpenClaw with kernel-level network monitoring
   gha-runners              Install self-hosted GitHub Actions runners (ARC scale set)
   cloudroom                Install a self-hosted Cloudroom Core with Claude Code (Tailscale access)
+  claude-pod               Install a pod with Claude Code Remote Control servers for one Claude login
 
 Examples:
   netcup-kube install argo-cd --help

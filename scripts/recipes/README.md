@@ -23,7 +23,7 @@ All Helm chart versions, container images, and default settings are centrally ma
 
 ### Overriding Defaults
 
-All config values can be overridden via environment variables:
+All config values can be overridden via environment variables, except those of `claude-pod`, which takes flags only:
 
 ```bash
 # Use custom storage size
@@ -51,6 +51,7 @@ NAMESPACE=prod-db STORAGE=50Gi netcup-kube install postgres
 - **openclaw**: OpenClaw agent with mandatory kernel-level network monitoring
 - **gha-runners**: Self-hosted GitHub Actions runners for one repository (Actions Runner Controller in scale set mode, optional kubernetes container mode where the workflow picks the job image, image pre-pull, optional `--block-private-egress`, which blocks private networks, the nodes and the Kubernetes API for job containers, token from `--token-file` or `GITHUB_PAT`; fixed namespaces `arc-systems` and `arc-runners`, no `--namespace` or `--host`)
 - **cloudroom**: Self-hosted Cloudroom Core with Claude Code for one trusted user (access through a Tailscale sidecar, no `--host`; see [cloudroom/README.md](cloudroom/README.md))
+- **claude-pod**: One pod with Claude Code Remote Control servers for one Claude login (one namespace for each login, options as flags only, no `--host`; see [claude-pod/README.md](claude-pod/README.md))
 
 ## Usage
 
@@ -83,6 +84,6 @@ recipe-name/
 All recipes:
 - Source `scripts/lib/common.sh` for shared functions
 - Source `scripts/recipes/recipes.conf` for configuration management
-- Follow consistent argument parsing (`--namespace`, `--host`, etc.; exceptions: `gha-runners` uses fixed namespaces and rejects `--namespace` and `--host`, `cloudroom` and `market-signals` reject `--host`)
+- Follow consistent argument parsing (`--namespace`, `--host`, etc.; exceptions: `gha-runners` uses fixed namespaces and rejects `--namespace` and `--host`, `cloudroom`, `market-signals` and `claude-pod` reject `--host`)
 - Provide clear output with connection instructions
 

@@ -255,40 +255,8 @@ if [[ "${UNINSTALL}" == "true" ]]; then
 fi
 
 if [[ "${BLOCK_PRIVATE_EGRESS}" == "true" ]]; then
-  # These reads and refusals come before the first write. Only IPv4: the policies allow no IPv6 egress.
-  ipv4='([0-9]{1,3}\.){3}[0-9]{1,3}'
-  nodes="$(read_object get nodes \
-    -o 'jsonpath={range .items[*]}{.metadata.name}{range .status.addresses[*]} {.type}={.address}{end}{"\n"}{end}')"
-  [[ -n "${nodes}" ]] || die "The cluster reports no nodes, so the policies cannot block them. Nothing was changed. Check: kubectl get nodes -o wide"
-  blocked_cidrs=""
-  while read -r node addresses; do
-    cidrs="$(tr ' ' '\n' <<< "${addresses}" | sed -nE "s/^(InternalIP|ExternalIP)=(${ipv4})\$/\2\/32/p")"
-    [[ -n "${cidrs}" ]] || die "Node ${node} has no IPv4 address, so the policies cannot block it. Nothing was changed. Check its InternalIP and ExternalIP with: kubectl get nodes -o wide. Then rerun the install."
-    blocked_cidrs+="${cidrs}"$'\n'
-  done <<< "${nodes}"
-
-  # One line per target: "<address> <address>...|<port> <port>...".
-  api_re="^${ipv4}( ${ipv4})*\|[0-9]+( [0-9]+)*\$"
-  api_service="$(read_object -n default get service kubernetes -o 'jsonpath={.spec.clusterIP}|{.spec.ports[*].port}')"
-  [[ "${api_service}" =~ ${api_re} ]] ||
-    die "The kubernetes service has no IPv4 address or no port, so the runner pods could not reach the API server. Nothing was changed. Check: kubectl -n default get service kubernetes"
-  api_slices="$(read_object -n default get endpointslices -l kubernetes.io/service-name=kubernetes \
-    -o 'jsonpath={range .items[?(@.addressType=="IPv4")]}{.endpoints[*].addresses[*]}|{.ports[*].port}{"\n"}{end}')"
-  api_egress=""
-  while read -r target; do
-    [[ "${target}" =~ ${api_re} ]] ||
-      die "The kubernetes service has no IPv4 endpoint or no endpoint port, so the runner pods could not reach the API server. Nothing was changed. Check: kubectl -n default get endpointslices -l kubernetes.io/service-name=kubernetes"
-    to="" ports=""
-    for address in ${target%|*}; do
-      to+=", {ipBlock: {cidr: ${address}/32}}"
-      # An API server can have a public address that no node reports.
-      blocked_cidrs+="${address}/32"$'\n'
-    done
-    for port in ${target#*|}; do ports+=", {protocol: TCP, port: ${port}}"; done
-    api_egress+=$'\n'"    - {to: [${to#, }], ports: [${ports#, }]}"
-  done <<< "${api_service}"$'\n'"${api_slices}"
-  blocked_cidrs="$(LC_ALL=C sort -u <<< "${blocked_cidrs%$'\n'}")"
-  blocked_cidrs="${blocked_cidrs//$'\n'/, }"
+  # These reads and refusals come before the first write.
+  recipe_read_blocked_addresses "the runner pods could not reach the API server"
 fi
 
 if [[ "${TOKEN_FILE_GIVEN}" == "true" ]]; then
@@ -301,6 +269,7 @@ if [[ "${BLOCK_PRIVATE_EGRESS}" == "true" ]]; then
   # A pod on the host network is outside every NetworkPolicy, and baseline refuses it.
   run k label namespace "${RUNNER_NS}" --overwrite pod-security.kubernetes.io/enforce=baseline
   # gha-runners selects all pods, because job pods carry no scale set label.
+  # shellcheck disable=SC2154 # recipe_read_blocked_addresses sets blocked_cidrs and api_egress.
   run k apply -f - << EOF
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

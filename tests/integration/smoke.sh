@@ -110,6 +110,9 @@ bash scripts/recipes/market-signals/test.sh
 # cloudroom manifests, secret handling, recovery and refusals (stub kubectl).
 bash scripts/recipes/cloudroom/test.sh
 
+# claude-pod manifests, startup probe, separate installs and refusals (stub kubectl).
+bash scripts/recipes/claude-pod/test.sh
+
 # cloudroom image pins: version selection, refusals and the pull request (stub gh, git, curl and docker).
 bash tests/integration/cloudroom-pins.sh
 

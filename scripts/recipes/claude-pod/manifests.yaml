@@ -1,0 +1,90 @@
+# install.sh replaces the placeholders in double underscores. The policy comes before the pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: claude-pod
+  namespace: "__NAMESPACE__"
+spec:
+  podSelector:
+    matchLabels: {app: claude-pod}
+  # No ingress rule: all ingress is denied. The servers open the connection to Claude from inside.
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    # Nodes and the API server can have public addresses, so install.sh adds each of them to the exceptions.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, __BLOCKED_CIDRS__]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: claude-pod
+  namespace: "__NAMESPACE__"
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: "__STORAGE__"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: claude-pod
+  namespace: "__NAMESPACE__"
+spec:
+  replicas: 1
+  # Two pods must never share the volume.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: claude-pod}
+  template:
+    metadata:
+      labels: {app: claude-pod}
+    spec:
+      # Matches the node name that install.sh checks. One line, because install.sh deletes it when no node is selected.
+      affinity: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchFields: [{key: metadata.name, operator: In, values: ["__NODE__"]}]}]}}}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        # No command and no args: tini of the image must stay the first process.
+        - name: claude-pod
+          image: "__IMAGE__"
+          # Passes when start.sh of the image has installed the pinned Claude Code on the volume. No other probe:
+          # start.sh restarts the servers, and a restart by a probe would end all sessions.
+          startupProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - |
+                  pinned="$(node -p 'require("/opt/claude-code/package.json").dependencies["@anthropic-ai/claude-code"]')" &&
+                    [ "$(claude --version < /dev/null)" = "${pinned} (Claude Code)" ]
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 360
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          # The limit of ephemeral-storage includes /tmp. Dev loops write their test files and the npm cache there.
+          resources:
+            requests: {cpu: 500m, memory: 1Gi, ephemeral-storage: 1Gi}
+            limits: {cpu: "2", memory: 4Gi, ephemeral-storage: 10Gi}
+          volumeMounts:
+            - {name: home, mountPath: /home/node}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: home
+          persistentVolumeClaim: {claimName: claude-pod}
+        - name: tmp
+          emptyDir: {}

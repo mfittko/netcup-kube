@@ -94,6 +94,7 @@ netcup-kube install <recipe> [recipe-options]
 - `openclaw` — Install OpenClaw with mandatory kernel-level network monitoring
 - `gha-runners` — Install self-hosted GitHub Actions runners for one repo (Actions Runner Controller, runner scale set; fixed namespaces, options below)
 - `cloudroom` — Install a self-hosted Cloudroom Core with Claude Code (access through a Tailscale sidecar, options below)
+- `claude-pod` — Install one pod with Claude Code Remote Control servers for one Claude login (options below)
 
 `openclaw` recipe config management:
 - `--config-file <path>` — Supply an OpenClaw JSON/JSON5 template from repo or local path.
@@ -175,9 +176,20 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 - Dry-run performs the live reads and no writes.
 - Prerequisites, limits, backup and upgrade: [scripts/recipes/cloudroom/README.md](../scripts/recipes/cloudroom/README.md).
 
+`claude-pod` recipe options:
+- `--namespace <name>` — Namespace to install into (default: `claude-pod`). Each namespace holds one install, for one Claude login. An install changes no object of another namespace.
+- `--storage <size>` — Size of a new PVC, a whole number with `Mi`, `Gi` or `Ti` (default: `20Gi`). An existing PVC keeps its size.
+- `--node <name>` — Node for the pod (default: the scheduler chooses). The install refuses an unknown node, and a node that differs from the node of the existing PVC.
+- `--uninstall` — Remove the Deployment and then the NetworkPolicy. The PVC and the namespace stay, and the output shows the commands that delete them. Requires confirmation (`CONFIRM=true` without a TTY).
+- The options have no environment alternative. `--host` is not accepted, because the recipe creates no Service or Ingress.
+- Values with an unaccepted form are refused before any cluster call. All cluster reads come before the first write. The install refuses when a read fails, when the cluster has no nodes, when a node has no IPv4 address, or when the `kubernetes` service has no IPv4 address, port, IPv4 endpoint or endpoint port.
+- The install waits up to 600 seconds until Claude Code is installed in the pod. Success does not mean that a server runs, because the sign-in comes after the install.
+- Dry-run performs the live reads and no writes.
+- Sign-in, repositories, update, limits and removal: [scripts/recipes/claude-pod/README.md](../scripts/recipes/claude-pod/README.md).
+
 **Common Options:**
 - `--help`, `-h` — Show recipe-specific help
-- `--host <fqdn>` — Create Traefik Ingress for this host (prints the `dns` command that adds the host to Caddy; not accepted by `gha-runners`, `cloudroom` and `market-signals`)
+- `--host <fqdn>` — Create Traefik Ingress for this host (prints the `dns` command that adds the host to Caddy; not accepted by `gha-runners`, `cloudroom`, `market-signals` and `claude-pod`)
 - `--namespace <name>` — Namespace to install into (recipe-specific default; not accepted by `gha-runners`)
 
 **Environment:**
