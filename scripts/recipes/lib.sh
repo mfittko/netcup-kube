@@ -72,6 +72,12 @@ recipe_kdelete() {
   k delete --ignore-not-found=true "$@"
 }
 
+# read_object <kubectl args...>: empty output means "not found". Any other failure stops the install.
+read_object() {
+  k "$@" --ignore-not-found ||
+    die "Could not read the cluster state. Nothing was changed. Restore the cluster access and rerun the install."
+}
+
 recipe_helm_repo_add() {
   # Add a Helm repository if it doesn't already exist, then update.
   # Usage: recipe_helm_repo_add <name> <url> [--force-update]
