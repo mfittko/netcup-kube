@@ -130,7 +130,8 @@ Limits of `--block-private-egress`:
 - There is no filter for internet targets. CI code can still send data to any other public IPv4 address.
 - Public host names that point to a node of the cluster are blocked too.
 - A step without a job container runs in the runner pod. It can reach the API server with the rights of the runner's service account. In `runner` mode, this account has no rights.
-- The recipe knows only the addresses that a node reports. If a node uses a private interface (`PRIVATE_IFACE`), set its public address as `NODE_EXTERNAL_IP` at the bootstrap. Otherwise the public address stays reachable.
+- The recipe knows only the addresses that a node reports. If a node uses a private interface (`PRIVATE_IFACE`), set its public address as `NODE_EXTERNAL_IP` when you run `bootstrap` or `join` on that node. Otherwise the public address stays reachable.
+- If `CLUSTER_CIDR` or `SERVICE_CIDR` is outside the private and CGNAT ranges, pods or services of the cluster can stay reachable. The default ranges are blocked.
 - The network controller applies the rules shortly after a pod starts. A service container or a `docker://` step starts at once and can open a connection in this short time. A connection that is already open survives.
 - Host processes on ports 30000 to 32767 of the node of the pod stay reachable.
 
