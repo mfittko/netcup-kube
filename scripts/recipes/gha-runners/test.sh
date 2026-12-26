@@ -221,6 +221,13 @@ CONFIRM=true expect 0 "secret gha-app-github" -- --repo=o/app --uninstall
 STUB_INSTALLED=true CONFIRM=true expect 0 "helm uninstall app" -- --repo o/app --uninstall
 STUB_READ_FAILURE=true CONFIRM=true expect 1 "could not list runner release" -- --repo o/app --uninstall
 NETCUP_KUBE_BIN="${TMP}/missing" expect 0 "Usage:" -- --help
+# The help wraps its lines, so compare with whitespace collapsed.
+help_text="$(tr -s ' \n' ' ' <<< "${OUT}")"
+for text in \
+  "service account, which can read every Secret in arc-runners, including the GitHub tokens of other repositories, and can execute commands in other runner pods" \
+  "Use kubernetes mode only when everyone who can run a workflow in any repository served from arc-runners is trusted with all of those tokens"; do
+  [[ "${help_text}" == *"${text}"* ]] || fail "--help does not state the trust boundary of kubernetes mode: ${text}"
+done
 NETCUP_KUBE_BIN="${TMP}/missing" expect 1 "Build bin/netcup-kube" -- --repo o/app
 grep -Fq "kubectl fixture-kubeconfig get secrets --namespace arc-runners --selector owner=helm,name=app -o json" "${CALLS}" || fail "missing live Helm storage guard in dry-run"
 grep -Fq "kubectl fixture-kubeconfig get autoscalingrunnerset app --namespace arc-runners --ignore-not-found=true -o json" "${CALLS}" || fail "missing exact live RunnerSet target"
