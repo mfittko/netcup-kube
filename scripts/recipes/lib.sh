@@ -28,6 +28,37 @@ recipe_confirm_or_die() {
   [[ "${CONFIRM:-false}" == "true" ]] || die "Non-interactive run requires CONFIRM=true. Refusing: ${msg}"
 }
 
+# require_form <option> <value> <anchored pattern> <accepted form>: the values go into YAML and sed.
+require_form() {
+  [[ "$2" =~ $3 ]] || die "$1 must be $4."
+}
+
+exit_if_dry_run() {
+  if [[ "${DRY_RUN:-false}" == "true" ]]; then
+    log "Dry run: nothing was changed."
+    exit 0
+  fi
+}
+
+# write_secret <create|replace> <name> <key> <value> [<key> <value>...]: writes to ${NAMESPACE}. The values travel on
+# stdin. "kubectl apply" would copy them into an annotation.
+write_secret() {
+  local action="$1" name="$2" data=""
+  shift 2
+  while [[ $# -gt 0 ]]; do
+    data+=$'\n'"  $1: $(printf '%s' "$2" | base64 | tr -d '\n')"
+    shift 2
+  done
+  run k "${action}" -f - << EOF
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ${name}
+  namespace: "${NAMESPACE}"
+data:${data}
+EOF
+}
+
 recipe_ensure_namespace() {
   local ns="$1"
   [[ -n "${ns}" ]] || die "Namespace is required"

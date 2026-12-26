@@ -40,6 +40,7 @@ Available recipes:
   kube-prometheus-stack    Install Grafana + Prometheus + Alertmanager
   dashboard                Install Kubernetes Dashboard (official web UI)
   llm-proxy                Install llm-proxy (Helm chart; Secret-backed config)
+  market-signals           Install or update a copy of Market Signals (Tailscale access)
   metoro                   Install Metoro eBPF monitoring + OTLP collector
   openclaw                 Install OpenClaw with kernel-level network monitoring
   gha-runners              Install self-hosted GitHub Actions runners (ARC scale set)

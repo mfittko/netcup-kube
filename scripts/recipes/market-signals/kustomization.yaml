@@ -1,0 +1,20 @@
+# The values of the copy. install.sh replaces the placeholders in double underscores and puts this file beside the base
+# files of the same commit.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: "__NAMESPACE__"
+resources:
+  - platform/deploy/base
+images:
+  - name: ghcr.io/mfittko/market-signals
+    newTag: "__VERSION__"
+configMapGenerator:
+  - name: market-signals
+    literals:
+      # The tailnet address, and the address of "kubectl port-forward" for the time when Tailscale is down.
+      - MS_ALLOWED_ORIGINS=__HOST__,127.0.0.1:3100
+      - TZ=Europe/Berlin
+    # The generated name has a hash. The uninstall finds the config maps by this label.
+    options: {labels: {app.kubernetes.io/managed-by: netcup-kube}}
+# One line, because install.sh deletes it when no node is selected.
+patches: [{target: {kind: Deployment}, patch: '[{"op": "add", "path": "/spec/template/spec/affinity", "value": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchFields": [{"key": "metadata.name", "operator": "In", "values": ["__NODE__"]}]}]}}}}]'}]
