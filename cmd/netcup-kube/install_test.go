@@ -3,16 +3,13 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/mfittko/netcup-kube/internal/tunnel"
 )
 
-func TestInstallDomainFollowup(t *testing.T) {
-	if _, err := os.Stat("/etc/caddy/Caddyfile"); err == nil {
-		t.Skip("automatic remote domains only run on a local installation")
-	}
+// The recipe gets the resolved DRY_RUN. A live and a dry run both leave the domains of Caddy alone.
+func TestInstallRunsNoDomainFollowup(t *testing.T) {
 	oldDir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +57,6 @@ func TestInstallDomainFollowup(t *testing.T) {
 				args = append(args, "--dry-run")
 			}
 			if mode == "env-file" || mode == "quoted-env-file" || mode == "flag-over-file" {
-				// The default file: an explicit --env-file refuses --host.
 				if err := os.Rename(filepath.Join(dir, "config/fixture.env"), filepath.Join(dir, "config/netcup-kube.env")); err != nil {
 					t.Fatal(err)
 				}
@@ -76,13 +72,8 @@ func TestInstallDomainFollowup(t *testing.T) {
 			if err != nil || (string(recipe) == "true") != wantDry {
 				t.Fatal("recipe did not receive resolved dry-run configuration")
 			}
-			domains, err := os.ReadFile(filepath.Join(dir, "domains"))
-			if wantDry {
-				if !os.IsNotExist(err) {
-					t.Fatal("dry-run invoked automatic domain mutation")
-				}
-			} else if err != nil || strings.Count(string(domains), "--add-domains") != 2 || !strings.Contains(string(domains), "proxy.example.com") || !strings.Contains(string(domains), "admin.example.com") {
-				t.Fatal("live domain updates were lost")
+			if calls := readFile(t, filepath.Join(dir, "domains")); calls != "" {
+				t.Fatalf("install started a domain update: %s", calls)
 			}
 		})
 	}
@@ -103,136 +94,4 @@ func TestTunnelManager(t *testing.T) {
 	}
 
 	t.Logf("Control socket: %s", socket)
-}
-
-func TestBuildRemoteDNSAddDomainsArgs(t *testing.T) {
-	testCases := []struct {
-		name     string
-		envFile  string
-		domain   string
-		expected []string
-	}{
-		{
-			name:    "includes-arg-separator",
-			envFile: "/tmp/envfile.env",
-			domain:  "example.com",
-			expected: []string{
-				"remote",
-				"--config",
-				"/work/config/netcup-kube.env",
-				"run",
-				"--no-tty",
-				"--env-file",
-				"/tmp/envfile.env",
-				"--",
-				"dns",
-				"--type",
-				"edge-http",
-				"--add-domains",
-				"example.com",
-			},
-		},
-	}
-
-	for _, tc := range testCases {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			args := buildRemoteDNSAddDomainsArgs("/work/config/netcup-kube.env", tc.envFile, tc.domain)
-			if len(args) != len(tc.expected) {
-				t.Fatalf("expected %d args, got %d: %#v", len(tc.expected), len(args), args)
-			}
-			for i := range tc.expected {
-				if args[i] != tc.expected[i] {
-					t.Fatalf("arg[%d]: expected %q, got %q", i, tc.expected[i], args[i])
-				}
-			}
-		})
-	}
-}
-
-func TestManualRemoteDNSAddDomainsCommand_UsesSeparator(t *testing.T) {
-	host := "llm-proxy.example.com"
-	cmd := manualRemoteDNSAddDomainsCommand("/work/b.env", host)
-
-	if !strings.Contains(cmd, ` remote --config "/work/b.env" run --no-tty -- dns `) {
-		t.Fatalf("expected manual command to include '--' separator: %q", cmd)
-	}
-}
-
-func TestParseRecipeHostArgs(t *testing.T) {
-	testCases := []struct {
-		name     string
-		args     []string
-		expHost  string
-		expAdmin string
-	}{
-		{
-			name:     "no-hosts",
-			args:     []string{"--namespace", "platform"},
-			expHost:  "",
-			expAdmin: "",
-		},
-		{
-			name:     "host-equals",
-			args:     []string{"--host=llm-proxy.example.com"},
-			expHost:  "llm-proxy.example.com",
-			expAdmin: "",
-		},
-		{
-			name:     "host-space-separated",
-			args:     []string{"--host", "llm-proxy.example.com"},
-			expHost:  "llm-proxy.example.com",
-			expAdmin: "",
-		},
-		{
-			name:     "admin-host-equals",
-			args:     []string{"--admin-host=llm-proxy-admin.example.com"},
-			expHost:  "",
-			expAdmin: "llm-proxy-admin.example.com",
-		},
-		{
-			name:     "admin-host-space-separated",
-			args:     []string{"--admin-host", "llm-proxy-admin.example.com"},
-			expHost:  "",
-			expAdmin: "llm-proxy-admin.example.com",
-		},
-		{
-			name:     "both-hosts",
-			args:     []string{"--host", "llm-proxy.example.com", "--admin-host", "llm-proxy-admin.example.com"},
-			expHost:  "llm-proxy.example.com",
-			expAdmin: "llm-proxy-admin.example.com",
-		},
-		{
-			name:     "missing-host-value-does-not-consume-next-flag",
-			args:     []string{"--host", "--admin-host", "llm-proxy-admin.example.com"},
-			expHost:  "",
-			expAdmin: "llm-proxy-admin.example.com",
-		},
-	}
-
-	for _, tc := range testCases {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			host, adminHost := parseRecipeHostArgs(tc.args)
-			if host != tc.expHost {
-				t.Fatalf("host: expected %q, got %q", tc.expHost, host)
-			}
-			if adminHost != tc.expAdmin {
-				t.Fatalf("adminHost: expected %q, got %q", tc.expAdmin, adminHost)
-			}
-		})
-	}
-}
-
-func TestUniqueNonEmptyStrings(t *testing.T) {
-	got := uniqueNonEmptyStrings([]string{"", "a.example.com", " ", "a.example.com", "b.example.com"})
-	expected := []string{"a.example.com", "b.example.com"}
-	if len(got) != len(expected) {
-		t.Fatalf("expected %d items, got %d: %#v", len(expected), len(got), got)
-	}
-	for i := range expected {
-		if got[i] != expected[i] {
-			t.Fatalf("item[%d]: expected %q, got %q", i, expected[i], got[i])
-		}
-	}
 }

@@ -205,10 +205,7 @@ func TestInstallRefusesBeforeRecipe(t *testing.T) {
 		{name: "missing kubeconfig", env: "KUBECONFIG=none.yaml\n", want: "scp <user>@<host>:/etc/rancher/k3s/k3s.yaml"},
 		{name: "invalid kubeconfig", env: "KUBECONFIG=b.env\n", want: "could not be parsed"},
 		{name: "missing context", env: "KUBECONFIG=\"b kubeconfig.json\"\nNETCUP_KUBE_CONTEXT=none\n", want: `exactly one context "none"`},
-		{name: "host", args: []string{"--host", "cd.example.com"}, want: "--host changes the edge proxy"},
-		{name: "host equals", args: []string{"--host=cd.example.com"}, want: "--host changes the edge proxy"},
-		{name: "admin host", args: []string{"--admin-host", "cd.example.com"}, want: "--admin-host changes the edge proxy"},
-		{name: "admin host equals, help", args: []string{"--admin-host=cd.example.com", "--help"}, want: "--admin-host changes the edge proxy"},
+		{name: "missing kubeconfig with host", args: []string{"--host", "cd.example.com"}, env: "KUBECONFIG=none.yaml\n", want: "scp <user>@<host>:/etc/rancher/k3s/k3s.yaml"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newInstallFixture(t)
@@ -311,8 +308,8 @@ func TestInstallKeepsIgnoredHangup(t *testing.T) {
 	}
 }
 
-// Without --env-file the recipe may run the edge step of this host, which needs its settings.
-func TestInstallEdgeSettings(t *testing.T) {
+// No recipe reads the settings of the edge proxy, so they are removed with and without --env-file.
+func TestInstallIsolatesEdgeSettings(t *testing.T) {
 	f := newInstallFixture(t)
 	defaultEnv := filepath.Join(f.cwd, "config", "netcup-kube.env")
 	if err := os.Remove(defaultEnv); err != nil { // the fixture makes it unreadable
@@ -320,85 +317,307 @@ func TestInstallEdgeSettings(t *testing.T) {
 	}
 	writeFile(t, defaultEnv, "EDGE_UPSTREAM=http://127.0.0.1:1\n", 0600)
 	env := append(f.env, "CADDY_CERT_MODE=http01", `PROBE=echo "edge:$EDGE_UPSTREAM,$CADDY_CERT_MODE,$MGMT_HOST"`)
-	for want, args := range map[string][]string{
-		"edge:http://127.0.0.1:1,http01,\n": {"install", "probe"},
-		"edge:,,\n":                         {"install", "probe", "--env-file", f.bEnv},
-	} {
+	for _, args := range [][]string{{"install", "probe"}, {"install", "probe", "--env-file", f.bEnv}} {
 		res := runCLI(t, f.cwd, env, args...)
-		if res.code != 0 || !strings.HasSuffix(res.stdout, want) {
+		if res.code != 0 || !strings.HasSuffix(res.stdout, "edge:,,\n") {
 			t.Fatalf("%q: exit %d stdout %q stderr %q", args, res.code, res.stdout, res.stderr)
 		}
 	}
 	f.assertClean(t)
 }
 
-// Recipes accept a host from the environment too, so the shared helper must not change an edge proxy.
-func TestInstallWithEnvFileSkipsEdgeStep(t *testing.T) {
+// helperProbe calls the shared helper for FIXTURE_HOST, as a recipe does.
+const helperProbe = `exec bash -c 'SCRIPTS_DIR=$FIXTURE_SCRIPTS; . "$SCRIPTS_DIR/lib/common.sh"; . "$SCRIPTS_DIR/recipes/lib.sh"; recipe_maybe_add_edge_http_domain "$FIXTURE_HOST"'`
+
+// newEdgeFixture records every start of ssh, scp, sudo, main.sh and the binary of the checkout. It
+// returns the path that replaces /etc/caddy/Caddyfile in lib.sh; the file does not exist yet.
+func newEdgeFixture(t *testing.T) (installFixture, string) {
+	t.Helper()
 	f := newInstallFixture(t)
-	writeFile(t, filepath.Join(f.cwd, "bin", "netcup-kube"), fakeRemote, 0755)
-	probe := `exec bash -c 'SCRIPTS_DIR=scripts; . scripts/lib/common.sh; . scripts/recipes/lib.sh; recipe_maybe_add_edge_http_domain cd.example.com'`
-	res := runCLI(t, f.cwd, append(f.env, "PROBE="+probe), "install", "probe", "--env-file", f.bEnv)
-	if res.code != 0 || !strings.Contains(res.stdout, `remote --config "`+f.bEnv+`" run -- dns --type edge-http --add-domains "cd.example.com"`) {
-		t.Fatalf("exit %d stdout %q stderr %q", res.code, res.stdout, res.stderr)
+	root := filepath.Dir(f.cwd)
+	scripts := filepath.Join(f.cwd, "scripts")
+	for _, path := range []string{filepath.Join(root, "bin", "sudo"), filepath.Join(scripts, "main.sh"), filepath.Join(f.cwd, "bin", "netcup-kube")} {
+		writeFile(t, path, fakeRemote, 0755)
+	}
+	lib, caddyfile := filepath.Join(scripts, "recipes", "lib.sh"), filepath.Join(root, "Caddyfile")
+	content := readFile(t, lib)
+	if !strings.Contains(content, "/etc/caddy/Caddyfile") {
+		t.Fatal("lib.sh does not name the Caddyfile")
+	}
+	writeFile(t, lib, strings.ReplaceAll(content, "/etc/caddy/Caddyfile", caddyfile), 0755)
+	f.env = append(f.env, "FIXTURE_SCRIPTS="+scripts, "FIXTURE_HOST=cd.example.com")
+	return f, caddyfile
+}
+
+// edgeCommands returns the printed lines that hold an edge command.
+func edgeCommands(stdout string) []string {
+	var commands []string
+	for _, line := range strings.Split(stdout, "\n") {
+		if strings.Contains(line, "--add-domains") {
+			commands = append(commands, strings.TrimSpace(line))
+		}
+	}
+	return commands
+}
+
+func TestEdgeStepOnlyPrints(t *testing.T) {
+	f, caddyfile := newEdgeFixture(t)
+	cwd := filepath.Join(f.cwd, "bin")
+	own := filepath.Join(cwd, "config", "netcup-kube.env")
+	writeFile(t, own, "KUBECONFIG=\""+f.bKubeconfig+"\"\nNETCUP_KUBE_CONTEXT=ctx-b\n", 0600)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote := func(s string) string { return strings.ReplaceAll(s, " ", `\ `) }
+	remote := func(bin, file string) string {
+		return quote(bin) + " remote --config " + file + " run -- dns --type edge-http --add-domains cd.example.com"
+	}
+	local := "sudo " + quote(executable) + " dns --type edge-http --add-domains cd.example.com"
+	env := append(f.env, "PROBE="+helperProbe, "NETCUP_KUBE_CONFIG_SOURCE=/ambient/a.env")
+	defaults := withoutEnv(env, "KUBECONFIG", "NETCUP_KUBE_CONTEXT")
+	hosts := []string{"--host", "cd.example.com", "--admin-host=admin.example.com"}
+	for _, tc := range []struct {
+		name     string
+		onServer bool
+		env      []string
+		args     []string // of install, nil to start the helper directly
+		want     string
+	}{
+		{"selected file", false, env, []string{"--env-file", f.bEnv}, remote(executable, quote(f.bEnv))},
+		{"selected file on the server", true, env, []string{"--env-file", f.bEnv}, remote(executable, quote(f.bEnv))},
+		{"selected file, dry run", false, append(env, "DRY_RUN=true"), []string{"--env-file", f.bEnv}, remote(executable, quote(f.bEnv))},
+		{"default file", false, defaults, []string{}, remote(executable, quote(own))},
+		{"default file on the server", true, defaults, []string{}, local},
+		{"no file", false, env, []string{}, remote(executable, "<deployment.env>")},
+		{"no file on the server", true, env, []string{}, local},
+		{"direct", false, f.env, nil, remote(filepath.Join(f.cwd, "scripts")+"/../bin/netcup-kube", "<deployment.env>")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.RemoveAll(caddyfile); err != nil {
+				t.Fatal(err)
+			}
+			if tc.onServer {
+				writeFile(t, caddyfile, "by hand", 0600)
+			}
+			var stdout string
+			if tc.args == nil {
+				cmd := exec.Command("/bin/sh", "-c", helperProbe)
+				cmd.Dir, cmd.Env = cwd, tc.env
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("%v: %s", err, out)
+				}
+				stdout = string(out)
+			} else {
+				res := runCLI(t, cwd, tc.env, append(append([]string{"install", "probe"}, hosts...), tc.args...)...)
+				if res.code != 0 || !strings.HasPrefix(res.stdout, "args:"+strings.Join(hosts, " ")+"\n") {
+					t.Fatalf("exit %d stdout %q stderr %q", res.code, res.stdout, res.stderr)
+				}
+				stdout = res.stdout
+			}
+			if got := edgeCommands(stdout); len(got) != 1 || got[0] != tc.want {
+				t.Errorf("commands %q, want %q", got, tc.want)
+			}
+			for _, text := range []string{"rewrites the whole", "dashboard sign-in", "ACME address", "sites added by hand", "Save the file first", "wildcard certificate"} {
+				if !strings.Contains(stdout, text) {
+					t.Errorf("stdout lacks %q: %s", text, stdout)
+				}
+			}
+			if hint := strings.Contains(stdout, "--no-tty --env-file <file with CONFIRM=true>"); hint != (tc.want != local) {
+				t.Errorf("hint for a run without a TTY = %v: %s", hint, stdout)
+			}
+			if tc.onServer && readFile(t, caddyfile) != "by hand" {
+				t.Error("the Caddyfile changed")
+			}
+			f.assertClean(t)
+		})
+	}
+}
+
+// The printed command reaches only the selected server with the exact host, and its failure does not
+// change the result of the recipe that printed it.
+func TestPrintedEdgeCommandRuns(t *testing.T) {
+	f, _ := newEdgeFixture(t)
+	const host = "cd.example.com;ssh $(evil) 'x'"
+	res := runCLI(t, f.cwd, append(f.env, "PROBE="+helperProbe, "FIXTURE_HOST="+host), "install", "probe", "--env-file", f.bEnv)
+	commands := edgeCommands(res.stdout)
+	if res.code != 0 || len(commands) != 1 {
+		t.Fatalf("exit %d commands %q stderr %q", res.code, commands, res.stderr)
+	}
+	f.assertClean(t)
+	// The default file names A. The fixture makes it unreadable, and `remote` reads it before --config.
+	defaultEnv := filepath.Join(f.cwd, "config", "netcup-kube.env")
+	if err := os.Remove(defaultEnv); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, defaultEnv, "MGMT_HOST=a-mgmt.example\nMGMT_USER=a-user\n", 0600)
+	bin := filepath.Join(filepath.Dir(f.cwd), "bin")
+	payload := filepath.Join(f.bDir, "confirm.env")
+	writeFile(t, payload, "CONFIRM=true\n", 0600)
+	writeFile(t, filepath.Join(bin, "scp"), strings.Replace(fakeRemote, "exit 1", "exit 0", 1), 0755)
+	for _, dnsExit := range []string{"0", "5"} {
+		writeFile(t, filepath.Join(bin, "ssh"), strings.Replace(fakeRemote, "exit 1", `case "$*" in *"'dns'"*) exit `+dnsExit+` ;; esac`, 1), 0755)
+		for _, extra := range []string{"", " --no-tty --env-file '" + payload + "'"} {
+			if err := os.RemoveAll(f.remoteLog); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("bash", "-c", strings.Replace(commands[0], " run -- ", " run"+extra+" -- ", 1))
+			cmd.Dir, cmd.Env = f.cwd, append(f.env, "NETCUP_KUBE_TEST_RUN_MAIN=1")
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != (dnsExit == "0") {
+				t.Fatalf("dns exit %s: command ended with %v: %s", dnsExit, err, out)
+			}
+			log := readFile(t, f.remoteLog)
+			if !strings.Contains(log, `'dns' '--type' 'edge-http' '--add-domains' 'cd.example.com;ssh $(evil) `) ||
+				strings.Count(log, "-mgmt.example") != strings.Count(log, "b-user@b-mgmt.example") {
+				t.Fatalf("remote calls %q", log)
+			}
+			if uploaded := strings.Contains(log, payload); uploaded != (extra != "") {
+				t.Fatalf("payload uploaded = %v: %q", uploaded, log)
+			}
+		}
+	}
+}
+
+// The dns command keeps its confirmation. The fixture only removes the check for root.
+func TestDNSRefusesWithoutConfirmation(t *testing.T) {
+	f := newInstallFixture(t)
+	common := filepath.Join(f.cwd, "scripts", "lib", "common.sh")
+	writeFile(t, common, readFile(t, common)+"\nrequire_root() { :; }\n", 0755)
+	cmd := exec.Command(os.Args[0], "--env-file", f.bEnv, "dns", "--type", "edge-http", "--domains", "cd.example.com")
+	cmd.Dir, cmd.Env = f.cwd, append(f.env, "NETCUP_KUBE_TEST_RUN_MAIN=1", "CONFIRM=")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // no terminal
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "Non-interactive run requires CONFIRM=true. Refusing: This will overwrite /etc/caddy/Caddyfile and restart Caddy") {
+		t.Fatalf("%v: %s", err, out)
 	}
 	f.assertClean(t)
 }
 
-// The working directory and the checkout each hold a default env file. install and the recipe
-// helper must both use the first one, or the file of the checkout when KUBECONFIG or
-// NETCUP_KUBE_CONTEXT is set in the environment, and print its path.
-func TestInstallEdgeStepUsesSelectedFile(t *testing.T) {
-	if _, err := os.Stat("/etc/caddy/Caddyfile"); err == nil {
-		t.Skip("the remote edge step only runs on a local installation")
-	}
-	f := newInstallFixture(t)
-	cwd := filepath.Join(f.cwd, "bin")
-	writeFile(t, filepath.Join(cwd, "netcup-kube"), fakeRemote, 0755) // fails, so the manual commands are printed
-	own := filepath.Join(cwd, "config", "netcup-kube.env")
-	writeFile(t, own, "KUBECONFIG=\""+f.bKubeconfig+"\"\nNETCUP_KUBE_CONTEXT=ctx-b\n", 0600)
-	checkout := filepath.Join(f.cwd, "config", "netcup-kube.env")
-	probe := `exec bash -c 'SCRIPTS_DIR=../scripts; . ../scripts/lib/common.sh; . ../scripts/recipes/lib.sh; recipe_maybe_add_edge_http_domain cd.example.com'`
-	env := append(f.env, "PROBE="+probe, "NETCUP_KUBE_CONFIG_SOURCE=/ambient/a.env")
+// secretStub answers the reads of the Grafana password and of the application Secret by llm-proxy.
+const secretStub = `case "$*" in *admin-password*) echo dA==; exit ;; esac
+if [ "$1 $2" = "get secret" ]; then echo '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"llm-proxy-secrets","namespace":"platform"},"data":{"MANAGEMENT_TOKEN":"dA==","ENCRYPTION_KEY":"aw=="}}'; fi
+`
+
+// forwardStub stands in for the port-forward to Grafana and records its process id. It lives until it
+// is killed, except with FORWARD=fail. With FORWARD=silent it never reports a port.
+const forwardStub = `if [ "$1" = port-forward ]; then
+  echo $$ >> "$CALLS.pid"
+  if [ "$*" != "port-forward --address 127.0.0.1 -n monitoring svc/kube-prometheus-stack-grafana :80" ]; then echo "unexpected: $*" >&2; exit 2; fi
+  case "$FORWARD" in
+    fail) echo "error: fixture has no Grafana pod" >&2; exit 1 ;;
+    silent) echo "fixture waits for the pod" >&2 ;;
+    *) echo "Forwarding from 127.0.0.1:41234 -> 3000" ;;
+  esac
+  exec /bin/sleep 30
+fi
+`
+
+// curlStub records the URL and reports success for every host, so no caller retries. With
+// FORWARD=ends, the port-forward ends during the health request.
+const curlStub = `#!/bin/sh
+case "$no_proxy $*" in "127.0.0.1 "*) ;; *http://127.0.0.1:*) echo "with no_proxy=$no_proxy:" >> "$CALLS.curl" ;; esac
+for a in "$@"; do case "$a" in http*) echo "$a" >> "$CALLS.curl" ;; esac; done
+if [ "$FORWARD" = ends ]; then
+  pid=$(tail -n 1 "$CALLS.pid"); kill "$pid"; i=0
+  while kill -0 "$pid" 2> /dev/null && [ $i -lt 100 ]; do /bin/sleep 0.01; i=$((i+1)); done
+fi
+echo 200
+`
+
+func TestRecipesLeaveEdgeAlone(t *testing.T) {
+	f, _ := newEdgeFixture(t)
+	bin := filepath.Join(filepath.Dir(f.cwd), "bin")
+	writeFile(t, filepath.Join(bin, "kubectl"), stubTool+secretStub+forwardStub, 0755)
+	writeFile(t, filepath.Join(bin, "curl"), curlStub, 0755)
+	writeFile(t, filepath.Join(bin, "sleep"), "#!/bin/sh\n[ \"$FORWARD\" = silent ] || exec /bin/sleep 0.01\n", 0755)
+	const health, imports = "http://127.0.0.1:41234/api/health\n", "http://127.0.0.1:41234/api/dashboards/import\n"
+	const warning = "WARNING: Dashboard import encountered errors"
 	for _, tc := range []struct {
-		name, want string // the file of the edge step, "" for no edge step
-		env        []string
-		args       string
+		recipe, args string
+		env          []string
+		hosts        []string // of the printed commands
+		code         int
+		curl         string   // the requests; a new host is absent because Caddy does not serve it yet
+		text         []string // of the output
 	}{
-		{"working directory file", own, withoutEnv(env, "KUBECONFIG", "NETCUP_KUBE_CONTEXT"), "--host cd.example.com"},
-		{"no selected file", checkout, env, "--host cd.example.com"},
-		{"help flag", "", env, "--host cd.example.com --help"},
-		// Without PROBE: a recipe prints its usage for the bare word and never calls the helper.
-		{"trailing help", "", withoutEnv(env, "PROBE"), "--host cd.example.com help"},
-		{"leading help", "", withoutEnv(env, "PROBE"), "help --host cd.example.com"},
+		{"argo-cd", "--host cd.example.com", nil, []string{"cd.example.com"}, 0, "", nil},
+		{"kube-prometheus-stack", "--host grafana.example.com", nil, []string{"grafana.example.com"}, 0, health + strings.Repeat(imports, 3),
+			[]string{"Dashboard import complete!", "kubectl port-forward -n monitoring svc/kube-prometheus-stack-grafana 3000:80"}},
+		{"kube-prometheus-stack", "--host grafana.example.com", []string{"FORWARD=fail"}, []string{"grafana.example.com"}, 0, "",
+			[]string{"kubectl port-forward ended: error: fixture has no Grafana pod", warning}},
+		{"kube-prometheus-stack", "--host grafana.example.com", []string{"FORWARD=silent"}, []string{"grafana.example.com"}, 0, "",
+			[]string{"kubectl port-forward reported no local port in time: fixture waits for the pod", warning}},
+		{"kube-prometheus-stack", "--host grafana.example.com", []string{"FORWARD=ends"}, []string{"grafana.example.com"}, 0, health,
+			[]string{"kubectl port-forward ended: Forwarding from", warning}},
+		{"llm-proxy", "--db-driver sqlite --host llm.example.com --admin-host admin.example.com", nil, []string{"llm.example.com", "admin.example.com"}, 0, "", nil},
+		{"llm-proxy", "--db-driver sqlite --admin-host=admin.example.com", []string{"DRY_RUN=true"}, []string{"admin.example.com"}, 0, "", nil},
+		{"llm-proxy", "--db-driver sqlite", nil, nil, 0, "", nil},
+		{"probe", "--host cd.example.com", []string{"PROBE=exit 7"}, nil, 7, "", nil},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := os.RemoveAll(f.remoteLog); err != nil {
-				t.Fatal(err)
-			}
-			res := runCLI(t, cwd, tc.env, append([]string{"install", "probe"}, strings.Fields(tc.args)...)...)
-			if res.code != 0 {
-				t.Fatalf("exit %d stderr %q", res.code, res.stderr)
-			}
-			log := readFile(t, f.remoteLog)
-			if tc.want == "" {
-				if log != "" || strings.Contains(res.stdout, "edge-http") {
-					t.Fatalf("help reached the edge step: remote %q stdout %q", log, res.stdout)
+		for _, direct := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s %s %v direct=%v", tc.recipe, tc.args, tc.env, direct), func(t *testing.T) {
+				for _, suffix := range []string{".curl", ".pid"} {
+					if err := os.RemoveAll(f.calls + suffix); err != nil {
+						t.Fatal(err)
+					}
 				}
-				return
-			}
-			// One call each from the helper and from install.
-			if strings.Count(log, "\n") != 2 || strings.Count(log, "remote --config "+tc.want+" run") != 2 {
-				t.Errorf("edge calls %q, want 2 with %s", log, tc.want)
-			}
-			// Two manual commands from the helper and one from install.
-			if strings.Count(res.stdout, `remote --config "`+tc.want+`" run`) != 3 || strings.Contains(res.stdout, "netcup-kube remote run") {
-				t.Errorf("manual commands do not name %s: %s", tc.want, res.stdout)
-			}
-			if notices := strings.Count(res.stdout, "The edge step uses "+tc.want+"\n"); notices != 2 {
-				t.Errorf("%d notices with %s, want 2: %s", notices, tc.want, res.stdout)
-			}
-		})
+				args := strings.Fields(tc.args)
+				var code int
+				var stdout, stderr string
+				if direct {
+					cmd := exec.Command(filepath.Join(f.cwd, "scripts", "recipes", tc.recipe, "install.sh"), args...)
+					cmd.Dir, cmd.Env = f.cwd, append(append(f.env, "KUBECONFIG="+f.bKubeconfig, "NETCUP_KUBE_BIN="+os.Args[0], "NETCUP_KUBE_TEST_RUN_MAIN=1"), tc.env...)
+					out, _ := cmd.CombinedOutput()
+					code, stdout = cmd.ProcessState.ExitCode(), string(out)
+				} else {
+					res := runCLI(t, f.cwd, append(f.env, tc.env...), append(append([]string{"install", tc.recipe}, args...), "--env-file", f.bEnv)...)
+					code, stdout, stderr = res.code, res.stdout, res.stderr
+				}
+				commands := edgeCommands(stdout)
+				if code != tc.code || len(commands) != len(tc.hosts) {
+					t.Fatalf("exit %d commands %q stdout %s stderr %s", code, commands, stdout, stderr)
+				}
+				for i, host := range tc.hosts {
+					if !strings.HasSuffix(commands[i], " --add-domains "+host) {
+						t.Errorf("command %q does not name %s", commands[i], host)
+					}
+				}
+				if got := readFile(t, f.calls+".curl"); got != tc.curl {
+					t.Errorf("curl contacted %q, want %q", got, tc.curl)
+				}
+				for _, text := range tc.text {
+					if !strings.Contains(stdout+stderr, text) {
+						t.Errorf("output lacks %q: stdout %s stderr %s", text, stdout, stderr)
+					}
+				}
+				pids := strings.Fields(readFile(t, f.calls+".pid"))
+				if (len(pids) == 1) != (tc.recipe == "kube-prometheus-stack") {
+					t.Errorf("port-forward processes %q", pids)
+				}
+				for _, field := range pids {
+					pid, err := strconv.Atoi(field)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
+						_ = syscall.Kill(pid, syscall.SIGKILL)
+						t.Errorf("port-forward process %d remains: %v", pid, err)
+					}
+				}
+				f.assertClean(t)
+			})
+		}
 	}
+	// A direct script without a kubeconfig refuses and does not fetch one.
+	cmd := exec.Command(filepath.Join(f.cwd, "scripts", "recipes", "llm-proxy", "install.sh"), "--host", "llm.example.com")
+	cmd.Dir, cmd.Env = f.cwd, append(f.env, "KUBECONFIG="+filepath.Join(f.bDir, "none.yaml"))
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "none.yaml not found") || len(edgeCommands(string(out))) != 0 {
+		t.Fatalf("%v: %s", err, out)
+	}
+	f.assertClean(t)
 }
 
 // A help request runs the recipe without a selected target, so it must find no cluster. The bare

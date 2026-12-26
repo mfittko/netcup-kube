@@ -65,6 +65,8 @@ netcup-kube install llm-proxy \
   --admin-host llm-proxy-admin.mfittko.com
 ```
 
+The recipe does not change Caddy for `--host` and `--admin-host`. For each host, it prints the command to run next.
+
 Use an external Postgres:
 
 ```bash

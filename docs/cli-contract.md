@@ -129,7 +129,7 @@ netcup-kube install <recipe> [recipe-options]
 
 **Common Options:**
 - `--help`, `-h` — Show recipe-specific help
-- `--host <fqdn>` — Create Traefik Ingress for this host (auto-adds to Caddy domains; not accepted by `gha-runners` and `cloudroom`)
+- `--host <fqdn>` — Create Traefik Ingress for this host (prints the `dns` command that adds the host to Caddy; not accepted by `gha-runners` and `cloudroom`)
 - `--namespace <name>` — Namespace to install into (recipe-specific default; not accepted by `gha-runners`)
 
 **Environment:**
@@ -140,13 +140,28 @@ netcup-kube install <recipe> [recipe-options]
 - `install` resolves the target once, with the rules of `netcup-kube target` below. A failed resolution, `KUBE_TRANSPORT=ssh` and an unreachable API server on a loopback address refuse before the recipe starts.
 - `install` never copies a kubeconfig and never starts a tunnel. Run `scp <user>@<host>:/etc/rancher/k3s/k3s.yaml <file>` and `netcup-kube ssh tunnel start --env-file <file>` yourself.
 - The recipe gets `KUBECONFIG=<private file>:<source kubeconfig>`. The private file (mode 0600) fixes the context, the namespace, the server and the CA for the whole run. It holds no user entry, and a `proxy-url` with userinfo refuses. It is removed after success, failure and `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGQUIT`; these signals are forwarded to the recipe. After a forwarded signal, `install` prints a message, waits without a time limit until every remaining process of the recipe has ended, and then removes the file.
-- The variables of "Ambient isolation" below are removed from the recipe environment, also when the env file sets them. Without `--env-file`, the recipe keeps `EDGE_*` and `CADDY_*`. `KUBERC` is controlled as described under "Kubectl calls".
+- The variables of "Ambient isolation" below are removed from the recipe environment, also when the env file sets them. This includes `EDGE_*` and `CADDY_*`, with and without `--env-file`. `KUBERC` is controlled as described under "Kubectl calls".
 - The exit code of the recipe is kept. A recipe that a signal ends gives 128 plus the signal number.
-- `--host` and `--admin-host` refuse together with `--env-file`, because the edge proxy step changes the default server. Use `netcup-kube remote --config <file> install <recipe> --host <fqdn>`. A host from the recipe environment, for example `OPENCLAW_HOST`, is accepted with `--env-file`. The recipe then changes no edge proxy and prints the command to run: `netcup-kube remote --config <file> run -- dns --type edge-http --add-domains <fqdn>`.
 - A recipe script that is started directly uses `KUBECONFIG`, else `/etc/rancher/k3s/k3s.yaml`, for `kubectl` and `helm`. It ignores `HELM_KUBE*` and `HELM_NAMESPACE`.
-- If `--host` is specified and recipe succeeds:
-  - Auto-adds domain to Caddy edge-http domains (when running locally, not on server; never for a help request: `-h`, `--help` or the bare word `help`). `install` skips its own step when one of these words is a recipe argument at any position. If `help` is an option value in a real installation, only a recipe that adds its host itself, for example `dashboard`, still adds the domain.
-  - If neither `KUBECONFIG` nor `NETCUP_KUBE_CONTEXT` is set in the environment, the server comes from the default env file (`config/netcup-kube.env` of the working directory, else of the checkout), also when that file sets no `KUBECONFIG`. `install` passes its path to the recipe as `NETCUP_KUBE_CONFIG_SOURCE`. Otherwise the variable is empty, and the step uses `config/netcup-kube.env` of the checkout. The step always prints the path.
+- `install` and the recipe scripts never change Caddy, on a client and on the server. `--host`, `--admin-host` of `llm-proxy` and a host from the recipe environment, for example `OPENCLAW_HOST`, only configure the workload. They are accepted with and without `--env-file`.
+- For each host, the recipe prints one command for the operator to run. `<bin>` is the running `netcup-kube`. For a script that is started directly, it is `NETCUP_KUBE_BIN`, else `bin/netcup-kube` of the checkout:
+
+  | Case | Printed command |
+  |---|---|
+  | Env file known, selected or default | `<bin> remote --config <absolute file> run -- dns --type edge-http --add-domains <host>` |
+  | No env file known | the same command with the literal placeholder `<deployment.env>` |
+  | No explicit env file, and `/etc/caddy/Caddyfile` exists | `sudo <bin> dns --type edge-http --add-domains <host>` |
+
+  - Without `--env-file`, the `/etc/caddy/Caddyfile` row applies when that file exists, also when a default env file exists.
+  - `install` passes the absolute path of the env file to the recipe as `NETCUP_KUBE_CONFIG_SOURCE`. The default env file is `config/netcup-kube.env` of the working directory, else of the checkout. Without `--env-file`, no env file is known when `KUBECONFIG` or `NETCUP_KUBE_CONTEXT` is set in the environment, or when no default env file exists. A script that is started directly knows none either.
+  - The command rewrites the whole Caddyfile. Settings that are not passed to it, such as the dashboard sign-in, the ACME address and sites added by hand, are lost. Save `/etc/caddy/Caddyfile` first.
+  - No step is needed when a wildcard certificate already covers the host. The command refuses in that mode.
+  - `remote --config` selects the server. `run --env-file` uploads a file with settings for the command and selects no server. Without a TTY, use `remote --config <file> run --no-tty --env-file <file with CONFIRM=true> -- dns ...`. A local `CONFIRM=true` does not reach the server.
+  - The `dns` command keeps its own checks for root and confirmation. A failure of the command gives a nonzero exit code. A successful recipe does not mean that Caddy serves the host.
+
+**Migration: the automatic Caddy step is removed**
+- Earlier versions added the host to Caddy after a successful `install --host` or `install --admin-host`. Automation that relied on this step still exits with 0, but the host is not served until the explicit command above runs.
+- `remote install` runs the checkout of the server. A server with an older checkout keeps the automatic step until `netcup-kube remote --config <file> git --branch <name> --pull` and `netcup-kube remote --config <file> build` update it.
 
 ---
 

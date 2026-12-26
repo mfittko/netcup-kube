@@ -30,7 +30,9 @@ Notes:
   - Includes: Grafana (dashboards), Prometheus (metrics), Alertmanager (alerts)
   - Pre-configured with dashboards for Kubernetes monitoring
   - Grafana admin password: auto-generated (or specify with --password)
-  - If you pass --host, the domain will be auto-added to Caddy edge-http domains (if on server).
+  - --host does not change Caddy. The recipe prints the command to run next:
+    netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <fqdn>
+    The dns command rewrites the whole Caddyfile. Save the file first.
 EOF
 }
 
@@ -222,20 +224,12 @@ echo
 echo "Importing community dashboards..."
 IMPORT_SCRIPT="${SCRIPT_DIR}/import-dashboards.sh"
 if [[ -x "${IMPORT_SCRIPT}" ]]; then
-  if [[ -n "${HOST}" ]]; then
-    if ! "${IMPORT_SCRIPT}" --namespace "${NAMESPACE}" --grafana-host "${HOST}"; then
-      echo ""
-      echo "⚠ WARNING: Dashboard import encountered errors, but kube-prometheus-stack is installed."
-      echo "  You can retry dashboard import later with:"
-      echo "    ${IMPORT_SCRIPT} --namespace ${NAMESPACE} --grafana-host ${HOST}"
-    fi
-  else
-    if ! "${IMPORT_SCRIPT}" --namespace "${NAMESPACE}"; then
-      echo ""
-      echo "⚠ WARNING: Dashboard import encountered errors, but kube-prometheus-stack is installed."
-      echo "  You can retry dashboard import later with:"
-      echo "    ${IMPORT_SCRIPT} --namespace ${NAMESPACE}"
-    fi
+  # Always use the port-forward: Caddy may not serve ${HOST} yet.
+  if ! "${IMPORT_SCRIPT}" --namespace "${NAMESPACE}"; then
+    echo ""
+    echo "⚠ WARNING: Dashboard import encountered errors, but kube-prometheus-stack is installed."
+    echo "  You can retry dashboard import later with:"
+    echo "    ${IMPORT_SCRIPT} --namespace ${NAMESPACE}"
   fi
 else
   log "⚠ Dashboard import script not found at ${IMPORT_SCRIPT}"

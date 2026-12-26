@@ -40,7 +40,7 @@ func runBound(t *testing.T, change func(*env, *kc), envFile, script string) (str
 	}
 	cmd := exec.Command("/bin/sh", "-c", script)
 	cmd.Env = append(e.r.Environ, "OUT="+e.dir, "KEEP=1", "HELM_KUBECONTEXT=a", "HELM_NAMESPACE=a", "MGMT_HOST=a", "NETCUP_KUBE_CONTEXT=a")
-	_, err := e.r.Run(Selection{EnvFile: envFile}, cmd)
+	err := e.r.Run(Selection{EnvFile: envFile}, cmd)
 	if left, _ := os.ReadDir(filepath.Join(e.dir, "tmp")); len(left) != 0 {
 		t.Fatalf("temporary files left: %v", left)
 	}
@@ -158,7 +158,7 @@ func TestRunRefusesPathSeparatorInTMPDIR(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("TMPDIR", tmp)
-	_, err := e.r.Run(Selection{Kubeconfig: "kube.json"}, exec.Command("/bin/sh", "-c", "exit 0"))
+	err := e.r.Run(Selection{Kubeconfig: "kube.json"}, exec.Command("/bin/sh", "-c", "exit 0"))
 	if err == nil || !strings.Contains(err.Error(), "TMPDIR") {
 		t.Fatalf("got %v", err)
 	}

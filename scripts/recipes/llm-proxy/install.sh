@@ -95,6 +95,9 @@ Notes:
   - Redis (dedicated): installing dedicated Redis with AUTH disabled is insecure and must be explicitly enabled with
     --enable-redis (preferred) or --allow-insecure-redis-no-auth / LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH=true.
   - Prometheus: When enabled, configures ServiceMonitor (if Prometheus Operator is available) and service annotations.
+  - --host and --admin-host do not change Caddy. The recipe prints the command to run next for each host:
+    netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <hostname>
+    The dns command rewrites the whole Caddyfile. Save the file first.
 EOF
 }
 
@@ -810,6 +813,8 @@ fi
 
 echo
 log "llm-proxy installed successfully."
+recipe_maybe_add_edge_http_domain "${HOSTNAME_MAIN}"
+recipe_maybe_add_edge_http_domain "${HOSTNAME_ADMIN}"
 echo
 echo "Inspect resources:"
 echo "  kubectl get all -n ${NAMESPACE} -l app.kubernetes.io/instance=${RELEASE}"

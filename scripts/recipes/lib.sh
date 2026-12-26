@@ -38,55 +38,31 @@ recipe_ensure_namespace() {
 }
 
 recipe_maybe_add_edge_http_domain() {
+  # Print the command that adds a host to Caddy. This function never runs it.
   local host="$1"
   [[ -n "${host}" ]] || return 0
-  # `install` runs a help request with this KUBECONFIG.
-  [[ "${KUBECONFIG}" != /dev/null ]] || return 0
-
-  log "NOTE: Ensure ${host} is in your edge-http domains before accessing the UI."
-  if [[ -n "${NETCUP_KUBE_ENV_FILE:-}" ]]; then
-    # The automatic steps below change this host or the default server, not the selected one.
-    echo "  Run: bin/netcup-kube remote --config \"${NETCUP_KUBE_ENV_FILE}\" run -- dns --type edge-http --add-domains \"${host}\""
-    return 0
+  local bin config="<deployment.env>" remote="true"
+  printf -v bin '%q' "${NETCUP_KUBE_BIN:-${SCRIPTS_DIR}/../bin/netcup-kube}"
+  printf -v host '%q' "${host}"
+  # `install` sets the absolute path of the selected or default env file. Without --env-file, it is
+  # empty when KUBECONFIG or NETCUP_KUBE_CONTEXT is set in the environment, or when no default env
+  # file exists. A script that is started directly knows no env file either.
+  [[ -z "${NETCUP_KUBE_CONFIG_SOURCE:-}" ]] || printf -v config '%q' "${NETCUP_KUBE_CONFIG_SOURCE}"
+  if [[ -z "${NETCUP_KUBE_ENV_FILE:-}" && -f "/etc/caddy/Caddyfile" ]]; then
+    remote="false"
   fi
-  if [[ -f "/etc/caddy/Caddyfile" ]]; then
-    # We are on the server; append domain using the dedicated subcommand.
-    if command -v "${SCRIPTS_DIR}/main.sh" > /dev/null 2>&1; then
-      log "  Appending ${host} to Caddy edge-http domains (if needed)."
-      "${SCRIPTS_DIR}/main.sh" dns --type edge-http --add-domains "${host}"
-    else
-      echo "  Run: sudo ./bin/netcup-kube dns --type edge-http --add-domains \"${host}\""
-    fi
+
+  log "NOTE: This recipe does not change Caddy. If Caddy does not serve ${host} yet, run:"
+  if [[ "${remote}" == "true" ]]; then
+    echo "    ${bin} remote --config ${config} run -- dns --type edge-http --add-domains ${host}"
   else
-    local project_root
-    project_root="$(cd "${SCRIPTS_DIR}/.." && pwd)"
-    local netcup_kube_bin="${project_root}/bin/netcup-kube"
-    # `install` names the default env file, also when that file sets no KUBECONFIG. The variable is
-    # empty when KUBECONFIG or NETCUP_KUBE_CONTEXT is set in the environment of `install`.
-    local edge_config="${NETCUP_KUBE_CONFIG_SOURCE:-${project_root}/config/netcup-kube.env}"
-    log "  The edge step uses ${edge_config}"
-
-    if [[ -x "${netcup_kube_bin}" ]]; then
-      log "  Appending ${host} to Caddy edge-http domains on management node (remote run)."
-      local tmp_env_file
-      tmp_env_file="$(mktemp -t netcup-kube-install.env.XXXXXX)"
-      printf 'CONFIRM=true\n' > "${tmp_env_file}"
-
-      if "${netcup_kube_bin}" remote --config "${edge_config}" run --no-tty --env-file "${tmp_env_file}" -- dns --type edge-http --add-domains "${host}"; then
-        log "  Added ${host} to Caddy edge-http domains."
-        rm -f "${tmp_env_file}"
-        return 0
-      fi
-
-      rm -f "${tmp_env_file}"
-      log "  WARNING: Automatic remote DNS update failed; run manually:"
-    else
-      log "  WARNING: ${netcup_kube_bin} not found or not executable; run manually:"
-    fi
-
-    echo "  From your laptop:"
-    echo "    bin/netcup-kube remote --config \"${edge_config}\" run -- dns --show --type edge-http --format csv  # to see current list"
-    echo "    CONFIRM=true bin/netcup-kube remote --config \"${edge_config}\" run --no-tty -- dns --type edge-http --add-domains \"${host}\""
+    echo "    sudo ${bin} dns --type edge-http --add-domains ${host}"
+  fi
+  echo "  - The command rewrites the whole Caddyfile. Settings that are not passed to it, such as the"
+  echo "    dashboard sign-in, the ACME address and sites added by hand, are lost. Save the file first."
+  echo "  - No step is needed when a wildcard certificate already covers the host. The command refuses in that mode."
+  if [[ "${remote}" == "true" ]]; then
+    echo "  - Without a TTY, add '--no-tty --env-file <file with CONFIRM=true>' after 'run'."
   fi
 }
 

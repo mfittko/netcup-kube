@@ -18,13 +18,11 @@ import (
 )
 
 // WithoutTarget returns environ without the variables that may select or redirect a target.
-// keepEdge keeps EDGE_* and CADDY_*, which the edge step of a recipe on the server reads.
-func WithoutTarget(environ []string, keepEdge bool) []string {
+func WithoutTarget(environ []string) []string {
 	kept := make([]string, 0, len(environ))
 	for _, kv := range environ {
 		key, _, _ := strings.Cut(kv, "=")
-		edge := strings.HasPrefix(key, "EDGE_") || strings.HasPrefix(key, "CADDY_")
-		if !Isolated(key) || keepEdge && edge {
+		if !Isolated(key) {
 			kept = append(kept, kv)
 		}
 	}
@@ -32,44 +30,43 @@ func WithoutTarget(environ []string, keepEdge bool) []string {
 }
 
 // Run resolves sel once and runs cmd against that target. cmd.Env must hold the complete
-// environment of cmd; Run replaces every target setting in it. The returned Target is nil only when
-// sel does not resolve. cmd gets its ConfigSource, empty without an env file, as
-// NETCUP_KUBE_CONFIG_SOURCE.
+// environment of cmd; Run replaces every target setting in it. cmd gets the ConfigSource of the
+// target, empty without an env file, as NETCUP_KUBE_CONFIG_SOURCE.
 //
 // KUBECONFIG becomes a private file followed by the source kubeconfig. kubectl and helm take a
 // context or cluster entry from the first file that holds it, so the private file fixes the
 // context, the server and the CA for the whole run. The sign-in data stays in the source file.
 // Interrupt signals are forwarded to cmd. The private file is removed after cmd ends and, when a
 // signal was forwarded, after every descendant of cmd ends.
-func (r Resolver) Run(sel Selection, cmd *exec.Cmd) (*Target, error) {
+func (r Resolver) Run(sel Selection, cmd *exec.Cmd) error {
 	sigs := make(chan os.Signal, 8)
 	signal.Notify(sigs, interruptSignals()...)
 	defer signal.Stop(sigs)
 
 	t, err := r.Resolve(sel, false)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if t.Transport == "ssh" {
-		return t, fmt.Errorf("KUBE_TRANSPORT=ssh is not supported until exact tunnel verification exists; "+
+		return fmt.Errorf("KUBE_TRANSPORT=ssh is not supported until exact tunnel verification exists; "+
 			"start the tunnel yourself (%s) and set KUBE_TRANSPORT=direct", t.tunnelStart())
 	}
 	if err := t.reachable(); err != nil {
-		return t, err
+		return err
 	}
 
 	private, err := t.writePrivate()
 	if err != nil {
-		return t, err
+		return err
 	}
 	defer func() { _ = os.Remove(private) }()
 
-	r.Environ = WithoutTarget(cmd.Env, sel.EnvFile == "")
+	r.Environ = WithoutTarget(cmd.Env)
 	ctx, stop := signal.NotifyContext(context.Background(), interruptSignals()...)
 	env, cleanup, err := r.kubectlEnv(ctx, envMap(r.Environ))
 	stop()
 	if err != nil {
-		return t, err
+		return err
 	}
 	defer cleanup()
 	source := ""
@@ -80,21 +77,21 @@ func (r Resolver) Run(sel Selection, cmd *exec.Cmd) (*Target, error) {
 
 	select {
 	case s := <-sigs:
-		return t, fmt.Errorf("interrupted by signal: %s", s)
+		return fmt.Errorf("interrupted by signal: %s", s)
 	default:
 	}
 	// Every descendant of cmd inherits the write end, so EOF means that none is left. It becomes
 	// descriptor 4, because is_tty in common.sh closes descriptor 3.
 	alive, inherited, err := os.Pipe()
 	if err != nil {
-		return t, err
+		return err
 	}
 	defer func() { _ = alive.Close() }()
 	cmd.ExtraFiles = []*os.File{nil, inherited}
 	err = cmd.Start()
 	_ = inherited.Close()
 	if err != nil {
-		return t, err
+		return err
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -111,7 +108,7 @@ func (r Resolver) Run(sel Selection, cmd *exec.Cmd) (*Target, error) {
 				fmt.Fprintln(os.Stderr, "install is waiting for the remaining processes of the recipe")
 				_, _ = io.Copy(io.Discard, alive)
 			}
-			return t, err
+			return err
 		}
 	}
 }

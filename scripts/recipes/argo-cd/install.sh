@@ -27,7 +27,9 @@ Environment:
 Notes:
   - This installs Argo CD from the upstream "stable" install.yaml.
   - If you terminate TLS at Caddy (recommended in this repo), Argo CD is configured with server.insecure=true.
-  - If you pass --host and are running on the server, it will auto-append to Caddy edge-http domains.
+  - --host does not change Caddy. The recipe prints the command to run next:
+    netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <fqdn>
+    The dns command rewrites the whole Caddyfile. Save the file first.
 EOF
 }
 
