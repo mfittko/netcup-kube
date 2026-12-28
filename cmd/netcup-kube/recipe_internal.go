@@ -84,6 +84,7 @@ func newRecipeInternalCommand() *cobra.Command {
 		if remove {
 			operation.Flags().BoolVar(&runner.Confirmed, "confirmed", false, "Caller confirmed uninstall")
 		} else {
+			operation.Flags().StringVar(&runner.ContainerMode, "container-mode", "", "Runner container mode")
 			operation.Flags().StringVar(&runner.TokenFile, "token-file", "", "Credential file")
 		}
 		cmd.AddCommand(operation)

@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -19,6 +21,7 @@ const repoAnnotation = "gha-runners.netcup-kube/repo"
 
 type Options struct {
 	Repo, Name, Namespace, ControllerNamespace string
+	ContainerMode                              string
 	Token, TokenFile                           string
 	TokenFileGiven, DryRun, Confirmed          bool
 }
@@ -48,11 +51,11 @@ func (o Options) validate() error {
 }
 
 // releaseOwned checks storage directly because Helm list omits unknown-status releases.
-func releaseOwned(ctx context.Context, o Options, run recipes.Command) (bool, error) {
+func releaseOwned(ctx context.Context, o Options, run recipes.Command) (bool, []string, error) {
 	for _, variable := range os.Environ() {
 		key, value, _ := strings.Cut(variable, "=")
 		if strings.HasPrefix(key, "HELM_KUBE") && value != "" {
-			return false, errors.New("Helm-specific Kubernetes overrides are unsupported; use KUBECONFIG; refusing mutation")
+			return false, nil, errors.New("Helm-specific Kubernetes overrides are unsupported; use KUBECONFIG; refusing mutation")
 		}
 	}
 	kind := "secrets"
@@ -61,9 +64,9 @@ func releaseOwned(ctx context.Context, o Options, run recipes.Command) (bool, er
 	case "configmap", "configmaps":
 		kind = "configmaps"
 	default:
-		return false, errors.New("unsupported HELM_DRIVER; refusing mutation")
+		return false, nil, errors.New("unsupported HELM_DRIVER; refusing mutation")
 	}
-	raw, _, err := run(ctx, "kubectl", []string{"get", kind, "--namespace", o.Namespace, "--selector", "owner=helm,name=" + o.Name, "-o", "json"}, nil)
+	raw, _, err := run(ctx, "kubectl", []string{"get", kind, "--namespace", o.Namespace, "--selector", "owner=helm", "-o", "json"}, nil)
 	var releases struct {
 		Items []struct {
 			Metadata struct {
@@ -73,24 +76,67 @@ func releaseOwned(ctx context.Context, o Options, run recipes.Command) (bool, er
 		}
 	}
 	if err != nil || json.Unmarshal(raw, &releases) != nil || releases.Items == nil {
-		return false, errors.New("could not list runner release; refusing mutation")
+		return false, nil, errors.New("could not list runner release; refusing mutation")
 	}
-	if len(releases.Items) == 0 {
-		return false, nil
-	}
+	names := make(map[string]bool)
 	for _, release := range releases.Items {
 		m := release.Metadata
-		if m.Name == "" || m.Namespace != o.Namespace || m.Labels["name"] != o.Name || m.Labels["owner"] != "helm" {
-			return false, errors.New("invalid runner release identity; refusing mutation")
+		name := m.Labels["name"]
+		if m.Name == "" || m.Namespace != o.Namespace || name == "" || m.Labels["owner"] != "helm" {
+			return false, nil, errors.New("invalid runner release identity; refusing mutation")
 		}
+		names[name] = true
 	}
-	raw, _, err = run(ctx, "helm", []string{"get", "values", o.Name, "--namespace", o.Namespace, "-o", "json"}, nil)
+	if !names[o.Name] {
+		return false, slices.Sorted(maps.Keys(names)), nil
+	}
+	delete(names, o.Name)
+	values, err := releaseValues(ctx, o, run, o.Name)
+	if err != nil || values["githubConfigUrl"] != "https://github.com/"+o.Repo || values["runnerScaleSetName"] != o.Name || values["githubConfigSecret"] != "gha-"+o.Name+"-github" {
+		return false, nil, errors.New("runner release ownership mismatch or unreadable values; refusing mutation; pass a distinct --name")
+	}
+	return true, slices.Sorted(maps.Keys(names)), nil
+}
+
+func releaseValues(ctx context.Context, o Options, run recipes.Command, name string) (map[string]any, error) {
+	raw, _, err := run(ctx, "helm", []string{"get", "values", name, "--namespace", o.Namespace, "-o", "json"}, nil)
 	// A map keeps Helm's case-sensitive keys; struct decoding would also match case variants.
 	var values map[string]any
-	if err != nil || json.Unmarshal(raw, &values) != nil || values["githubConfigUrl"] != "https://github.com/"+o.Repo || values["runnerScaleSetName"] != o.Name || values["githubConfigSecret"] != "gha-"+o.Name+"-github" {
-		return false, errors.New("runner release ownership mismatch or unreadable values; refusing mutation; pass a distinct --name")
+	if err != nil || json.Unmarshal(raw, &values) != nil {
+		return nil, fmt.Errorf("cannot read release %s; refusing install; make helm get values %s -n %s work, then rerun", name, name, o.Namespace)
 	}
-	return true, nil
+	return values, nil
+}
+
+func checkRepositoryIsolation(ctx context.Context, o Options, run recipes.Command, others []string) error {
+	container := o.ContainerMode != "runner"
+	var conflicts []string
+	for _, name := range others {
+		values, err := releaseValues(ctx, o, run, name)
+		if err != nil {
+			return err
+		}
+		url, present := values["githubConfigUrl"]
+		if !present {
+			continue
+		}
+		mode, _ := values["containerMode"].(map[string]any)
+		_, hasType := mode["type"]
+		container = container || hasType
+		if url == "https://github.com/"+o.Repo {
+			continue
+		}
+		label := "--name " + name
+		raw, _ := url.(string)
+		if repo, ok := strings.CutPrefix(raw, "https://github.com/"); ok && repoPattern.MatchString(repo) {
+			label += " (" + repo + ")"
+		}
+		conflicts = append(conflicts, label)
+	}
+	if container && len(conflicts) > 0 {
+		return fmt.Errorf("container mode requires a single repository in %s; other scale sets: %s; uninstall the other scale sets, use --container-mode runner for every scale set or use another cluster", o.Namespace, strings.Join(conflicts, ", "))
+	}
+	return nil
 }
 
 func readObject(ctx context.Context, o Options, run recipes.Command, kind, name string) (bool, string, error) {
@@ -132,8 +178,11 @@ func PrepareCredentials(ctx context.Context, o Options, run recipes.Command, out
 	if err := o.validate(); err != nil {
 		return err
 	}
-	owned, err := releaseOwned(ctx, o, run)
+	owned, others, err := releaseOwned(ctx, o, run)
 	if err != nil {
+		return err
+	}
+	if err := checkRepositoryIsolation(ctx, o, run, others); err != nil {
 		return err
 	}
 	token := o.Token
@@ -193,7 +242,7 @@ func Uninstall(ctx context.Context, o Options, run recipes.Command, out io.Write
 	if !o.Confirmed {
 		return errors.New("runner uninstall requires confirmation")
 	}
-	owned, err := releaseOwned(ctx, o, run)
+	owned, _, err := releaseOwned(ctx, o, run)
 	if err != nil {
 		return err
 	}

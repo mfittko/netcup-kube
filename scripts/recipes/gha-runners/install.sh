@@ -29,12 +29,10 @@ Options:
                             kubernetes: a job with `container: <image>` runs in its own pod
                             on that image. A job without it runs in the small runner pod, which
                             suits only light jobs (for example a step that picks the image tag).
-                            Warning: a job without a container runs with the runner's service
-                            account, which can read every Secret in arc-runners, including the
-                            GitHub tokens of other repositories, and can execute commands in
-                            other runner pods. Use kubernetes mode only when everyone who can
-                            run a workflow in any repository served from arc-runners is trusted
-                            with all of those tokens.
+                            In kubernetes mode the runner's service account can read every
+                            Secret in arc-runners and execute commands in other runner pods.
+                            If any scale set uses kubernetes mode, all scale sets in arc-runners
+                            must belong to one repository.
   --prepull-image <ref>     Extra image to pre-pull on every node (repeatable). Use it for
                             the job images of the kubernetes mode.
   --min-runners <n>         Idle runners kept ready (default: 1).
@@ -308,7 +306,7 @@ fi
 if [[ "${TOKEN_FILE_GIVEN}" == "true" ]]; then
   operation_args+=(--token-file "${TOKEN_FILE}")
 fi
-"${NETCUP_KUBE_BIN}" recipe-internal gha-runners-credentials "${operation_args[@]}"
+"${NETCUP_KUBE_BIN}" recipe-internal gha-runners-credentials "${operation_args[@]}" --container-mode "${CONTAINER_MODE}"
 
 if [[ "${BLOCK_PRIVATE_EGRESS}" == "true" ]]; then
   log "Blocking private egress and all ingress for every pod in ${RUNNER_NS}"
