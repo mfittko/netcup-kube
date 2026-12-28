@@ -176,21 +176,25 @@ MODE=join SERVER_URL=https://1.2.3.4:6443 TOKEN=dummytoken ./bin/netcup-kube joi
 
 echo "==== Testing join refusal on a host with a k3s server unit ===="
 # A stub systemctl for k3s: is-enabled prints STUB_UNIT_FILE_STATE and exits 0 for the states
-# systemd reports that way (static included); is-active succeeds when STUB_ACTIVE=true.
+# systemd reports that way (static included); is-active prints STUB_ACTIVE_STATE (default
+# inactive) and exits 0 only for the states systemd calls active.
 # --env-file /dev/null keeps a local config/netcup-kube.env from changing DRY_RUN or PATH.
 systemctl_dir="$(mktemp -d)"
 cat > "${systemctl_dir}/systemctl" << 'STUB'
 #!/usr/bin/env bash
 [[ "${@: -1}" == "k3s" ]] || exit 1
 state="${STUB_UNIT_FILE_STATE:-disabled}"
+active_state="${STUB_ACTIVE_STATE:-inactive}"
 case "$1" in
   is-enabled) echo "$state" && [[ "$state" =~ ^(enabled|enabled-runtime|static)$ ]] ;;
-  is-active) [[ "${STUB_ACTIVE:-false}" == "true" ]] ;;
+  is-active) echo "$active_state" && [[ "$active_state" =~ ^(active|reloading|refreshing)$ ]] ;;
   *) exit 1 ;;
 esac
 STUB
 chmod +x "${systemctl_dir}/systemctl"
-for stub in STUB_UNIT_FILE_STATE=enabled STUB_UNIT_FILE_STATE=enabled-runtime STUB_ACTIVE=true; do
+for stub in STUB_UNIT_FILE_STATE=enabled STUB_UNIT_FILE_STATE=enabled-runtime \
+  STUB_ACTIVE_STATE=activating STUB_ACTIVE_STATE=active STUB_ACTIVE_STATE=reloading \
+  STUB_ACTIVE_STATE=refreshing; do
   if output=$(env "${stub}" PATH="${systemctl_dir}:${PATH}" \
     MODE=join SERVER_URL=https://1.2.3.4:6443 TOKEN=dummytoken ./bin/netcup-kube join --env-file /dev/null 2>&1); then
     echo "Error: join should refuse when k3s.service has ${stub}" >&2
@@ -203,10 +207,10 @@ for stub in STUB_UNIT_FILE_STATE=enabled STUB_UNIT_FILE_STATE=enabled-runtime ST
   fi
   echo "  ✓ join refuses when k3s.service has ${stub}"
 done
-for state in disabled static; do
-  STUB_UNIT_FILE_STATE="${state}" PATH="${systemctl_dir}:${PATH}" \
+for pair in disabled:inactive disabled:failed static:inactive; do
+  STUB_UNIT_FILE_STATE="${pair%%:*}" STUB_ACTIVE_STATE="${pair#*:}" PATH="${systemctl_dir}:${PATH}" \
     MODE=join SERVER_URL=https://1.2.3.4:6443 TOKEN=dummytoken ./bin/netcup-kube join --env-file /dev/null > /dev/null
-  echo "  ✓ join passes when k3s.service is ${state} and inactive"
+  echo "  ✓ join passes when k3s.service is ${pair%%:*} and ${pair#*:}"
 done
 STUB_UNIT_FILE_STATE=enabled PATH="${systemctl_dir}:${PATH}" ./bin/netcup-kube bootstrap --env-file /dev/null > /dev/null
 echo "  ✓ bootstrap runs when k3s.service is enabled"
