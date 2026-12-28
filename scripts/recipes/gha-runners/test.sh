@@ -88,7 +88,7 @@ mkdir "${TMP}/live"
 # Most cases pass a token; it must never appear in the output.
 SENTINEL="fixture-canary"
 export PATH="${TMP}/bin:${PATH}" DRY_RUN=true KUBECONFIG="${TMP}/kubeconfig" GITHUB_PAT="${SENTINEL}" CALLS="${TMP}/calls" HELM_DRIVER=""
-unset STUB_INSTALLED STUB_READ_FAILURE STUB_STDIN_LOG STUB_FAIL STUB_KUBECONFIG NETCUP_KUBE_CONFIG_SOURCE
+unset STUB_INSTALLED STUB_OTHER STUB_READ_FAILURE STUB_STDIN_LOG STUB_FAIL STUB_KUBECONFIG NETCUP_KUBE_CONFIG_SOURCE
 export STUB_CONTEXT="fixture-context"
 export STUB_NODES=$'node-a InternalIP=192.0.2.10 ExternalIP=203.0.113.10 Hostname=node-a\nnode-b InternalIP=192.0.2.11 InternalIP=2001:db8::11 ExternalIP=192.0.2.11 Hostname=192.0.2.99\n'
 export STUB_SERVICE='10.43.0.1|443' STUB_SLICES=$'192.0.2.10 192.0.2.11|6443\n192.0.2.12|7443 8443\n'
@@ -375,7 +375,8 @@ NETCUP_KUBE_BIN="${TMP}/missing" expect 0 "Usage:" -- --help
 help_text="$(tr -s ' \n' ' ' <<< "${OUT}")"
 for text in \
   "service account can read every Secret in arc-runners and execute commands in other runner pods" \
-  "If any scale set uses kubernetes mode, all scale sets in arc-runners must belong to one repository"; do
+  "If any scale set uses kubernetes mode, all scale sets in arc-runners must belong to one repository" \
+  "Use the same HELM_DRIVER storage backend for every install. Switching backends hides earlier releases from this check"; do
   [[ "${help_text}" == *"${text}"* ]] || fail "--help does not state the trust boundary of kubernetes mode: ${text}"
 done
 NETCUP_KUBE_BIN="${TMP}/missing" expect 1 "Build bin/netcup-kube" -- --repo o/app

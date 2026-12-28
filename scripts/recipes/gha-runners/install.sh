@@ -33,6 +33,8 @@ Options:
                             Secret in arc-runners and execute commands in other runner pods.
                             If any scale set uses kubernetes mode, all scale sets in arc-runners
                             must belong to one repository.
+                            Use the same HELM_DRIVER storage backend for every install.
+                            Switching backends hides earlier releases from this check.
   --prepull-image <ref>     Extra image to pre-pull on every node (repeatable). Use it for
                             the job images of the kubernetes mode.
   --min-runners <n>         Idle runners kept ready (default: 1).
