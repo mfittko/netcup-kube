@@ -59,7 +59,7 @@ Each successful backup deletes backups that are older than seven days. Each star
 An older version starts on a newer database without a warning, but it does not know the newer tables. The installer therefore refuses an older version while a copy is deployed. The way back restores the backup that the update made. It loses every change since that backup. Use the same steps to restore any other backup. If you do not know the folder of the backup, list the folders before the uninstall with `kubectl -n market-signals exec deployment/market-signals -c api -- ls /backup`.
 
 1. Run `netcup-kube install market-signals --uninstall`. This replaces step 2 of [Restore a copy in a cluster](https://github.com/mfittko/market-signals/blob/main/platform/deploy/README.md#restore-a-copy-in-a-cluster).
-2. Follow the other steps there up to step 4.
+2. Download [restore.yaml](https://github.com/mfittko/market-signals/blob/main/platform/deploy/restore.yaml) of Market Signals into a local folder, which is `<folder>` in the linked steps. Then follow the other steps there up to step 4.
 3. Run `netcup-kube install market-signals --version <commit>` with the version that made the backup. This replaces step 5 there.
 
 If the new image never started, the database is unchanged. Then skip step 2 and install the previous version.
