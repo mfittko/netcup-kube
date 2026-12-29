@@ -30,7 +30,7 @@ Notes:
   - Requires token-based authentication or kubeconfig for access.
   - --host does not change Caddy. The recipe prints the command to run next:
     netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <fqdn>
-    The dns command rewrites the whole Caddyfile. Save the file first.
+    The dns command changes only the host list of Caddy. Read the printed notes first.
 EOF
 }
 

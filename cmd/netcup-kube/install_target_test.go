@@ -420,7 +420,7 @@ func TestEdgeStepOnlyPrints(t *testing.T) {
 			if got := edgeCommands(stdout); len(got) != 1 || got[0] != tc.want {
 				t.Errorf("commands %q, want %q", got, tc.want)
 			}
-			for _, text := range []string{"rewrites the whole", "dashboard sign-in", "ACME address", "sites added by hand", "Save the file first", "wildcard certificate"} {
+			for _, text := range []string{"changes only the host list", "Update the checkout on the server first", "An older checkout\n    rewrites the whole Caddyfile", "wildcard certificate"} {
 				if !strings.Contains(stdout, text) {
 					t.Errorf("stdout lacks %q: %s", text, stdout)
 				}
@@ -684,6 +684,9 @@ func TestLLMProxyHostLists(t *testing.T) {
 			}
 			if len(commands) != 1 {
 				t.Fatalf("commands %q", commands)
+			}
+			if note := "If Caddy does not serve " + tc.domains + " yet, run:"; !strings.Contains(out, note) {
+				t.Errorf("output lacks %q: %s", note, out)
 			}
 			// A shell splits the printed command into these arguments.
 			command := strings.Replace(commands[0], "<deployment.env>", "b.env", 1)

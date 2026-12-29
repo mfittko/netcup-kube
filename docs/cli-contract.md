@@ -203,7 +203,7 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 
   - Without `--env-file`, the `/etc/caddy/Caddyfile` row applies when that file exists, also when a default env file exists.
   - `install` passes the absolute path of the env file to the recipe as `NETCUP_KUBE_CONFIG_SOURCE`. The default env file is `config/netcup-kube.env` of the working directory, else of the checkout. Without `--env-file`, no env file is known when `KUBECONFIG` or `NETCUP_KUBE_CONTEXT` is set in the environment, or when no default env file exists. A script that is started directly knows none either.
-  - The command rewrites the whole Caddyfile. Settings that are not passed to it, such as the dashboard sign-in, the ACME address and sites added by hand, are lost. Save `/etc/caddy/Caddyfile` first.
+  - The command changes only the host list of the first site in the Caddyfile and reloads Caddy. The checkout on the server must contain this behavior: see the migration entry of [`netcup-kube dns`](#netcup-kube-dns).
   - No step is needed when a wildcard certificate already covers the host. The command refuses in that mode.
   - `remote --config` selects the server. `run --env-file` uploads a file with settings for the command and selects no server. Without a TTY, use `remote --config <file> run --no-tty --env-file <file with CONFIRM=true> -- dns ...`. A local `CONFIRM=true` does not reach the server.
   - The `dns` command keeps its own checks for root and confirmation. A failure of the command gives a nonzero exit code. A successful recipe does not mean that Caddy serves the host.
@@ -423,7 +423,7 @@ netcup-kube dns [options]
 **Options:**
 - `--type <wildcard|edge-http>` — Certificate mode (default: `wildcard`)
 - `--domains "host1,host2,host3"` — Comma-separated hostnames (required for `edge-http`; also accepts pipe `|` as separator)
-- `--add-domains "host1,host2,host3"` — Append to existing domains (only for `edge-http`; also accepts pipe `|` as separator)
+- `--add-domains "host1,host2,host3"` — Add names to the host list of the first site (only for `edge-http`; also accepts pipe `|` as separator, with spaces around it). Refuses `--domains`, `--base-domain` and `--dash-host`
 - `--base-domain <domain>` — Base domain (required for `wildcard`; optional for `edge-http`)
 - `--dash-host <host>` — Dashboard host (optional)
 - `--show` — Print currently configured domains and exit
@@ -431,7 +431,7 @@ netcup-kube dns [options]
 - `-h`, `--help` — Show help
 
 **Behavior:**
-- **Dangerous operation:** Overwrites `/etc/caddy/Caddyfile` and restarts Caddy
+- **Dangerous operation:** Overwrites `/etc/caddy/Caddyfile` and restarts Caddy (`--add-domains` changes only the host list and reloads Caddy)
 - Requires TTY confirmation or `CONFIRM=true` environment variable
 - **DNS-01 wildcard mode:**
   - Configures Caddy for `example.com, *.example.com`
@@ -443,8 +443,14 @@ netcup-kube dns [options]
   - Multiple unrelated domains supported
 - **`--add-domains` behavior:**
   - Only works with `edge-http` type
-  - Reads current domains from existing Caddyfile
-  - Merges with new domains (deduplicates)
+  - Adds each name that is not in the host list of the first site yet. Every other byte of `/etc/caddy/Caddyfile`, the mode and the owner stay
+  - Accepts only lowercase DNS names without a port. An empty entry refuses
+  - Skips comments and the global options. The next line must be a site label on one line with plain host names, for example `a.example.com, b.example.com {`. Any other form refuses and names the line. A file that is a symbolic link refuses too
+  - Checks the new file with `caddy validate` and the variables of `/etc/caddy/netcup.env`. If the check fails, the live file is unchanged
+  - Keeps the previous file as `/etc/caddy/Caddyfile.bak` and reloads Caddy. If the reload fails, the previous file is put back. A reload needs a running Caddy
+  - Changes no file when all names are in the list, and reloads Caddy
+  - Ignores `EDGE_UPSTREAM`, `ACME_EMAIL`, `DASH_*`, `CADDY_*` and the other environment settings of the edge proxy
+  - With `DRY_RUN=true`, writes nothing in `/etc/caddy`, also with `DRY_RUN_WRITE_FILES=true`, and does not reload Caddy
   - Fails if Caddyfile is in wildcard mode
 - **`--show` behavior:**
   - Parses `/etc/caddy/Caddyfile` to extract configured domains
@@ -458,6 +464,8 @@ netcup-kube dns [options]
 2. Dashboard host (if `DASH_ENABLE=true` and not specified)
 3. Install Kubernetes Dashboard? (default: `false`)
 4. Confirmation: "This will overwrite /etc/caddy/Caddyfile and restart Caddy" (requires typing `yes`)
+
+`--add-domains` shows only the confirmation "This will change the host list in /etc/caddy/Caddyfile and reload Caddy".
 
 **Non-Interactive Behavior:**
 - Requires `CONFIRM=true` to proceed (else exits with error)
@@ -481,6 +489,11 @@ sudo netcup-kube dns --show --format csv
 # Non-interactive
 sudo CONFIRM=true BASE_DOMAIN=example.com netcup-kube dns
 ```
+
+**Migration: `--add-domains` changes only the host list**
+- Earlier versions wrote the whole Caddyfile again. The dashboard sign-in, the ACME address, `EDGE_UPSTREAM` and sites added by hand were lost when they were not passed again.
+- `remote run` runs the checkout of the server. Update an older checkout with `netcup-kube remote --config <file> git --pull` and `netcup-kube remote --config <file> build` before you use `--add-domains`.
+- `--base-domain`, `--dash-host`, empty entries, invalid names and unusual site labels now refuse. To set the dashboard host, use `--domains` or edit the file by hand.
 
 ---
 
@@ -714,7 +727,7 @@ Certain operations are considered **dangerous** and require explicit confirmatio
 
 ### Dangerous Operations
 
-1. **`dns` command:** Overwrites `/etc/caddy/Caddyfile` and restarts Caddy
+1. **`dns` command:** Overwrites `/etc/caddy/Caddyfile` and restarts Caddy. With `--add-domains`, it changes only the host list and reloads Caddy
 2. **`pair --allow-from`:** Opens UFW firewall port 6443
 
 ### Confirmation Mechanism

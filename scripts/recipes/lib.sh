@@ -83,14 +83,15 @@ recipe_maybe_add_edge_http_domain() {
     remote="false"
   fi
 
-  log "NOTE: This recipe does not change Caddy. If Caddy does not serve ${host} yet, run:"
+  log "NOTE: This recipe does not change Caddy. If Caddy does not serve $1 yet, run:"
   if [[ "${remote}" == "true" ]]; then
     echo "    ${bin} remote --config ${config} run -- dns --type edge-http --add-domains ${host}"
   else
     echo "    sudo ${bin} dns --type edge-http --add-domains ${host}"
   fi
-  echo "  - The command rewrites the whole Caddyfile. Settings that are not passed to it, such as the"
-  echo "    dashboard sign-in, the ACME address and sites added by hand, are lost. Save the file first."
+  echo "  - The command changes only the host list of the first site in the Caddyfile and reloads Caddy."
+  echo "  - Update the checkout on the server first ('remote git --pull', then 'remote build'). An older checkout"
+  echo "    rewrites the whole Caddyfile, and the dashboard sign-in, the ACME address and sites added by hand are lost."
   echo "  - No step is needed when a wildcard certificate already covers the host. The command refuses in that mode."
   if [[ "${remote}" == "true" ]]; then
     echo "  - Without a TTY, add '--no-tty --env-file <file with CONFIRM=true>' after 'run'."

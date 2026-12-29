@@ -99,7 +99,7 @@ Notes:
   - Prometheus: When enabled, configures ServiceMonitor (if Prometheus Operator is available) and service annotations.
   - --host and --admin-host do not change Caddy. The recipe prints one command to run next for all names:
     netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <a,b,c>
-    The dns command rewrites the whole Caddyfile. Save the file first.
+    The dns command changes only the host list of Caddy. Read the printed notes first.
 EOF
 }
 

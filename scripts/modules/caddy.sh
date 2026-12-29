@@ -289,6 +289,102 @@ EOF
   fi
 }
 
+# caddy_site_label_line <file>: prints the number of the first line after the comments and the global options.
+# It prints the number of a line in the global options when quoted text there can hide a brace.
+caddy_site_label_line() {
+  awk '
+    {
+      line = $0
+      gsub(/\r/, " ", line)
+      gsub(/(^|[[:space:]])("([^"\\]|\\.)*"|`[^`]*`)/, " Q", line)
+      sub(/(^|[[:space:]])#.*/, "", line)
+      count = split(line, token, " ")
+    }
+    count == 0 { next }
+    !depth && (done || token[1] != "{") { print NR; exit }
+    line ~ /["`]|<</ { print NR; exit }
+    {
+      for (i = 1; i <= count; i++) {
+        if (token[i] == "{") depth++
+        if (token[i] == "}") depth--
+        if (!depth && i < count) { print NR; exit }
+      }
+      done = !depth
+    }
+  ' "$1"
+}
+
+# caddy_add_domains <names>: adds names to the host list of the first site. Every other byte of the file stays.
+caddy_add_domains() {
+  local file=/etc/caddy/Caddyfile
+  local -x LC_ALL=C
+  # The same form as --host of the g-way recipe.
+  local label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+  local name="${label}(\\.${label})*"
+  [[ "$1" =~ ^${name}([[:blank:]]*[,|][[:blank:]]*${name})*$ ]] ||
+    die "--add-domains must be a comma-separated list of lowercase DNS names without a port, for example a.example.com,b.example.com"
+  [[ -f "${file}" ]] || die "Cannot --add-domains: Caddyfile not found at ${file} (run 'dns --type edge-http --domains' first)"
+  # The new file would replace the link.
+  [[ ! -L "${file}" ]] || die "Cannot --add-domains: ${file} is a symbolic link. Edit its target by hand."
+  ! grep -q "dns netcup" "${file}" || die "Caddy is currently in wildcard DNS-01 mode; --add-domains requires edge-http mode"
+
+  local before number line
+  before="$(cksum < "${file}")"
+  number="$(caddy_site_label_line "${file}")"
+  [[ -n "${number}" ]] || die "No site label found in ${file}. Nothing was changed."
+  line="$(sed -n "${number}p" "${file}")"
+  # Caddy reads "import" at the start of a line as a directive. The second match sets BASH_REMATCH.
+  [[ ! "${line}" =~ ^[[:blank:]]*import[[:blank:]] &&
+    "${line}" =~ ^[[:blank:]]*(${name}(([[:blank:]]*,[[:blank:]]*|[[:blank:]]+)${name})*)[[:blank:]]+\{[[:space:]]*$ ]] ||
+    die "Line ${number} of ${file} has a form that --add-domains does not support. It changes only a site label on one line with plain host names, for example 'a.example.com, b.example.com {'. Nothing was changed. Edit the file by hand."
+
+  local -a current wanted
+  IFS=$', \t' read -ra current <<< "${BASH_REMATCH[1]}"
+  IFS=$',| \t' read -ra wanted <<< "$1"
+  local hosts=" ${current[*]} " added="" host
+  for host in "${wanted[@]}"; do
+    [[ "${hosts}" != *" ${host} "* ]] || continue
+    hosts+="${host} "
+    added+=", ${host}"
+  done
+  log "Hosts of the first site:${hosts% }"
+  [[ -n "${added}" ]] || log "All names are already in the list. The file stays as it is."
+
+  confirm_dangerous_or_die "This will change the host list in ${file} and reload Caddy"
+  if [[ "${DRY_RUN:-false}" == "true" ]]; then
+    log "[DRY_RUN] Skipping the change of ${file} and the reload of Caddy"
+    return 0
+  fi
+
+  if [[ -n "${added}" ]]; then
+    local new
+    new="$(mktemp "${file}.XXXXXX")"
+    # shellcheck disable=SC2064 # The local variable is gone when the trap runs.
+    trap "rm -f '${new}'" EXIT
+    cp -p "${file}" "${new}" # keeps mode and owner
+    sed "${number}s/[[:blank:]][[:blank:]]*{[[:space:]]*\$/${added}&/" "${file}" > "${new}"
+    (
+      # The service reads the same file.
+      if [[ -f /etc/caddy/netcup.env ]]; then
+        set -a
+        # shellcheck disable=SC1091
+        source /etc/caddy/netcup.env || exit 1
+        set +a
+      fi
+      /usr/local/bin/caddy validate --adapter caddyfile --config "${new}"
+    ) || die "Caddy refused the new Caddyfile. ${file} is unchanged."
+    [[ "$(cksum < "${file}")" == "${before}" ]] || die "${file} changed during the run. The host list is unchanged. Run the command again."
+    cp -p "${file}" "${file}.bak"
+    mv -f "${new}" "${file}"
+  fi
+
+  log "Reloading Caddy"
+  systemctl reload caddy && return 0
+  [[ -n "${added}" ]] || die "Could not reload Caddy. A reload needs a running Caddy: check 'systemctl status caddy'."
+  mv -f "${file}.bak" "${file}" || die "Could not reload Caddy and could not restore ${file}. Move ${file}.bak to ${file} by hand."
+  die "Could not reload Caddy. The previous Caddyfile is back in place. A reload needs a running Caddy: check 'systemctl status caddy'."
+}
+
 caddy_setup() {
   [[ "${EDGE_PROXY:-}" == "caddy" ]] || return 0
   caddy_ensure_user
