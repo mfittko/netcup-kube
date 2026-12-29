@@ -321,6 +321,8 @@ func TestInstallStorageIdentity(t *testing.T) {
 	for _, tc := range []struct{ name, raw, want string }{
 		{"unrelated", "{}", ""},
 		{"runner", `{"githubConfigUrl":"https://github.com/o/app"}`, "already exists with HELM_DRIVER=configmap"},
+		{"other repository", `{"githubConfigUrl":"https://github.com/o/other","containerMode":{"type":"kubernetes"}}`,
+			"--name app (o/other); uninstall the other scale sets, use --container-mode runner for every scale set or use another cluster"},
 		{"unreadable", "{", "make HELM_DRIVER=configmap helm get values app -n arc-runners work, then rerun"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

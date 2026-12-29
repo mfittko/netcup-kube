@@ -144,6 +144,7 @@ func releaseValues(ctx context.Context, o Options, run recipes.Command, ref rele
 func checkRepositoryIsolation(ctx context.Context, o Options, run recipes.Command, others []releaseRef) error {
 	container := o.ContainerMode != "runner"
 	var conflicts []string
+	var nameCollision error
 	for _, ref := range others {
 		values, err := releaseValues(ctx, o, run, ref)
 		if err != nil {
@@ -154,7 +155,7 @@ func checkRepositoryIsolation(ctx context.Context, o Options, run recipes.Comman
 			continue
 		}
 		if ref.name == o.Name {
-			return fmt.Errorf("runner release already exists with HELM_DRIVER=%s; use that driver or pass a distinct --name", ref.driver)
+			nameCollision = fmt.Errorf("runner release already exists with HELM_DRIVER=%s; use that driver or pass a distinct --name", ref.driver)
 		}
 		mode, _ := values["containerMode"].(map[string]any)
 		_, hasType := mode["type"]
@@ -172,7 +173,7 @@ func checkRepositoryIsolation(ctx context.Context, o Options, run recipes.Comman
 	if container && len(conflicts) > 0 {
 		return fmt.Errorf("container mode requires a single repository in %s; other scale sets: %s; uninstall the other scale sets, use --container-mode runner for every scale set or use another cluster", o.Namespace, strings.Join(conflicts, ", "))
 	}
-	return nil
+	return nameCollision
 }
 
 func readObject(ctx context.Context, o Options, run recipes.Command, kind, name string) (bool, string, error) {
