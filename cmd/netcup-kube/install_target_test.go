@@ -29,7 +29,7 @@ fi
 for a in "$@"; do if [ "$a" = - ]; then cat > /dev/null; fi; done
 leaked=$(env | grep -E '^(HELM_KUBE|HELM_NAMESPACE|NETCUP_KUBE_CONTEXT|KUBE_TRANSPORT|MGMT_|TUNNEL_)' | tr '\n' ' ')
 printf '%s\t%s\t%s\t%s\t%s\n' "$tool" "$1 $2" "$KUBECONFIG" "$KUBERC$leaked" "$(cat "${KUBECONFIG%%:*}")" >> "$CALLS"
-if [ "$1 $2" = "get secrets" ]; then echo '{"items":[]}'; fi
+if [ "$1 $2" = "get secrets,configmaps" ]; then echo '{"items":[]}'; fi
 `
 
 type installFixture struct {
@@ -155,7 +155,7 @@ func TestInstallSendsEveryCallToB(t *testing.T) {
 				t.Fatalf("exit %d stdout %s stderr %s", res.code, res.stdout, res.stderr)
 			}
 			f.assertCalls(t, tc.tools...)
-			if tc.name == "typed operation" && !strings.Contains(readFile(t, f.calls), "kubectl\tget secrets\t") {
+			if tc.name == "typed operation" && !strings.Contains(readFile(t, f.calls), "kubectl\tget secrets,configmaps\t") {
 				t.Fatal("the typed operation did not run")
 			}
 		})

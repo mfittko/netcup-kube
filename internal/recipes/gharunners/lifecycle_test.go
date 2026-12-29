@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,7 +17,7 @@ import (
 
 const sentinel = "TOKEN-SENTINEL"
 const ownedValues = `{ "githubConfigSecret": "gha-app-github", "runnerScaleSetName": "app", "githubConfigUrl": "https://github.com/o/app" }`
-const listed = `{"items":[{"metadata":{"name":"sh.helm.release.v1.app.v1","namespace":"arc-runners","labels":{"name":"app","owner":"helm","status":"unknown"}}}]}`
+const listed = `{"items":[{"kind":"Secret","metadata":{"name":"sh.helm.release.v1.app.v1","namespace":"arc-runners","labels":{"name":"app","owner":"helm","status":"unknown"}}}]}`
 const noReleases = `{"items":[]}`
 
 // TestMain isolates the tests from the invoking shell's Helm settings; cases that need one set it with t.Setenv.
@@ -65,13 +66,16 @@ func fake(t *testing.T, steps ...step) recipes.Command {
 	}
 }
 func opts() Options {
-	return Options{Repo: "o/app", Name: "app", Namespace: "arc-runners", ControllerNamespace: "arc-systems", Confirmed: true}
+	return Options{Repo: "o/app", Name: "app", Namespace: "arc-runners", ControllerNamespace: "arc-systems", Confirmed: true, ContainerMode: "runner"}
 }
 func list(raw string) step {
-	return step{command: "kubectl", args: "get secrets --namespace arc-runners --selector owner=helm,name=app -o json", stdout: raw}
+	return step{command: "kubectl", args: "get secrets,configmaps --namespace arc-runners --selector owner=helm -o json", stdout: raw}
+}
+func activeList(raw string) step {
+	return step{command: "kubectl", args: "get secrets --namespace arc-runners --selector owner=helm -o json", stdout: raw}
 }
 func values(raw string) step {
-	return step{command: "helm", args: "get values app --namespace arc-runners -o json", stdout: raw}
+	return otherValues("app", raw)
 }
 func object(kind, name, annotation string) string {
 	if annotation == "" {
@@ -101,6 +105,102 @@ func checkError(t *testing.T, err error, want string) {
 	}
 }
 
+func otherValues(name, raw string) step {
+	return step{command: "helm", args: "get values " + name + " --namespace arc-runners -o json", stdout: raw}
+}
+
+func TestRepositoryIsolation(t *testing.T) {
+	const other = `{"githubConfigUrl":"https://github.com/o/other"}`
+	const container = `{"githubConfigUrl":"https://github.com/o/other","containerMode":{"type":"kubernetes"}}`
+	const conflict = "container mode requires a single repository in arc-runners"
+	const recovery = "make helm get values other -n arc-runners work, then rerun"
+	failed := otherValues("other", sentinel)
+	failed.err = errors.New(sentinel)
+	for _, tc := range []struct {
+		name, mode, current string
+		peer                step
+		want                string
+	}{
+		{"new-container", "kubernetes", "", otherValues("other", other), conflict},
+		{"existing-container", "runner", "", otherValues("other", container), conflict},
+		{"missing-mode", "", "", otherValues("other", other), conflict},
+		{"both-runner", "runner", "", otherValues("other", other), ""},
+		{"enable-container", "kubernetes", ownedValues, otherValues("other", other), conflict},
+		{"remove-last-container", "runner", strings.Replace(ownedValues, "{", `{"containerMode":{"type":"kubernetes"},`, 1), otherValues("other", other), ""},
+		{"same-repo-runner", "runner", "", otherValues("other", ownedValues), ""},
+		{"same-repo-container", "kubernetes", "", otherValues("other", strings.ReplaceAll(container, "o/other", "o/app")), ""},
+		{"unrelated-chart", "kubernetes", "", otherValues("other", `{"containerMode":{"type":"kubernetes"}}`), ""},
+		{"read-failure", "runner", "", failed, recovery},
+		{"malformed", "runner", "", otherValues("other", "{"+sentinel), recovery},
+	} {
+		for _, dry := range []bool{false, true} {
+			t.Run(tc.name+map[bool]string{false: "/live", true: "/dry"}[dry], func(t *testing.T) {
+				o := opts()
+				o.ContainerMode, o.DryRun, o.Token = tc.mode, dry, sentinel
+				steps := []step{list(releaseList("other"))}
+				if tc.current != "" {
+					steps = []step{list(releaseList("other", "app")), values(tc.current)}
+				}
+				steps = append(steps, tc.peer)
+				if tc.want == "" {
+					steps = append(steps, secret(object("Secret", "gha-app-github", "o/app")))
+					o.Token = ""
+					if !dry {
+						steps = append(steps, namespaceStep(t, "arc-systems"), namespaceStep(t, "arc-runners"))
+					}
+				}
+				var out bytes.Buffer
+				err := PrepareCredentials(context.Background(), o, fake(t, steps...), &out)
+				checkError(t, err, tc.want)
+				if err != nil && out.Len() != 0 {
+					t.Fatal("preview on refusal")
+				}
+				if tc.want == conflict {
+					checkError(t, err, "--name other (o/other)")
+					checkError(t, err, "uninstall the other scale sets, use --container-mode runner for every scale set or use another cluster")
+				}
+			})
+		}
+	}
+}
+
+func releaseList(names ...string) string {
+	var records []string
+	for i, name := range names {
+		records = append(records, fmt.Sprintf(`{"kind":"Secret","metadata":{"name":"sh.helm.release.v1.%s.v%d","namespace":"arc-runners","labels":{"name":"%s","owner":"helm"}}}`, name, i+1, name))
+	}
+	return `{"items":[` + strings.Join(records, ",") + `]}`
+}
+
+func TestIsolationReportsOnlyOtherRepositories(t *testing.T) {
+	o := opts()
+	o.TokenFileGiven = true
+	steps := []step{
+		list(releaseList("z", "a", "sibling", "a")),
+		otherValues("a", `{"githubConfigUrl":"https://github.com/o/other"}`),
+		otherValues("sibling", `{"githubConfigUrl":"https://github.com/o/app","containerMode":{"type":"custom"}}`),
+		otherValues("z", `{"githubConfigUrl":"https://github.com/o/z?TOKEN-SENTINEL"}`),
+	}
+	var out bytes.Buffer
+	err := PrepareCredentials(context.Background(), o, fake(t, steps...), &out)
+	checkError(t, err, "other scale sets: --name a (o/other), --name z;")
+	if out.Len() != 0 || strings.Contains(err.Error(), "https://") {
+		t.Fatal("preview or raw URL on refusal")
+	}
+}
+
+func TestUninstallSkipsIsolation(t *testing.T) {
+	steps := []step{activeList(releaseList("other", "app")), values(ownedValues), uninstall(), runnerSet("")}
+	run := fake(t, append(steps, cleanup()...)...)
+	cluster := func(ctx context.Context, command string, args []string, stdin []byte) ([]byte, []byte, error) {
+		if command == "helm" && strings.Join(args, " ") == otherValues("other", "").args {
+			return []byte(`{"githubConfigUrl":"https://github.com/o/other","containerMode":{"type":"kubernetes"}}`), nil, nil
+		}
+		return run(ctx, command, args, stdin)
+	}
+	checkError(t, Uninstall(context.Background(), opts(), cluster, &bytes.Buffer{}), "")
+}
+
 func TestReleaseOwnership(t *testing.T) {
 	for _, tc := range []struct {
 		name, raw string
@@ -115,7 +215,7 @@ func TestReleaseOwnership(t *testing.T) {
 		// Helm reads only the exact keys; a case variant must neither prove nor mask ownership.
 		{"case-variant-shadow", `{"githubConfigUrl":"https://github.com/alice/app","githubConfigURL":"https://github.com/o/app","githubConfigSecret":"gha-app-github","runnerScaleSetName":"app"}`, false, true},
 		{"case-variant-only", `{"GithubConfigUrl":"https://github.com/o/app","GithubConfigSecret":"gha-app-github","RunnerScaleSetName":"app"}`, false, true},
-		{"wrong-list-name", strings.ReplaceAll(listed, `"name":"app"`, `"name":"other"`), true, true},
+		{"missing-name-label", strings.ReplaceAll(listed, `"name":"app",`, ""), true, true},
 		{"wrong-list-namespace", strings.ReplaceAll(listed, "arc-runners", "other"), true, true},
 		{"wrong-list-owner", strings.ReplaceAll(listed, `"owner":"helm"`, `"owner":"other"`), true, true},
 		{"missing-list-name", strings.ReplaceAll(listed, "sh.helm.release.v1.app.v1", ""), true, true},
@@ -139,6 +239,7 @@ func TestReleaseOwnership(t *testing.T) {
 				var out bytes.Buffer
 				var err error
 				if remove {
+					steps[0].args = activeList("").args
 					err = Uninstall(context.Background(), o, fake(t, steps...), &out)
 				} else {
 					err = PrepareCredentials(context.Background(), o, fake(t, steps...), &out)
@@ -162,6 +263,7 @@ func TestReleaseOwnership(t *testing.T) {
 			}
 			steps[len(steps)-1].err = context.DeadlineExceeded
 			checkError(t, PrepareCredentials(context.Background(), opts(), fake(t, steps...), &bytes.Buffer{}), "refusing")
+			steps[0].args = activeList("").args
 			checkError(t, Uninstall(context.Background(), opts(), fake(t, steps...), &bytes.Buffer{}), "refusing")
 		})
 	}
@@ -183,8 +285,8 @@ func TestUnknownReleaseOwnership(t *testing.T) {
 					case "helm list --namespace arc-runners --filter ^app$ --deployed --failed --pending --uninstalled --superseded --uninstalling -o json":
 						// Helm's status filter hides valid unknown-status release records.
 						return []byte(`[]`), nil, nil
-					case "kubectl get secrets --namespace arc-runners --selector owner=helm,name=app -o json":
-						return []byte(`{"items":[{"metadata":{"name":"sh.helm.release.v1.app.v1","namespace":"arc-runners","labels":{"owner":"helm","name":"app","status":"unknown"}}}]}`), nil, nil
+					case "kubectl " + list("").args, "kubectl " + activeList("").args:
+						return []byte(listed), nil, nil
 					case values("").command + " " + values("").args:
 						valuesReads++
 						return []byte(strings.ReplaceAll(ownedValues, "o/app", "other/app")), nil, nil
@@ -211,13 +313,88 @@ func TestUnknownReleaseOwnership(t *testing.T) {
 	}
 }
 
+func TestInstallStorageIdentity(t *testing.T) {
+	invalid := list(strings.Replace(listed, "Secret", "", 1))
+	checkError(t, PrepareCredentials(context.Background(), opts(), fake(t, invalid), &bytes.Buffer{}), "invalid runner release kind")
+
+	inventory := list(strings.Replace(listed, "Secret", "ConfigMap", 1))
+	for _, tc := range []struct{ name, raw, want string }{
+		{"unrelated", "{}", ""},
+		{"runner", `{"githubConfigUrl":"https://github.com/o/app"}`, "already exists with HELM_DRIVER=configmap"},
+		{"other repository", `{"githubConfigUrl":"https://github.com/o/other","containerMode":{"type":"kubernetes"}}`,
+			"--name app (o/other); uninstall the other scale sets, use --container-mode runner for every scale set or use another cluster"},
+		{"unreadable", "{", "make HELM_DRIVER=configmap helm get values app -n arc-runners work, then rerun"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := opts()
+			o.ContainerMode, o.DryRun = "kubernetes", true
+			peer := values(tc.raw)
+			peer.command, peer.args = "env", "HELM_DRIVER=configmap helm "+peer.args
+			steps := []step{inventory, peer}
+			if tc.want == "" {
+				steps = append(steps, secret(object("Secret", "gha-app-github", "o/app")))
+			}
+			var out bytes.Buffer
+			checkError(t, PrepareCredentials(context.Background(), o, fake(t, steps...), &out), tc.want)
+			if (tc.want == "") != (out.Len() > 0) {
+				t.Fatalf("unexpected preview %q", out.String())
+			}
+		})
+	}
+}
+
+func TestIsolationSamePeerNameInBothStores(t *testing.T) {
+	inventory := list(strings.Replace(releaseList("other", "other"), "Secret", "ConfigMap", 1))
+	peer := otherValues("other", `{"githubConfigUrl":"https://github.com/o/other"}`)
+	inactive := step{command: "env", args: "HELM_DRIVER=configmap helm " + peer.args, err: context.DeadlineExceeded}
+	err := PrepareCredentials(context.Background(), opts(), fake(t, inventory, peer, inactive), &bytes.Buffer{})
+	checkError(t, err, "make HELM_DRIVER=configmap helm get values other -n arc-runners work, then rerun")
+}
+
+func TestIsolationAcrossDrivers(t *testing.T) {
+	for _, driver := range []struct{ active, peer, kind string }{
+		{"secret", "configmap", "ConfigMap"},
+		{"configmap", "secret", "Secret"},
+		{"", "configmap", "ConfigMap"},
+	} {
+		for _, mode := range []string{"runner", "kubernetes"} {
+			for _, dry := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/dry=%t", driver.active, mode, dry), func(t *testing.T) {
+					t.Setenv("HELM_DRIVER", driver.active)
+					o := opts()
+					o.DryRun, o.Token = dry, sentinel
+					inventory := list(strings.ReplaceAll(releaseList("other"), `"kind":"Secret"`, `"kind":"`+driver.kind+`"`))
+					peer := otherValues("other", `{"githubConfigUrl":"https://github.com/o/other"}`)
+					peer.command, peer.args = "env", "HELM_DRIVER="+driver.peer+" helm "+peer.args
+					want := "container mode requires a single repository"
+					steps := []step{inventory, peer}
+					if mode == "kubernetes" {
+						steps[1].stdout = `{"githubConfigUrl":"https://github.com/o/other","containerMode":{"type":"kubernetes"}}`
+					} else {
+						want, o.Token = "", ""
+						steps = append(steps, secret(object("Secret", "gha-app-github", "o/app")))
+						if !dry {
+							steps = append(steps, namespaceStep(t, "arc-systems"), namespaceStep(t, "arc-runners"))
+						}
+					}
+					var out bytes.Buffer
+					checkError(t, PrepareCredentials(context.Background(), o, fake(t, steps...), &out), want)
+					if want != "" && out.Len() != 0 {
+						t.Fatal("preview on refusal")
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestReleaseStorage(t *testing.T) {
 	for _, driver := range []string{"", "secret", "secrets", "configmap", "configmaps"} {
 		for _, present := range []bool{false, true} {
 			t.Run(driver+map[bool]string{false: "/fresh-namespace", true: "/history"}[present], func(t *testing.T) {
 				t.Setenv("HELM_DRIVER", driver)
 				o := opts()
-				s := list(noReleases)
+				s := activeList(noReleases)
 				if !present {
 					o.Namespace = "fresh"
 					s.args = strings.ReplaceAll(s.args, "arc-runners", "fresh")
@@ -231,7 +408,7 @@ func TestReleaseStorage(t *testing.T) {
 				if present {
 					steps = append(steps, values(ownedValues))
 				}
-				owned, err := releaseOwned(context.Background(), o, fake(t, steps...))
+				owned, _, err := releaseOwned(context.Background(), o, fake(t, steps...), false)
 				checkError(t, err, "")
 				if owned != present {
 					t.Fatalf("ownership %v, want %v", owned, present)
@@ -251,6 +428,7 @@ func TestReleaseStorage(t *testing.T) {
 			s := list(noReleases)
 			s.err = failure
 			checkError(t, PrepareCredentials(context.Background(), opts(), fake(t, s), &bytes.Buffer{}), "refusing")
+			s.args = activeList("").args
 			checkError(t, Uninstall(context.Background(), opts(), fake(t, s), &bytes.Buffer{}), "refusing")
 		})
 	}
@@ -408,7 +586,7 @@ func TestUninstallOrphanOwnership(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := secret(tc.raw)
 			s.err = tc.err
-			steps := []step{list(noReleases), s}
+			steps := []step{activeList(noReleases), s}
 			if tc.want == "" {
 				steps = append(steps, runnerSet(""))
 				steps = append(steps, cleanup()...)
@@ -434,7 +612,7 @@ func TestUninstallRetainsCredentials(t *testing.T) {
 		{"wrong-namespace", strings.ReplaceAll(object("AutoscalingRunnerSet", "app", ""), "arc-runners", "other"), nil, false, "Helm release may already be removed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			steps := []step{list(listed), values(ownedValues), uninstall()}
+			steps := []step{activeList(listed), values(ownedValues), uninstall()}
 			if !tc.helmFail {
 				steps = append(steps, runnerSet(tc.raw))
 			}
@@ -447,7 +625,7 @@ func TestUninstallRetainsCredentials(t *testing.T) {
 func TestUninstallOrder(t *testing.T) {
 	for _, fail := range []int{-1, 0, 1, 2} {
 		t.Run(string(rune('1'+fail)), func(t *testing.T) {
-			steps := []step{list(listed), values(ownedValues), uninstall(), runnerSet("")}
+			steps := []step{activeList(listed), values(ownedValues), uninstall(), runnerSet("")}
 			deletes := cleanup()
 			want := ""
 			if fail >= 0 {
@@ -474,11 +652,11 @@ func TestUninstallDryRun(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			o := opts()
 			o.DryRun = true
-			steps := []step{list(listed), values(ownedValues)}
+			steps := []step{activeList(listed), values(ownedValues)}
 			if !tc.present {
 				s := runnerSet(tc.raw)
 				s.err = tc.err
-				steps = []step{list(noReleases), secret(""), s}
+				steps = []step{activeList(noReleases), secret(""), s}
 			}
 			var out bytes.Buffer
 			checkError(t, Uninstall(context.Background(), o, fake(t, steps...), &out), tc.want)
