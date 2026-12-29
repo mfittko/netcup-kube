@@ -3,10 +3,17 @@
 # Grafana settings
 grafana:
   enabled: true
-  # adminPassword will be set via --set
+  # No adminPassword here: the chart keeps the password of the existing Secret or generates one.
   persistence:
     enabled: true
     size: 10Gi
+  # Stop the old pod first, because both pods would use the same SQLite file. "Recreate" fails on a
+  # release that Helm 4 installed, because the field rollingUpdate stays.
+  deploymentStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   # Fix permission issues with persistent volume
   securityContext:
     runAsUser: 472
@@ -20,6 +27,9 @@ grafana:
 prometheus:
   prometheusSpec:
     retention: 30d
+    # Without this feature, the first value of a new counter is lost, for example the cost of a short job.
+    enableFeatures:
+      - created-timestamp-zero-ingestion
     storageSpec:
       volumeClaimTemplate:
         spec:

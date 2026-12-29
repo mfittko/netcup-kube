@@ -87,7 +87,10 @@ netcup-kube install <recipe> [recipe-options]
   - Dry-run still reads the application Secret, with no credential generation or Secret writes.
 - `sealed-secrets` — Install Sealed Secrets (encrypt secrets for Git)
 - `redisinsight` — Install RedisInsight (Redis GUI)
-- `kube-prometheus-stack` — Install Grafana + Prometheus + Alertmanager
+- `kube-prometheus-stack` — Install or update Grafana + Prometheus + Alertmanager
+  - The recipe stops before any change when the installed chart is newer than the pinned one, when a Helm operation is pending, and when it cannot read the release.
+  - `--password <pass>` sets the Grafana password of a new installation. Without it, the chart generates one, and a rerun keeps the existing one. The option is refused when the Grafana Secret exists.
+  - Update and way back: [scripts/recipes/kube-prometheus-stack/README.md](../scripts/recipes/kube-prometheus-stack/README.md).
 - `dashboard` — Install Kubernetes Dashboard (official web UI)
 - `market-signals` — Install or update a copy of Market Signals (access through a separate Tailscale pod, options below)
 - `metoro` — Install Metoro eBPF monitoring + in-cluster OTLP collector (`METORO_BEARER_TOKEN`; `--client-service` for trace attribution)

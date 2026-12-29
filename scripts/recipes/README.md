@@ -29,16 +29,13 @@ All config values can be overridden via environment variables:
 # Use custom storage size
 STORAGE=20Gi netcup-kube install redis
 
-# Use custom namespace
-NAMESPACE=my-monitoring netcup-kube install kube-prometheus-stack
-
 # Combine overrides
 NAMESPACE=prod-db STORAGE=50Gi netcup-kube install postgres
 ```
 
 ## Available Recipes
 
-- **kube-prometheus-stack**: Grafana + Prometheus + Alertmanager monitoring stack
+- **kube-prometheus-stack**: Grafana + Prometheus + Alertmanager monitoring stack (update and way back: [kube-prometheus-stack/README.md](kube-prometheus-stack/README.md))
 - **redis**: Redis with Prometheus metrics
 - **postgres**: PostgreSQL with Prometheus metrics
 - **argo-cd**: GitOps continuous delivery
@@ -65,7 +62,7 @@ netcup-kube remote --host kube.example.com install kube-prometheus-stack
 
 # With custom options
 STORAGE=20Gi netcup-kube install redis
-PASSWORD=mysecret netcup-kube install kube-prometheus-stack
+netcup-kube install kube-prometheus-stack --namespace my-monitoring
 ```
 
 ## Recipe Structure
