@@ -74,6 +74,7 @@ Commands
   - HTTP-01 explicit hosts (can span multiple base domains): `sudo ./bin/netcup-kube dns --type edge-http --domains "abc.com,abc.org"`
   - Optional dashboard host in HTTP-01 mode: `sudo ./bin/netcup-kube dns --type edge-http --domains "abc.com,abc.org" --dash-host "kube.abc.com"`
   - Safety: this overwrites `/etc/caddy/Caddyfile` and restarts Caddy (requires TTY confirmation or `CONFIRM=true`)
+  - Add hosts to an HTTP-01 setup: `sudo ./bin/netcup-kube dns --type edge-http --add-domains "new.example.com"`. This changes only the host list of the first site and reloads Caddy (same confirmation).
 
 Cluster target inspection
 - `netcup-kube target inspect [--env-file <file>] [--kubeconfig <file>] [--context <name>] [-o|--output text|json] [--check]` prints the cluster target that netcup-kube resolves and its `sha256:` fingerprint.
@@ -124,7 +125,7 @@ Serve a recipe host through Caddy
   ./bin/netcup-kube remote --config ~/.config/netcup-kube/b/b.env run -- dns --type edge-http --add-domains cd.example.com
   ```
 - `remote install` runs the recipe on the server. If that server has `/etc/caddy/Caddyfile` and the recipe gets no explicit env file there, the recipe prints a `sudo ... dns` command. Run that command on the server.
-- The `dns` command rewrites the whole Caddyfile. Settings that are not passed to it, such as the dashboard sign-in, the ACME address and sites added by hand, are lost. Save `/etc/caddy/Caddyfile` first.
+- The printed `dns` command changes only the host list of the first site in the Caddyfile and reloads Caddy. Update the checkout on the server first. An older checkout rewrites the whole file: [docs/cli-contract.md](docs/cli-contract.md#netcup-kube-dns).
 - No step is needed when a wildcard certificate already covers the host. The command refuses in that mode.
 - Without a TTY, write `CONFIRM=true` to a file and pass it after `run`: `remote --config <deployment.env> run --no-tty --env-file <file> -- dns ...`. `--config` selects the server. `run --env-file` uploads settings for the command. A local `CONFIRM=true` does not reach the server.
 

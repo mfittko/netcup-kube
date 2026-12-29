@@ -378,7 +378,7 @@ cmd_dns() {
 
   local type="wildcard"
   local domains=""
-  local add_domains=""
+  local add_domains # unset without --add-domains
   local plan_hosts=""
   local base_domain_arg=""
   local dash_host_arg=""
@@ -402,14 +402,16 @@ Configure edge TLS via Caddy using either:
 Options:
   --type <wildcard|edge-http>   Certificate mode (default: wildcard)
   --domains "<a,b,c>"           Required when --type edge-http (comma-separated hostnames; '|' also accepted)
-  --add-domains "<a,b,c>"       Append to existing domains (only for --type edge-http)
+  --add-domains "<a,b,c>"       Add names to the host list of the first site and reload Caddy (only for --type edge-http;
+                                '|' also accepted; not with --domains, --base-domain or --dash-host)
   --base-domain <domain>        Base domain (required for wildcard; optional for edge-http)
   --dash-host <host>            Dashboard host (optional; for edge-http default is first host)
   --show                       Print the currently configured domains from /etc/caddy/Caddyfile and exit
   --format <human|csv>          Output format for --show (default: human)
 
 Notes:
-  - This overwrites /etc/caddy/Caddyfile and restarts Caddy.
+  - This overwrites /etc/caddy/Caddyfile and restarts Caddy. --add-domains changes only the host list, keeps the
+    previous file as Caddyfile.bak and reloads Caddy.
   - wildcard requires Netcup DNS API credentials (NETCUP_CUSTOMER_NUMBER / NETCUP_DNS_API_KEY / NETCUP_DNS_API_PASSWORD).
   - Use CONFIRM=true for non-interactive runs.
 EOF
@@ -522,62 +524,13 @@ EOF
     return 0
   fi
 
-  # Handle --add-domains: fetch current and append
-  if [[ -n "${add_domains}" ]]; then
+  # An empty value refuses too. Else it would start a rewrite of the whole file.
+  if [[ -n "${add_domains+set}" ]]; then
     [[ "${type}" == "edge-http" ]] || die "--add-domains is only supported with --type edge-http"
     [[ -z "${domains}" ]] || die "Cannot use both --domains and --add-domains (use one or the other)"
-
-    if [[ ! -f "/etc/caddy/Caddyfile" ]]; then
-      die "Cannot --add-domains: Caddyfile not found at /etc/caddy/Caddyfile (run 'dns --type edge-http --domains' first)"
-    fi
-
-    local site_label
-    site_label="$(parse_caddyfile_site_label)"
-    [[ -n "${site_label}" ]] || die "Could not parse existing domains from Caddyfile"
-
-    local is_wildcard="false"
-    if grep -q "dns netcup" /etc/caddy/Caddyfile 2> /dev/null; then
-      is_wildcard="true"
-    fi
-    [[ "${is_wildcard}" != "true" ]] || die "Caddy is currently in wildcard DNS-01 mode; --add-domains requires edge-http mode"
-
-    # Parse existing domains (convert "a, b, c" to "a,b,c")
-    local current_csv
-    current_csv="$(sed -e 's/[[:space:]]*,[[:space:]]*/,/g' -e 's/[[:space:]]\+//g' <<< "${site_label}")"
-
-    # Normalize add_domains (allow comma or pipe separator)
-    local new_csv
-    new_csv="$(sed -e 's/[[:space:]]*[,|][[:space:]]*/,/g' -e 's/[[:space:]]\+//g' <<< "${add_domains}")"
-
-    # Merge: current + new (deduplicate via simple bash array)
-    local -a all_domains=()
-    local -A seen=()
-    local d
-    IFS=',' read -ra existing_arr <<< "${current_csv}"
-    for d in "${existing_arr[@]}"; do
-      [[ -z "$d" ]] && continue
-      if [[ -z "${seen[$d]:-}" ]]; then
-        all_domains+=("$d")
-        seen[$d]=1
-      fi
-    done
-    IFS=',' read -ra new_arr <<< "${new_csv}"
-    for d in "${new_arr[@]}"; do
-      [[ -z "$d" ]] && continue
-      if [[ -z "${seen[$d]:-}" ]]; then
-        all_domains+=("$d")
-        seen[$d]=1
-      fi
-    done
-
-    domains="$(
-      IFS=','
-      echo "${all_domains[*]}"
-    )"
-    [[ -n "${domains}" ]] || die "No domains after merge (current: ${current_csv}, adding: ${new_csv})"
-
-    log "Adding domain(s): ${new_csv}"
-    log "Full domain list: ${domains}"
+    [[ -z "${base_domain_arg}${dash_host_arg}" ]] || die "--add-domains changes only the host list and does not accept --base-domain or --dash-host"
+    caddy_add_domains "${add_domains}"
+    return 0
   fi
 
   EDGE_PROXY="caddy"

@@ -99,7 +99,7 @@ Notes:
   - Prometheus: When enabled, configures ServiceMonitor (if Prometheus Operator is available) and service annotations.
   - --host and --admin-host do not change Caddy. The recipe prints one command to run next for all names:
     netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <a,b,c>
-    The dns command rewrites the whole Caddyfile. Save the file first.
+    The dns command changes only the host list of Caddy. Read the printed notes first.
 EOF
 }
 
@@ -377,11 +377,9 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   exit 0
 fi
 
-dns_label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
-dns_name="${dns_label}(\\.${dns_label})*"
 host_list_form="a comma-separated list of lowercase DNS names without a port, for example a.example.com,b.example.com"
-[[ -z "${HOSTNAME_MAIN}" ]] || require_form --host "${HOSTNAME_MAIN}" "^${dns_name}(,${dns_name})*\$" "${host_list_form}"
-[[ -z "${HOSTNAME_ADMIN}" ]] || require_form --admin-host "${HOSTNAME_ADMIN}" "^${dns_name}(,${dns_name})*\$" "${host_list_form}"
+[[ -z "${HOSTNAME_MAIN}" ]] || require_form --host "${HOSTNAME_MAIN}" "^${DNS_NAME_RE}(,${DNS_NAME_RE})*\$" "${host_list_form}"
+[[ -z "${HOSTNAME_ADMIN}" ]] || require_form --admin-host "${HOSTNAME_ADMIN}" "^${DNS_NAME_RE}(,${DNS_NAME_RE})*\$" "${host_list_form}"
 
 log "Installing llm-proxy into namespace: ${NAMESPACE}"
 
