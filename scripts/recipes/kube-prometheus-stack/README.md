@@ -19,7 +19,7 @@ The `kubectl` and `helm` commands in this README use the current context of your
 
 `--password` sets the password of a new installation. Without it, the chart generates one. The installer prints the command that shows it.
 
-Grafana keeps the login in its database. To change the password later, do both steps:
+Grafana keeps the login in its database. To change the password later, do all three steps:
 
 1. Change the password in the profile of the user `admin` in Grafana.
 2. Update the Secret, because the dashboard import reads the password there. `read` waits for the new password and does not show it.
@@ -29,6 +29,12 @@ Grafana keeps the login in its database. To change the password later, do both s
    printf 'data:\n  admin-password: %s\n' "$(printf '%s' "$GRAFANA_PASSWORD" | base64 | tr -d '\n')" |
      kubectl -n monitoring patch secret kube-prometheus-stack-grafana --patch-file /dev/stdin
    unset GRAFANA_PASSWORD
+   ```
+
+3. Restart Grafana, because its sidecars read the password only at their start.
+
+   ```bash
+   kubectl -n monitoring rollout restart deployment kube-prometheus-stack-grafana
    ```
 
 ## Update

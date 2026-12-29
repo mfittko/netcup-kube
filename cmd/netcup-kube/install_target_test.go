@@ -767,7 +767,8 @@ func TestKubePrometheusStackUpdate(t *testing.T) {
 	upgrade := "helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack --namespace monitoring --version 96.13.1 --values " +
 		filepath.Join(recipe, "values.yaml") + " --values - --wait --timeout 10m\n"
 	const unreadable = "Could not read a usable state of the Helm release"
-	const existing = "First change the password in Grafana, then update the Secret kube-prometheus-stack-grafana."
+	const control = "--password must not contain control characters."
+	const existing = "To keep the existing password, rerun without --password. To change it, first change the password in Grafana, then update the Secret kube-prometheus-stack-grafana."
 	deployed := release("80.6.0", "deployed")
 	for _, tc := range []struct {
 		name, release, secret, fail string
@@ -778,7 +779,7 @@ func TestKubePrometheusStackUpdate(t *testing.T) {
 	}{
 		{name: "no release", release: "[]"},
 		{name: "equal version", release: release("96.13.1", "deployed")},
-		{name: "older version", release: deployed},
+		{name: "older version", release: deployed, secret: "secret/kube-prometheus-stack-grafana"},
 		{name: "failed release", release: release("80.6.0", "failed")},
 		{name: "newer version", release: release("100.0.0", "deployed"), want: "The installed chart 100.0.0 is newer than the chart 96.13.1", calls: list},
 		{name: "newer failed release", release: release("96.13.2", "failed"), want: "The installed chart 96.13.2 is newer", calls: list},
@@ -800,7 +801,8 @@ func TestKubePrometheusStackUpdate(t *testing.T) {
 		{name: "password of digits", release: "[]", args: []string{"--password", "0123456"}, values: "grafana: {adminPassword: '0123456'}"},
 		{name: "password with a comma, an equals sign and quotes", release: "[]", args: []string{"--password", `a,b=c'd"e`}, values: `grafana: {adminPassword: 'a,b=c''d"e'}`},
 		{name: "password with other special characters", release: "[]", args: []string{dash}, values: `grafana: {adminPassword: '-Aa1\&$x: #{}'}`},
-		{name: "password with a newline", release: "[]", args: []string{"--password", "s3cret\nx"}, want: "--password must not contain newlines"},
+		{name: "password with a newline", release: "[]", args: []string{"--password", "s3cret\nx"}, want: control},
+		{name: "password with a carriage return", release: "[]", args: []string{"--password", "s3cret\rx"}, want: control},
 		{name: "password with a Secret", release: deployed, secret: "secret/kube-prometheus-stack-grafana", args: []string{"--password", "s3cret"}, want: existing, calls: list + secret},
 		{name: "password with an unreadable Secret", release: "[]", fail: "kubectl get secret", args: []string{"--password", "s3cret"}, want: "Could not read the cluster state. Nothing was changed.", calls: list + secret},
 	} {
@@ -828,7 +830,7 @@ func TestKubePrometheusStackUpdate(t *testing.T) {
 					if strings.Contains(calls, "helm upgrade") {
 						t.Errorf("the chart was touched: %s", calls)
 					}
-					if before := tc.calls != "" || strings.Contains(tc.name, "newline"); before && calls != tc.calls {
+					if before := tc.calls != "" || tc.want == control; before && calls != tc.calls {
 						t.Errorf("calls %q, want %q", calls, tc.calls)
 					}
 					return

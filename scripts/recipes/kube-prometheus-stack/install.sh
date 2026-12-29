@@ -96,7 +96,7 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   exit 0
 fi
 
-[[ "${PASSWORD}" != *$'\n'* ]] || die "--password must not contain newlines."
+[[ "${PASSWORD}" != *[[:cntrl:]]* ]] || die "--password must not contain control characters."
 
 log "Installing kube-prometheus-stack into namespace: ${NAMESPACE}"
 
@@ -122,7 +122,7 @@ grafana_values=""
 if [[ -n "${PASSWORD}" ]]; then
   secret="$(read_object get secret kube-prometheus-stack-grafana -n "${NAMESPACE}" -o name)"
   [[ -z "${secret}" ]] ||
-    die "--password works only for a new installation, because Grafana keeps the login in its database. Nothing was changed. First change the password in Grafana, then update the Secret kube-prometheus-stack-grafana. The commands are in ${SCRIPT_DIR}/README.md."
+    die "--password works only for a new installation, because Grafana keeps the login in its database. Nothing was changed. To keep the existing password, rerun without --password. To change it, first change the password in Grafana, then update the Secret kube-prometheus-stack-grafana. The commands are in ${SCRIPT_DIR}/README.md."
   # Single-quoted YAML scalar with doubled quotes. Bash 3.2 would keep the backslashes of \'\' in the replacement.
   quote="'"
   grafana_values="grafana: {adminPassword: '${PASSWORD//${quote}/${quote}${quote}}'}"

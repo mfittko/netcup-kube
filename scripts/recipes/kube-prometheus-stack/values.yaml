@@ -7,8 +7,9 @@ grafana:
   persistence:
     enabled: true
     size: 10Gi
-  # Stop the old pod first, because both pods would use the same SQLite file. "Recreate" fails on a
-  # release that Helm 4 installed, because the field rollingUpdate stays.
+  # Tell the old pod to stop before the new one starts, because both use the same SQLite file. A short
+  # overlap while the old pod terminates stays possible. "Recreate" fails on a release that Helm 4
+  # installed, because the field rollingUpdate stays.
   deploymentStrategy:
     type: RollingUpdate
     rollingUpdate:
