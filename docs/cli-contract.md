@@ -191,7 +191,7 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 - The variables of "Ambient isolation" below are removed from the recipe environment, also when the env file sets them. This includes `EDGE_*` and `CADDY_*`, with and without `--env-file`. `KUBERC` is controlled as described under "Kubectl calls".
 - The exit code of the recipe is kept. A recipe that a signal ends gives 128 plus the signal number.
 - A recipe script that is started directly uses `KUBECONFIG`, else `/etc/rancher/k3s/k3s.yaml`, for `kubectl` and `helm`. It ignores `HELM_KUBE*` and `HELM_NAMESPACE`.
-- `install` and the recipe scripts never change Caddy, on a client and on the server. `--host`, `--admin-host` of `llm-proxy` and a host from the recipe environment, for example `OPENCLAW_HOST`, only configure the workload. They are accepted with and without `--env-file`.
+- `install` and the recipe scripts never change Caddy, on a client and on the server. `--host`, `--admin-host` of `g-way` and a host from the recipe environment, for example `OPENCLAW_HOST`, only configure the workload. They are accepted with and without `--env-file`.
 - For each host, the recipe prints one command for the operator to run. `<bin>` is the running `netcup-kube`. For a script that is started directly, it is `NETCUP_KUBE_BIN`, else `bin/netcup-kube` of the checkout:
 
   | Case | Printed command |
