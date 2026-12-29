@@ -143,7 +143,7 @@ kubectl port-forward -n platform svc/llm-proxy 8080:8080
 
 Then send the requests to `http://localhost:8080/manage/...` with the management token.
 
-Grafana shows the metrics after a login when `kube-prometheus-stack` is installed and the recipe runs with `--enable-metrics`.
+Grafana shows the metrics after a login when `kube-prometheus-stack` was installed before the recipe runs with `--enable-metrics`.
 
 ## Change a name
 
@@ -214,7 +214,7 @@ This recipe can also use cluster-scoped dependencies installed via other recipes
   - Redis-backed HTTP cache (`env.HTTP_CACHE_BACKEND=redis`)
 - **Prometheus**: If `kube-prometheus-stack` is installed and `LLM_PROXY_ENABLE_METRICS=true`, the recipe enables:
 
-  - Prometheus metrics at `/metrics/prometheus`
+  - Prometheus metrics at `/metrics/prometheus` on the service inside the cluster
   - ServiceMonitor for automatic scraping (when Prometheus Operator is available)
   - Service annotations for vanilla Prometheus scraping
 
