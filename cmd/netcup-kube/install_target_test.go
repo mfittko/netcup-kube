@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -551,7 +552,7 @@ func TestRecipesLeaveEdgeAlone(t *testing.T) {
 			[]string{"kubectl port-forward reported no local port in time: fixture waits for the pod", warning}},
 		{"kube-prometheus-stack", "--host grafana.example.com", []string{"FORWARD=ends"}, []string{"grafana.example.com"}, 0, health,
 			[]string{"kubectl port-forward ended: Forwarding from", warning}},
-		{"llm-proxy", "--db-driver sqlite --host llm.example.com --admin-host admin.example.com", nil, []string{"llm.example.com", "admin.example.com"}, 0, "", nil},
+		{"llm-proxy", "--db-driver sqlite --host llm.example.com --admin-host admin.example.com", nil, []string{`llm.example.com\,admin.example.com`}, 0, "", nil},
 		{"llm-proxy", "--db-driver sqlite --admin-host=admin.example.com", []string{"DRY_RUN=true"}, []string{"admin.example.com"}, 0, "", nil},
 		{"llm-proxy", "--db-driver sqlite", nil, nil, 0, "", nil},
 		{"probe", "--host cd.example.com", []string{"PROBE=exit 7"}, nil, 7, "", nil},
@@ -618,6 +619,96 @@ func TestRecipesLeaveEdgeAlone(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 	f.assertClean(t)
+}
+
+func TestLLMProxyHostLists(t *testing.T) {
+	f, _ := newEdgeFixture(t)
+	bin := filepath.Join(filepath.Dir(f.cwd), "bin")
+	writeFile(t, filepath.Join(bin, "kubectl"), stubTool+secretStub, 0755)
+	writeFile(t, filepath.Join(bin, "helm"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$CALLS.helm\"\n", 0755)
+	recipe := filepath.Join(f.cwd, "scripts", "recipes", "llm-proxy")
+	run := func(t *testing.T, env []string, args ...string) (string, error) {
+		t.Helper()
+		for _, path := range []string{f.calls, f.calls + ".helm"} {
+			if err := os.RemoveAll(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command(filepath.Join(recipe, "install.sh"), append([]string{"--db-driver", "sqlite"}, args...)...)
+		cmd.Dir, cmd.Env = f.cwd, append(append(f.env, "KUBECONFIG="+f.bKubeconfig, "NETCUP_KUBE_BIN="+os.Args[0], "NETCUP_KUBE_TEST_RUN_MAIN=1"), env...)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	base := []string{"upgrade", "--install", "llm-proxy", "oci://ghcr.io/mfittko/charts/llm-proxy", "--namespace", "platform",
+		"--values", filepath.Join(recipe, "values.yaml"), "--wait", "--timeout", "5m",
+		"--set", "image.pullPolicy=Always", "--set", "podSecurityContext.runAsUser=100", "--set", "podSecurityContext.runAsGroup=101",
+		"--set", "secrets.create=false",
+		"--set", "secrets.managementToken.existingSecret.name=llm-proxy-secrets", "--set", "secrets.managementToken.existingSecret.key=MANAGEMENT_TOKEN",
+		"--set", "secrets.encryptionKey.required=true",
+		"--set", "secrets.encryptionKey.existingSecret.name=llm-proxy-secrets", "--set", "secrets.encryptionKey.existingSecret.key=ENCRYPTION_KEY",
+		"--set-string", "env.REQUIRE_ENCRYPTION_KEY=true", "--set-string", "env.LLM_PROXY_EVENT_BUS=in-memory", "--set", "admin.enabled=true"}
+	entry := func(key, host string) []string {
+		return []string{"--set-string", key + ".host=" + host, "--set-string", key + ".paths[0].path=/", "--set-string", key + ".paths[0].pathType=Prefix"}
+	}
+	one := slices.Concat([]string{"--set", "ingress.enabled=true"}, entry("ingress.hosts[0]", "a.example.com"),
+		[]string{"--set", "admin.ingress.enabled=true"}, entry("admin.ingress.hosts[0]", "c.example.com"))
+	list := slices.Concat([]string{"--set", "ingress.enabled=true"}, entry("ingress.hosts[0]", "a.example.com"), entry("ingress.hosts[1]", "b.example.com"),
+		[]string{"--set", "admin.ingress.enabled=true"}, entry("admin.ingress.hosts[0]", "c.example.com"), entry("admin.ingress.hosts[1]", "d.example.com"))
+	const all = "a.example.com,b.example.com,c.example.com,d.example.com"
+	for _, tc := range []struct {
+		name      string
+		env, args []string
+		ingress   []string
+		domains   string // of the one printed Caddy command, "" for no command
+	}{
+		{"lists", nil, []string{"--host", "a.example.com,b.example.com", "--admin-host=c.example.com,d.example.com"}, list, all},
+		{"lists from the environment", []string{"LLM_PROXY_HOST=a.example.com,b.example.com", "LLM_PROXY_ADMIN_HOST=c.example.com,d.example.com"}, nil, list, all},
+		{"one name", nil, []string{"--host", "a.example.com", "--admin-host", "c.example.com"}, one, "a.example.com,c.example.com"},
+		{"empty", nil, []string{"--host", "", "--admin-host="}, nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := run(t, tc.env, tc.args...)
+			if err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			if got, want := readFile(t, f.calls+".helm"), strings.Join(slices.Concat(base, tc.ingress), "\n")+"\n"; got != want {
+				t.Errorf("helm arguments:\n%s\nwant:\n%s", got, want)
+			}
+			commands := edgeCommands(out)
+			if tc.domains == "" && len(commands) == 0 {
+				return
+			}
+			if len(commands) != 1 {
+				t.Fatalf("commands %q", commands)
+			}
+			// A shell splits the printed command into these arguments.
+			command := strings.Replace(commands[0], "<deployment.env>", "b.env", 1)
+			argv, err := exec.Command("bash", "-c", "printf '%s\\n' "+command).Output()
+			want := strings.Join([]string{os.Args[0], "remote", "--config", "b.env", "run", "--", "dns", "--type", "edge-http", "--add-domains", tc.domains}, "\n") + "\n"
+			if err != nil || string(argv) != want {
+				t.Errorf("%v: command %q gives %q, want %q", err, command, argv, want)
+			}
+		})
+	}
+	for _, value := range []string{"a.example.com,", ",a.example.com", "a.example.com,,b.example.com", ",", "a.example.com:443", "a.example.com, b.example.com", " ",
+		"*.example.com", "A.example.com", "a..example.com", "-a.example.com", "a.example.com\nb.example.com", "a.example.com\n"} {
+		for _, dryRun := range []string{"false", "true"} {
+			for _, tc := range []struct {
+				option    string
+				env, args []string
+			}{{"--host", nil, []string{"--host", value}}, {"--admin-host", []string{"LLM_PROXY_ADMIN_HOST=" + value}, nil}} {
+				t.Run(fmt.Sprintf("refuses %s %q, dry run %s", tc.option, value, dryRun), func(t *testing.T) {
+					out, err := run(t, append(tc.env, "DRY_RUN="+dryRun), tc.args...)
+					if err == nil || !strings.Contains(out, tc.option+" must be a comma-separated list of lowercase DNS names") {
+						t.Errorf("%v: %s", err, out)
+					}
+					if calls := readFile(t, f.calls) + readFile(t, f.calls+".helm"); calls != "" {
+						t.Errorf("the recipe called %q", calls)
+					}
+				})
+			}
+		}
+	}
 }
 
 // A help request runs the recipe without a selected target, so it must find no cluster. The bare

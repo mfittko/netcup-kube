@@ -46,8 +46,9 @@ Options:
   --enable-metrics           Enable Prometheus metrics endpoint and ServiceMonitor (default: false).
   --enable-dispatcher        Enable the llm-proxy dispatcher workload (file backend) (default: false).
   --enable-redis-dashboard   Enable the chart's Redis metrics Grafana dashboard ConfigMap (default: false).
-  --host <hostname>          Enable Ingress for llm-proxy and set the primary hostname.
-  --admin-host <hostname>    Enable Ingress for llm-proxy admin UI and set the admin hostname.
+  --host <a,b,c>             Enable Ingress for llm-proxy and serve it at each of these names (lowercase, without a port).
+  --admin-host <a,b,c>       Enable Ingress for llm-proxy admin UI and serve it at each of these names.
+                             To change a name, first pass the new and the old name. See the recipe README.
   --uninstall                Uninstall llm-proxy (Helm release in the namespace).
   -h, --help                 Show this help.
 
@@ -95,8 +96,8 @@ Notes:
   - Redis (dedicated): installing dedicated Redis with AUTH disabled is insecure and must be explicitly enabled with
     --enable-redis (preferred) or --allow-insecure-redis-no-auth / LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH=true.
   - Prometheus: When enabled, configures ServiceMonitor (if Prometheus Operator is available) and service annotations.
-  - --host and --admin-host do not change Caddy. The recipe prints the command to run next for each host:
-    netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <hostname>
+  - --host and --admin-host do not change Caddy. The recipe prints one command to run next for all names:
+    netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <a,b,c>
     The dns command rewrites the whole Caddyfile. Save the file first.
 EOF
 }
@@ -374,6 +375,12 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   run helm uninstall "${RELEASE}-redis-cache" --namespace "${NAMESPACE}" || true
   exit 0
 fi
+
+dns_label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+dns_name="${dns_label}(\\.${dns_label})*"
+host_list_form="a comma-separated list of lowercase DNS names without a port, for example a.example.com,b.example.com"
+[[ -z "${HOSTNAME_MAIN}" ]] || require_form --host "${HOSTNAME_MAIN}" "^${dns_name}(,${dns_name})*\$" "${host_list_form}"
+[[ -z "${HOSTNAME_ADMIN}" ]] || require_form --admin-host "${HOSTNAME_ADMIN}" "^${dns_name}(,${dns_name})*\$" "${host_list_form}"
 
 log "Installing llm-proxy into namespace: ${NAMESPACE}"
 
@@ -775,23 +782,22 @@ if [[ -n "${MEMORY_LIMIT}" ]]; then
   HELM_ARGS+=(--set-string "resources.limits.memory=${MEMORY_LIMIT}")
 fi
 
-if [[ -n "${HOSTNAME_MAIN}" ]]; then
-  HELM_ARGS+=(
-    --set "ingress.enabled=true"
-    --set-string "ingress.hosts[0].host=${HOSTNAME_MAIN}"
-    --set-string "ingress.hosts[0].paths[0].path=/"
-    --set-string "ingress.hosts[0].paths[0].pathType=Prefix"
-  )
-fi
-
-if [[ -n "${HOSTNAME_ADMIN}" ]]; then
-  HELM_ARGS+=(
-    --set "admin.ingress.enabled=true"
-    --set-string "admin.ingress.hosts[0].host=${HOSTNAME_ADMIN}"
-    --set-string "admin.ingress.hosts[0].paths[0].path=/"
-    --set-string "admin.ingress.hosts[0].paths[0].pathType=Prefix"
-  )
-fi
+# add_ingress_hosts <chart key> <comma-separated names>
+add_ingress_hosts() {
+  [[ -n "$2" ]] || return 0
+  local i names
+  IFS=, read -ra names <<< "$2"
+  HELM_ARGS+=(--set "$1.enabled=true")
+  for i in "${!names[@]}"; do
+    HELM_ARGS+=(
+      --set-string "$1.hosts[${i}].host=${names[i]}"
+      --set-string "$1.hosts[${i}].paths[0].path=/"
+      --set-string "$1.hosts[${i}].paths[0].pathType=Prefix"
+    )
+  done
+}
+add_ingress_hosts ingress "${HOSTNAME_MAIN}"
+add_ingress_hosts admin.ingress "${HOSTNAME_ADMIN}"
 
 log "Installing/Upgrading llm-proxy via Helm"
 run helm "${HELM_ARGS[@]}"
@@ -813,8 +819,7 @@ fi
 
 echo
 log "llm-proxy installed successfully."
-recipe_maybe_add_edge_http_domain "${HOSTNAME_MAIN}"
-recipe_maybe_add_edge_http_domain "${HOSTNAME_ADMIN}"
+recipe_maybe_add_edge_http_domain "${HOSTNAME_MAIN}${HOSTNAME_MAIN:+${HOSTNAME_ADMIN:+,}}${HOSTNAME_ADMIN}"
 echo
 echo "Inspect resources:"
 echo "  kubectl get all -n ${NAMESPACE} -l app.kubernetes.io/instance=${RELEASE}"

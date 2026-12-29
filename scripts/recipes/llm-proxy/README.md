@@ -66,7 +66,10 @@ netcup-kube install g-way \
   --admin-host llm-proxy-admin.mfittko.com
 ```
 
-The recipe does not change Caddy for `--host` and `--admin-host`. For each host, it prints the command to run next.
+`--host` and `--admin-host` (or `LLM_PROXY_HOST` and `LLM_PROXY_ADMIN_HOST`) accept a comma-separated list of lowercase DNS names without ports or spaces. Every name of a list serves the same service. An empty value creates no Ingress.
+
+The recipe does not change Caddy for `--host` and `--admin-host`. It prints one command to run next, with all names of the run.
+To replace a name, see [Change a name](#change-a-name).
 
 Use an external Postgres:
 
@@ -127,6 +130,23 @@ CONFIRM=true \
 LLM_PROXY_ENABLE_METRICS=false \
 netcup-kube install g-way
 ```
+
+## Change a name
+
+The old name keeps working while the clients move. Each run sets the complete list of names. Pass the other options of your installation in both runs too.
+
+1. Create the DNS record of the new name.
+2. Run the recipe with the new and the old name:
+
+   ```bash
+   netcup-kube install g-way \
+     --host g-way.example.com,llm-proxy.example.com \
+     --admin-host g-way-admin.example.com,llm-proxy-admin.example.com
+   ```
+
+3. Add the new name to Caddy: read the notes that the recipe prints, then run the printed command. Until then, the new name fails in the TLS handshake.
+4. Move the clients to the new name.
+5. Run the recipe with the new name only. The old name stays in the host list of Caddy. To remove it, edit `/etc/caddy/Caddyfile` on the server by hand and reload Caddy.
 
 ## Resource sizing (persistent + configurable)
 
