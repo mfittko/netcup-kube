@@ -39,7 +39,7 @@ Available recipes:
   redisinsight             Install RedisInsight (Redis GUI)
   kube-prometheus-stack    Install Grafana + Prometheus + Alertmanager
   dashboard                Install Kubernetes Dashboard (official web UI)
-  llm-proxy                Install llm-proxy (Helm chart; Secret-backed config)
+  g-way                    Install g-way (Helm chart; Secret-backed config; alias: llm-proxy)
   market-signals           Install or update a copy of Market Signals (Tailscale access)
   metoro                   Install Metoro eBPF monitoring + OTLP collector
   openclaw                 Install OpenClaw with kernel-level network monitoring
@@ -71,6 +71,9 @@ Examples:
 		}
 
 		recipe, recipeArgs := args[0], args[1:]
+		if recipe == "g-way" {
+			recipe = "llm-proxy" // g-way continues llm-proxy; the folder keeps the old name.
+		}
 
 		// Find project root
 		projectRoot, err := findProjectRoot()

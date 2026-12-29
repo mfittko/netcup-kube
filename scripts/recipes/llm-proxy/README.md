@@ -1,6 +1,7 @@
-# llm-proxy recipe
+# g-way recipe
 
-Installs `llm-proxy` using the official OCI Helm chart from GitHub Container Registry (ghcr.io).
+Installs `g-way` (formerly `llm-proxy`) using the official OCI Helm chart from GitHub Container Registry (ghcr.io).
+`netcup-kube install llm-proxy` is an alias. The release, the Secret and the `LLM_PROXY_*` variables keep the old name.
 
 ## Quick start
 
@@ -32,7 +33,7 @@ EOF
 Install using the pre-created Secret:
 
 ```bash
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 If you prefer the recipe to manage the Secret, use `--create-secret`.
@@ -44,7 +45,7 @@ are validated and the Secret is never written. Supplied credentials require
 `--create-secret`.
 
 ```bash
-netcup-kube install llm-proxy --create-secret
+netcup-kube install g-way --create-secret
 ```
 
 The CLI uses its running executable for Secret reconciliation. Before invoking
@@ -58,7 +59,7 @@ Secret, reports intent, and performs no Secret writes or credential generation.
 This recipe does not create DNS records. If you want an Ingress, pass hostnames at install time:
 
 ```bash
-netcup-kube install llm-proxy \
+netcup-kube install g-way \
   --namespace platform \
   --release llm-proxy \
   --host llm-proxy.mfittko.com \
@@ -72,7 +73,7 @@ Use an external Postgres:
 ```bash
 CONFIRM=true \
 LLM_PROXY_DATABASE_URL="postgres://user:pass@host:5432/db?sslmode=require" \
-netcup-kube install llm-proxy --create-secret
+netcup-kube install g-way --create-secret
 
 ```
 
@@ -85,7 +86,7 @@ This recipe pulls from `public.ecr.aws/bitnami/mysql` instead and sets `global.s
 ```bash
 CONFIRM=true \
 LLM_PROXY_CREATE_SECRET=true \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 To force upgrading the dedicated MySQL release:
@@ -93,7 +94,7 @@ To force upgrading the dedicated MySQL release:
 ```bash
 CONFIRM=true \
 LLM_PROXY_FORCE_MYSQL_UPGRADE=true \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 Platform Postgres auto-detection (Bitnami `svc/postgres-postgresql`, only with `--db-driver postgres`):
@@ -108,7 +109,7 @@ Enable Prometheus metrics with kube-prometheus-stack:
 ```bash
 CONFIRM=true \
 LLM_PROXY_ENABLE_METRICS=true \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 Enable the Redis metrics Grafana dashboard (chart-provided):
@@ -116,7 +117,7 @@ Enable the Redis metrics Grafana dashboard (chart-provided):
 ```bash
 CONFIRM=true \
 LLM_PROXY_ENABLE_REDIS_DASHBOARD=true \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 Disable metrics (if you don’t want Prometheus scraping):
@@ -124,7 +125,7 @@ Disable metrics (if you don’t want Prometheus scraping):
 ```bash
 CONFIRM=true \
 LLM_PROXY_ENABLE_METRICS=false \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 ## Resource sizing (persistent + configurable)
@@ -143,7 +144,7 @@ LLM_PROXY_CPU_REQUEST=100m \
 LLM_PROXY_CPU_LIMIT=1000m \
 LLM_PROXY_MEMORY_REQUEST=128Mi \
 LLM_PROXY_MEMORY_LIMIT=512Mi \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 ## Dependencies
@@ -192,7 +193,7 @@ Control platform auto-usage:
 LLM_PROXY_USE_PLATFORM_POSTGRES=false \
 LLM_PROXY_USE_PLATFORM_REDIS=false \
 LLM_PROXY_ENABLE_METRICS=false \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 ## Chart source
@@ -208,7 +209,7 @@ You can override the chart version:
 ```bash
 CONFIRM=true \
 LLM_PROXY_CHART_VERSION="0.1.0" \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 ### Testing a specific llm-proxy branch (e.g. a PR)
@@ -220,7 +221,7 @@ For development/testing, you can use a local chart directory or clone from a spe
 CONFIRM=true \
 LLM_PROXY_USE_OCI=false \
 LLM_PROXY_GIT_REF="feature/new-feature" \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 ```bash
@@ -228,5 +229,5 @@ netcup-kube install llm-proxy
 CONFIRM=true \
 LLM_PROXY_USE_OCI=false \
 LLM_PROXY_CHART_DIR="$HOME/src/llm-proxy/deploy/helm/llm-proxy" \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
