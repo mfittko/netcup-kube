@@ -47,6 +47,7 @@ Options:
   --enable-dispatcher        Enable the llm-proxy dispatcher workload (file backend) (default: false).
   --enable-redis-dashboard   Enable the chart's Redis metrics Grafana dashboard ConfigMap (default: false).
   --host <a,b,c>             Enable Ingress for llm-proxy and serve it at each of these names (lowercase, without a port).
+                             Only the paths /v1 and /health are public. Use a port-forward for /manage. See the recipe README.
   --admin-host <a,b,c>       Enable Ingress for llm-proxy admin UI and serve it at each of these names.
                              To change a name, first pass the new and the old name. See the recipe README.
   --uninstall                Uninstall llm-proxy (Helm release in the namespace).
@@ -782,22 +783,26 @@ if [[ -n "${MEMORY_LIMIT}" ]]; then
   HELM_ARGS+=(--set-string "resources.limits.memory=${MEMORY_LIMIT}")
 fi
 
-# add_ingress_hosts <chart key> <comma-separated names>
+# add_ingress_hosts <chart key> <comma-separated names> <path>...
 add_ingress_hosts() {
   [[ -n "$2" ]] || return 0
-  local i names
+  local key="$1" i j names paths
   IFS=, read -ra names <<< "$2"
-  HELM_ARGS+=(--set "$1.enabled=true")
+  paths=("${@:3}")
+  HELM_ARGS+=(--set "${key}.enabled=true")
   for i in "${!names[@]}"; do
-    HELM_ARGS+=(
-      --set-string "$1.hosts[${i}].host=${names[i]}"
-      --set-string "$1.hosts[${i}].paths[0].path=/"
-      --set-string "$1.hosts[${i}].paths[0].pathType=Prefix"
-    )
+    HELM_ARGS+=(--set-string "${key}.hosts[${i}].host=${names[i]}")
+    for j in "${!paths[@]}"; do
+      HELM_ARGS+=(
+        --set-string "${key}.hosts[${i}].paths[${j}].path=${paths[j]}"
+        --set-string "${key}.hosts[${i}].paths[${j}].pathType=Prefix"
+      )
+    done
   done
 }
-add_ingress_hosts ingress "${HOSTNAME_MAIN}"
-add_ingress_hosts admin.ingress "${HOSTNAME_ADMIN}"
+# g-way serves /metrics without a login and /manage on the same port, so its public names get no other path.
+add_ingress_hosts ingress "${HOSTNAME_MAIN}" /v1 /health
+add_ingress_hosts admin.ingress "${HOSTNAME_ADMIN}" /
 
 log "Installing/Upgrading llm-proxy via Helm"
 run helm "${HELM_ARGS[@]}"

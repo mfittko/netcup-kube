@@ -69,7 +69,7 @@ netcup-kube install g-way \
 `--host` and `--admin-host` (or `LLM_PROXY_HOST` and `LLM_PROXY_ADMIN_HOST`) accept a comma-separated list of lowercase DNS names without ports or spaces. Every name of a list serves the same service. An empty value creates no Ingress.
 
 The recipe does not change Caddy for `--host` and `--admin-host`. It prints one command to run next, with all names of the run.
-To replace a name, see [Change a name](#change-a-name).
+To replace a name, see [Change a name](#change-a-name). For the paths that a name serves, see [Public paths](#public-paths).
 
 Use an external Postgres:
 
@@ -130,6 +130,20 @@ CONFIRM=true \
 LLM_PROXY_ENABLE_METRICS=false \
 netcup-kube install g-way
 ```
+
+## Public paths
+
+Each `--host` name serves only the paths `/v1` and `/health`. Other paths, such as `/manage`, `/metrics`, `/ready` and `/live`, answer 404 there. Each `--admin-host` name serves the admin page at `/`. The admin page is public and accepts the management token.
+
+To call the management API directly, start a port-forward. With another release name, find the service with `kubectl get svc -n <namespace>`.
+
+```bash
+kubectl port-forward -n platform svc/llm-proxy 8080:8080
+```
+
+Then send the requests to `http://localhost:8080/manage/...` with the management token.
+
+Grafana shows the metrics after a login when `kube-prometheus-stack` is installed and the recipe runs with `--enable-metrics`.
 
 ## Change a name
 
