@@ -212,6 +212,10 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 - Earlier versions added the host to Caddy after a successful `install --host` or `install --admin-host`. Automation that relied on this step still exits with 0, but the host is not served until the explicit command above runs.
 - `remote install` runs the checkout of the server. A server with an older checkout keeps the automatic step until `netcup-kube remote --config <file> git --branch <name> --pull` and `netcup-kube remote --config <file> build` update it.
 
+**Migration: `g-way` publishes only `/v1` and `/health`**
+- Earlier versions published every path of each `--host` name. After the next run of the recipe, `/manage`, `/metrics`, `/ready` and `/live` answer 404 on these names. The `--admin-host` names keep the path `/`.
+- Use a port-forward for `/manage`: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#public-paths).
+
 ---
 
 ### 3. `netcup-kube remote`

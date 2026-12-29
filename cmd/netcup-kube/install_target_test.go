@@ -647,13 +647,17 @@ func TestLLMProxyHostLists(t *testing.T) {
 		"--set", "secrets.encryptionKey.required=true",
 		"--set", "secrets.encryptionKey.existingSecret.name=llm-proxy-secrets", "--set", "secrets.encryptionKey.existingSecret.key=ENCRYPTION_KEY",
 		"--set-string", "env.REQUIRE_ENCRYPTION_KEY=true", "--set-string", "env.LLM_PROXY_EVENT_BUS=in-memory", "--set", "admin.enabled=true"}
-	entry := func(key, host string) []string {
-		return []string{"--set-string", key + ".host=" + host, "--set-string", key + ".paths[0].path=/", "--set-string", key + ".paths[0].pathType=Prefix"}
+	entry := func(key, host string, paths ...string) []string {
+		args := []string{"--set-string", key + ".host=" + host}
+		for i, path := range paths {
+			args = append(args, "--set-string", fmt.Sprintf("%s.paths[%d].path=%s", key, i, path), "--set-string", fmt.Sprintf("%s.paths[%d].pathType=Prefix", key, i))
+		}
+		return args
 	}
-	one := slices.Concat([]string{"--set", "ingress.enabled=true"}, entry("ingress.hosts[0]", "a.example.com"),
-		[]string{"--set", "admin.ingress.enabled=true"}, entry("admin.ingress.hosts[0]", "c.example.com"))
-	list := slices.Concat([]string{"--set", "ingress.enabled=true"}, entry("ingress.hosts[0]", "a.example.com"), entry("ingress.hosts[1]", "b.example.com"),
-		[]string{"--set", "admin.ingress.enabled=true"}, entry("admin.ingress.hosts[0]", "c.example.com"), entry("admin.ingress.hosts[1]", "d.example.com"))
+	one := slices.Concat([]string{"--set", "ingress.enabled=true"}, entry("ingress.hosts[0]", "a.example.com", "/v1", "/health"),
+		[]string{"--set", "admin.ingress.enabled=true"}, entry("admin.ingress.hosts[0]", "c.example.com", "/"))
+	list := slices.Concat([]string{"--set", "ingress.enabled=true"}, entry("ingress.hosts[0]", "a.example.com", "/v1", "/health"), entry("ingress.hosts[1]", "b.example.com", "/v1", "/health"),
+		[]string{"--set", "admin.ingress.enabled=true"}, entry("admin.ingress.hosts[0]", "c.example.com", "/"), entry("admin.ingress.hosts[1]", "d.example.com", "/"))
 	const all = "a.example.com,b.example.com,c.example.com,d.example.com"
 	for _, tc := range []struct {
 		name      string
