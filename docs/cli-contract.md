@@ -447,7 +447,7 @@ netcup-kube dns [options]
   - Accepts only lowercase DNS names without a port. An empty entry refuses
   - Skips comments and the global options. The next line must be a site label on one line with plain host names, for example `a.example.com, b.example.com {`. Any other form refuses and names the line. A file that is a symbolic link refuses too
   - Checks the new file with `caddy validate` and the variables of `/etc/caddy/netcup.env`. If the check fails, the live file is unchanged
-  - Keeps the previous file as `/etc/caddy/Caddyfile.bak` and reloads Caddy. If the reload fails, the previous file is put back. A reload needs a running Caddy
+  - Keeps the previous file as `/etc/caddy/Caddyfile.bak` and reloads Caddy. If the reload fails, the previous file is put back. If the live file changed during the failed reload, both files stay and the error names the backup. A reload needs a running Caddy
   - Changes no file when all names are in the list, and reloads Caddy
   - Ignores `EDGE_UPSTREAM`, `ACME_EMAIL`, `DASH_*`, `CADDY_*` and the other environment settings of the edge proxy
   - With `DRY_RUN=true`, writes nothing in `/etc/caddy`, also with `DRY_RUN_WRITE_FILES=true`, and does not reload Caddy

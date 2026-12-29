@@ -32,7 +32,8 @@ STUB
 cat > "${fixture}/systemctl" << 'STUB'
 #!/usr/bin/env bash
 echo "systemctl $* key=${NETCUP_API_KEY:-}" >> "${STUB_LOG}"
-[[ "${STUB_RELOAD:-}" != fail ]]
+[[ "${STUB_RELOAD:-}" != edit ]] || echo '# concurrent edit' >> /etc/caddy/Caddyfile
+[[ -z "${STUB_RELOAD:-}" ]]
 STUB
 chmod +x /usr/local/bin/caddy "${fixture}/systemctl"
 
@@ -219,6 +220,15 @@ if STUB_RELOAD=fail add --add-domains new.example.com; then exit 1; fi
 grep -q 'The previous Caddyfile is back in place. A reload needs a running Caddy' "${fixture}/output"
 has_content "${content}"
 [[ "$(stat -c '%a %u:%g' "${caddyfile}")" == '640 1234:1235' && "$(cat "${STUB_LOG}")" == "${calls}" ]]
+no_leftover
+
+# A concurrent edit during a failed reload stays. The error names the backup.
+write_caddyfile "${content}"
+if STUB_RELOAD=edit add --add-domains new.example.com,more.example.com; then exit 1; fi
+grep -qF "${caddyfile} changed during the reload and was not restored. Compare it with ${caddyfile}.bak" "${fixture}/output"
+has_content "${want}"$'# concurrent edit\n'
+has_content "${content}" "${caddyfile}.bak"
+[[ "$(cat "${STUB_LOG}")" == "${calls}" ]]
 no_leftover
 
 # The backup replaces a symbolic link. Its target stays.

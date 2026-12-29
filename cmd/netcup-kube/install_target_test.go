@@ -383,16 +383,17 @@ func TestEdgeStepOnlyPrints(t *testing.T) {
 		onServer bool
 		env      []string
 		args     []string // of install, nil to start the helper directly
+		config   string   // in the printed update commands
 		want     string
 	}{
-		{"selected file", false, env, []string{"--env-file", f.bEnv}, remote(executable, quote(f.bEnv))},
-		{"selected file on the server", true, env, []string{"--env-file", f.bEnv}, remote(executable, quote(f.bEnv))},
-		{"selected file, dry run", false, append(env, "DRY_RUN=true"), []string{"--env-file", f.bEnv}, remote(executable, quote(f.bEnv))},
-		{"default file", false, defaults, []string{}, remote(executable, quote(own))},
-		{"default file on the server", true, defaults, []string{}, local},
-		{"no file", false, env, []string{}, remote(executable, "<deployment.env>")},
-		{"no file on the server", true, env, []string{}, local},
-		{"direct", false, f.env, nil, remote(filepath.Join(f.cwd, "scripts")+"/../bin/netcup-kube", "<deployment.env>")},
+		{"selected file", false, env, []string{"--env-file", f.bEnv}, quote(f.bEnv), remote(executable, quote(f.bEnv))},
+		{"selected file on the server", true, env, []string{"--env-file", f.bEnv}, quote(f.bEnv), remote(executable, quote(f.bEnv))},
+		{"selected file, dry run", false, append(env, "DRY_RUN=true"), []string{"--env-file", f.bEnv}, quote(f.bEnv), remote(executable, quote(f.bEnv))},
+		{"default file", false, defaults, []string{}, quote(own), remote(executable, quote(own))},
+		{"default file on the server", true, defaults, []string{}, quote(own), local},
+		{"no file", false, env, []string{}, "<deployment.env>", remote(executable, "<deployment.env>")},
+		{"no file on the server", true, env, []string{}, "<deployment.env>", local},
+		{"direct", false, f.env, nil, "<deployment.env>", remote(filepath.Join(f.cwd, "scripts")+"/../bin/netcup-kube", "<deployment.env>")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := os.RemoveAll(caddyfile); err != nil {
@@ -420,7 +421,8 @@ func TestEdgeStepOnlyPrints(t *testing.T) {
 			if got := edgeCommands(stdout); len(got) != 1 || got[0] != tc.want {
 				t.Errorf("commands %q, want %q", got, tc.want)
 			}
-			for _, text := range []string{"changes only the host list", "Update the checkout on the server first ('remote git --branch main --pull', then 'remote build')", "An older checkout\n    rewrites the whole Caddyfile", "wildcard certificate"} {
+			update := "Update the checkout on the server first ('remote --config " + tc.config + " git --branch main --pull', then 'remote --config " + tc.config + " build')"
+			for _, text := range []string{"changes only the host list", update, "An older checkout\n    rewrites the whole Caddyfile", "wildcard certificate"} {
 				if !strings.Contains(stdout, text) {
 					t.Errorf("stdout lacks %q: %s", text, stdout)
 				}

@@ -377,11 +377,9 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   exit 0
 fi
 
-dns_label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
-dns_name="${dns_label}(\\.${dns_label})*"
 host_list_form="a comma-separated list of lowercase DNS names without a port, for example a.example.com,b.example.com"
-[[ -z "${HOSTNAME_MAIN}" ]] || require_form --host "${HOSTNAME_MAIN}" "^${dns_name}(,${dns_name})*\$" "${host_list_form}"
-[[ -z "${HOSTNAME_ADMIN}" ]] || require_form --admin-host "${HOSTNAME_ADMIN}" "^${dns_name}(,${dns_name})*\$" "${host_list_form}"
+[[ -z "${HOSTNAME_MAIN}" ]] || require_form --host "${HOSTNAME_MAIN}" "^${DNS_NAME_RE}(,${DNS_NAME_RE})*\$" "${host_list_form}"
+[[ -z "${HOSTNAME_ADMIN}" ]] || require_form --admin-host "${HOSTNAME_ADMIN}" "^${DNS_NAME_RE}(,${DNS_NAME_RE})*\$" "${host_list_form}"
 
 log "Installing llm-proxy into namespace: ${NAMESPACE}"
 

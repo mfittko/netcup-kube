@@ -318,10 +318,7 @@ caddy_site_label_line() {
 caddy_add_domains() {
   local file=/etc/caddy/Caddyfile
   local -x LC_ALL=C
-  # The same form as --host of the g-way recipe.
-  local label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
-  local name="${label}(\\.${label})*"
-  [[ "$1" =~ ^${name}([[:blank:]]*[,|][[:blank:]]*${name})*$ ]] ||
+  [[ "$1" =~ ^${DNS_NAME_RE}([[:blank:]]*[,|][[:blank:]]*${DNS_NAME_RE})*$ ]] ||
     die "--add-domains must be a comma-separated list of lowercase DNS names without a port, for example a.example.com,b.example.com"
   [[ -f "${file}" ]] || die "Cannot --add-domains: Caddyfile not found at ${file} (run 'dns --type edge-http --domains' first)"
   # The new file would replace the link.
@@ -335,7 +332,7 @@ caddy_add_domains() {
   line="$(sed -n "${number}p" "${file}")"
   # Caddy reads "import" at the start of a line as a directive. The second match sets BASH_REMATCH.
   [[ ! "${line}" =~ ^[[:blank:]]*import[[:blank:]] &&
-    "${line}" =~ ^[[:blank:]]*(${name}(([[:blank:]]*,[[:blank:]]*|[[:blank:]]+)${name})*)[[:blank:]]+\{[[:space:]]*$ ]] ||
+    "${line}" =~ ^[[:blank:]]*(${DNS_NAME_RE}(([[:blank:]]*,[[:blank:]]*|[[:blank:]]+)${DNS_NAME_RE})*)[[:blank:]]+\{[[:space:]]*$ ]] ||
     die "Line ${number} of ${file} has a form that --add-domains does not support. It changes only a site label on one line with plain host names, for example 'a.example.com, b.example.com {'. Nothing was changed. Edit the file by hand."
 
   local -a current wanted
@@ -357,7 +354,7 @@ caddy_add_domains() {
   fi
 
   if [[ -n "${added}" ]]; then
-    local new
+    local new after
     new="$(mktemp "${file}.XXXXXX")"
     # shellcheck disable=SC2064 # The local variable is gone when the trap runs.
     trap "rm -f '${new}'" EXIT
@@ -375,12 +372,15 @@ caddy_add_domains() {
     ) || die "Caddy refused the new Caddyfile. ${file} is unchanged."
     [[ "$(cksum < "${file}")" == "${before}" ]] || die "${file} changed during the run. The host list is unchanged. Run the command again."
     cp -pT --remove-destination "${file}" "${file}.bak" # replaces a link and fails on a directory
+    after="$(cksum < "${new}")"
     mv -f "${new}" "${file}"
   fi
 
   log "Reloading Caddy"
   systemctl reload caddy && return 0
   [[ -n "${added}" ]] || die "Could not reload Caddy. A reload needs a running Caddy: check 'systemctl status caddy'."
+  [[ "$(cksum < "${file}")" == "${after}" ]] ||
+    die "Could not reload Caddy. ${file} changed during the reload and was not restored. Compare it with ${file}.bak. A reload needs a running Caddy: check 'systemctl status caddy'."
   mv -f "${file}.bak" "${file}" || die "Could not reload Caddy and could not restore ${file}. Move ${file}.bak to ${file} by hand."
   die "Could not reload Caddy. The previous Caddyfile is back in place. A reload needs a running Caddy: check 'systemctl status caddy'."
 }
