@@ -314,13 +314,29 @@ func TestUnknownReleaseOwnership(t *testing.T) {
 }
 
 func TestInstallStorageIdentity(t *testing.T) {
-	for _, tc := range []struct{ kind, want string }{
-		{"", "invalid runner release kind"},
-		{"ConfigMap", "already exists with HELM_DRIVER=configmap"},
+	invalid := list(strings.Replace(listed, "Secret", "", 1))
+	checkError(t, PrepareCredentials(context.Background(), opts(), fake(t, invalid), &bytes.Buffer{}), "invalid runner release kind")
+
+	inventory := list(strings.Replace(listed, "Secret", "ConfigMap", 1))
+	for _, tc := range []struct{ name, raw, want string }{
+		{"unrelated", "{}", ""},
+		{"runner", `{"githubConfigUrl":"https://github.com/o/app"}`, "already exists with HELM_DRIVER=configmap"},
+		{"unreadable", "{", "make HELM_DRIVER=configmap helm get values app -n arc-runners work, then rerun"},
 	} {
-		t.Run(tc.kind, func(t *testing.T) {
-			inventory := list(strings.Replace(listed, "Secret", tc.kind, 1))
-			checkError(t, PrepareCredentials(context.Background(), opts(), fake(t, inventory), &bytes.Buffer{}), tc.want)
+		t.Run(tc.name, func(t *testing.T) {
+			o := opts()
+			o.ContainerMode, o.DryRun = "kubernetes", true
+			peer := values(tc.raw)
+			peer.command, peer.args = "env", "HELM_DRIVER=configmap helm "+peer.args
+			steps := []step{inventory, peer}
+			if tc.want == "" {
+				steps = append(steps, secret(object("Secret", "gha-app-github", "o/app")))
+			}
+			var out bytes.Buffer
+			checkError(t, PrepareCredentials(context.Background(), o, fake(t, steps...), &out), tc.want)
+			if (tc.want == "") != (out.Len() > 0) {
+				t.Fatalf("unexpected preview %q", out.String())
+			}
 		})
 	}
 }

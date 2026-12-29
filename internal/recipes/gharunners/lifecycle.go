@@ -100,9 +100,6 @@ func releaseOwned(ctx context.Context, o Options, run recipes.Command, install b
 				return false, nil, errors.New("invalid runner release kind; refusing mutation")
 			}
 			if driver := strings.ToLower(release.Kind); driver != active {
-				if name == o.Name {
-					return false, nil, fmt.Errorf("runner release already exists with HELM_DRIVER=%s; use that driver or pass a distinct --name", driver)
-				}
 				ref.driver = driver
 			}
 		}
@@ -155,6 +152,9 @@ func checkRepositoryIsolation(ctx context.Context, o Options, run recipes.Comman
 		url, present := values["githubConfigUrl"]
 		if !present {
 			continue
+		}
+		if ref.name == o.Name {
+			return fmt.Errorf("runner release already exists with HELM_DRIVER=%s; use that driver or pass a distinct --name", ref.driver)
 		}
 		mode, _ := values["containerMode"].(map[string]any)
 		_, hasType := mode["type"]
