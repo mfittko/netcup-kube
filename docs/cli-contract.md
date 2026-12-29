@@ -77,7 +77,7 @@ netcup-kube install <recipe> [recipe-options]
 - `argo-cd` — Install Argo CD (GitOps continuous delivery tool)
 - `postgres` — Install PostgreSQL (Bitnami Helm chart)
 - `redis` — Install Redis (Bitnami Helm chart)
-- `llm-proxy` — Install llm-proxy (Helm chart; Secret-backed config)
+- `g-way` (alias: `llm-proxy`) — Install g-way (Helm chart; Secret-backed config)
   - Application Secret reconciliation runs inside the current CLI executable.
     Direct scripts require `bin/netcup-kube` (or `NETCUP_KUBE_BIN`); help remains binary-free.
   - `--create-secret` reuses stored nonempty credentials, generates missing values,

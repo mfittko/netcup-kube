@@ -52,11 +52,11 @@ exit 0
 STUB
 chmod +x "${fixture}/kubectl" "${fixture}/helm"
 
-for entry in cli direct; do
+for entry in g-way llm-proxy direct; do
   for form in true false 1 t T TRUE True ""; do
     : > "${STUB_LOG}"
-    if [[ "${entry}" == cli ]]; then
-      DRY_RUN="${form}" bin/netcup-kube install llm-proxy --env-file "${fixture}/target.env" \
+    if [[ "${entry}" != direct ]]; then
+      DRY_RUN="${form}" bin/netcup-kube install "${entry}" --env-file "${fixture}/target.env" \
         --namespace smoke-ns --secret-name smoke-app --db-driver sqlite --create-secret > "${fixture}/output" 2>&1
     else
       DRY_RUN="${form}" bash scripts/recipes/llm-proxy/install.sh \

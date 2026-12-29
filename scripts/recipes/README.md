@@ -45,7 +45,7 @@ NAMESPACE=prod-db STORAGE=50Gi netcup-kube install postgres
 - **sealed-secrets**: Encrypted secrets management
 - **dashboard**: Kubernetes Dashboard
 - **redisinsight**: Redis GUI for development
-- **llm-proxy**: Install llm-proxy from its Helm chart (Secret-backed config)
+- **g-way** (alias: `llm-proxy`): Install g-way from its Helm chart (Secret-backed config; see [llm-proxy/README.md](llm-proxy/README.md))
 - **market-signals**: Market Signals with a database and daily backups (access through a separate Tailscale pod, no `--host`; see [market-signals/README.md](market-signals/README.md))
 - **metoro**: Metoro eBPF monitoring (exporter + node-agent) and in-cluster OTLP collector
 - **openclaw**: OpenClaw agent with mandatory kernel-level network monitoring

@@ -12,13 +12,13 @@ source "${SCRIPTS_DIR}/recipes/lib.sh"
 usage() {
   cat << 'EOF'
 
-Install llm-proxy on the cluster using the official OCI Helm chart from ghcr.io.
+Install g-way (formerly llm-proxy) on the cluster using the official OCI Helm chart from ghcr.io.
 
 By default, uses the published OCI chart. For development/testing, you can use
 a local chart directory or clone from a specific Git ref.
 
 Usage:
-  netcup-kube install llm-proxy [options]
+  netcup-kube install g-way [options]    (alias: llm-proxy)
 
 Options:
   --namespace <name>         Namespace to install into (default: platform).
