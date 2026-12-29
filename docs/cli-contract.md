@@ -492,7 +492,7 @@ sudo CONFIRM=true BASE_DOMAIN=example.com netcup-kube dns
 
 **Migration: `--add-domains` changes only the host list**
 - Earlier versions wrote the whole Caddyfile again. The dashboard sign-in, the ACME address, `EDGE_UPSTREAM` and sites added by hand were lost when they were not passed again.
-- `remote run` runs the checkout of the server. Update an older checkout with `netcup-kube remote --config <file> git --pull` and `netcup-kube remote --config <file> build` before you use `--add-domains`.
+- `remote run` runs the checkout of the server. Update an older checkout with `netcup-kube remote --config <file> git --branch <name> --pull` and `netcup-kube remote --config <file> build` before you use `--add-domains`.
 - `--base-domain`, `--dash-host`, empty entries, invalid names and unusual site labels now refuse. To set the dashboard host, use `--domains` or edit the file by hand.
 
 ---

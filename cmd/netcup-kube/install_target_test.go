@@ -420,7 +420,7 @@ func TestEdgeStepOnlyPrints(t *testing.T) {
 			if got := edgeCommands(stdout); len(got) != 1 || got[0] != tc.want {
 				t.Errorf("commands %q, want %q", got, tc.want)
 			}
-			for _, text := range []string{"changes only the host list", "Update the checkout on the server first", "An older checkout\n    rewrites the whole Caddyfile", "wildcard certificate"} {
+			for _, text := range []string{"changes only the host list", "Update the checkout on the server first ('remote git --branch main --pull', then 'remote build')", "An older checkout\n    rewrites the whole Caddyfile", "wildcard certificate"} {
 				if !strings.Contains(stdout, text) {
 					t.Errorf("stdout lacks %q: %s", text, stdout)
 				}

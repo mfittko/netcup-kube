@@ -221,4 +221,20 @@ has_content "${content}"
 [[ "$(stat -c '%a %u:%g' "${caddyfile}")" == '640 1234:1235' && "$(cat "${STUB_LOG}")" == "${calls}" ]]
 no_leftover
 
+# The backup replaces a symbolic link. Its target stays.
+write_caddyfile "${content}"
+echo 'by hand' > "${fixture}/target"
+ln -s "${fixture}/target" "${caddyfile}.bak"
+add --add-domains new.example.com
+[[ ! -L "${caddyfile}.bak" && "$(cat "${fixture}/target")" == 'by hand' ]]
+has_content "${content}" "${caddyfile}.bak"
+
+# A directory in place of the backup stops the command before the live file changes.
+write_caddyfile "${content}"
+mkdir "${caddyfile}.bak"
+if add --add-domains new.example.com; then exit 1; fi
+has_content "${content}"
+[[ -z "$(ls -A "${caddyfile}.bak")" && "$(cat "${STUB_LOG}")" == 'caddy validate key=stub-key' ]]
+no_leftover
+
 echo "  ✓ dns --add-domains changes only the host list"

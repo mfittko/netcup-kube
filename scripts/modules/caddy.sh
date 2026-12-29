@@ -374,7 +374,7 @@ caddy_add_domains() {
       /usr/local/bin/caddy validate --adapter caddyfile --config "${new}"
     ) || die "Caddy refused the new Caddyfile. ${file} is unchanged."
     [[ "$(cksum < "${file}")" == "${before}" ]] || die "${file} changed during the run. The host list is unchanged. Run the command again."
-    cp -p "${file}" "${file}.bak"
+    cp -pT --remove-destination "${file}" "${file}.bak" # replaces a link and fails on a directory
     mv -f "${new}" "${file}"
   fi
 
