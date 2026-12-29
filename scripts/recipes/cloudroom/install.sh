@@ -42,18 +42,8 @@ AUTHKEY="$(printf '%s' "${TS_AUTHKEY:-}" | tr -d '[:space:]')"
 AUTHKEY_FILE=""
 UNINSTALL="false"
 
-# require_form <option> <value> <anchored pattern> <accepted form>: the values go into YAML and sed.
-require_form() {
-  [[ "$2" =~ $3 ]] || die "$1 must be $4."
-}
 require_node_form() {
   require_form --node "${NODE}" '^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$' "a lowercase node name, for example node-1"
-}
-exit_if_dry_run() {
-  if [[ "${DRY_RUN:-false}" == "true" ]]; then
-    log "Dry run: nothing was changed."
-    exit 0
-  fi
 }
 
 while [[ $# -gt 0 ]]; do
@@ -118,20 +108,6 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   echo "  kubectl delete namespace ${NAMESPACE}"
   exit 0
 fi
-
-# write_secret <create|replace> <name> <key> <value>: the value travels on stdin. "kubectl apply" would copy it into
-# an annotation.
-write_secret() {
-  run k "$1" -f - << EOF
-apiVersion: v1
-kind: Secret
-metadata:
-  name: $2
-  namespace: "${NAMESPACE}"
-data:
-  $3: $(printf '%s' "$4" | base64 | tr -d '\n')
-EOF
-}
 
 # All reads and refusals come before the first write.
 token_secret="$(read_object -n "${NAMESPACE}" get secret cloudroom-token -o name)"

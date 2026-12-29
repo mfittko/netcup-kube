@@ -104,6 +104,9 @@ echo "  ✓ metoro render (token on stdin, default traces [batch])"
 # Its FAIL lines go to stdout, so the output stays visible.
 bash scripts/recipes/gha-runners/test.sh
 
+# market-signals access boundary, secret handling, updates, recovery and refusals (stub kubectl, git and curl).
+bash scripts/recipes/market-signals/test.sh
+
 # cloudroom manifests, secret handling, recovery and refusals (stub kubectl).
 bash scripts/recipes/cloudroom/test.sh
 

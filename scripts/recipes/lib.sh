@@ -28,6 +28,37 @@ recipe_confirm_or_die() {
   [[ "${CONFIRM:-false}" == "true" ]] || die "Non-interactive run requires CONFIRM=true. Refusing: ${msg}"
 }
 
+# require_form <option> <value> <anchored pattern> <accepted form>: the values go into YAML and sed.
+require_form() {
+  [[ "$2" =~ $3 ]] || die "$1 must be $4."
+}
+
+exit_if_dry_run() {
+  if [[ "${DRY_RUN:-false}" == "true" ]]; then
+    log "Dry run: nothing was changed."
+    exit 0
+  fi
+}
+
+# write_secret <create|replace> <name> <key> <value> [<key> <value>...]: writes to ${NAMESPACE}. The values travel on
+# stdin. "kubectl apply" would copy them into an annotation.
+write_secret() {
+  local action="$1" name="$2" data=""
+  shift 2
+  while [[ $# -gt 0 ]]; do
+    data+=$'\n'"  $1: $(printf '%s' "$2" | base64 | tr -d '\n')"
+    shift 2
+  done
+  run k "${action}" -f - << EOF
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ${name}
+  namespace: "${NAMESPACE}"
+data:${data}
+EOF
+}
+
 recipe_ensure_namespace() {
   local ns="$1"
   [[ -n "${ns}" ]] || die "Namespace is required"
@@ -76,6 +107,26 @@ recipe_kdelete() {
 read_object() {
   k "$@" --ignore-not-found ||
     die "Could not read the cluster state. Nothing was changed. Restore the cluster access and rerun the install."
+}
+
+# recipe_kubectl_command: prints the start of a kubectl command that reaches the cluster of this run from any shell.
+# An uninstall calls it before the first deletion, because a failed read of the context stops the run.
+recipe_kubectl_command() {
+  # Only `netcup-kube install` sets the source. It puts a file that is private to this run first.
+  local config="${KUBECONFIG}" files="" file rest kubectl context
+  [[ -z "${NETCUP_KUBE_CONFIG_SOURCE+set}" ]] || config="${KUBECONFIG##*:}"
+  # Absolute paths, because the operator can run the printed commands from another directory.
+  rest="${config}:"
+  while [[ -n "${rest}" ]]; do
+    file="${rest%%:*}" rest="${rest#*:}"
+    [[ -z "${file}" || "${file}" == /* ]] || file="${PWD}/${file}"
+    files+=":${file}"
+  done
+  printf -v kubectl 'kubectl --kubeconfig %q' "${files#:}"
+  [[ "${config}" != *:* ]] || printf -v kubectl 'KUBECONFIG=%q kubectl' "${files#:}"
+  context="$(k config current-context)" ||
+    die "Could not read the current context of ${config}. Nothing was changed. Set one with: ${kubectl} config use-context <context>. Then rerun the uninstall."
+  printf '%s --context %q' "${kubectl}" "${context}"
 }
 
 recipe_helm_repo_add() {

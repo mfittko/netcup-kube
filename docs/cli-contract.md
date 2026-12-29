@@ -89,6 +89,7 @@ netcup-kube install <recipe> [recipe-options]
 - `redisinsight` — Install RedisInsight (Redis GUI)
 - `kube-prometheus-stack` — Install Grafana + Prometheus + Alertmanager
 - `dashboard` — Install Kubernetes Dashboard (official web UI)
+- `market-signals` — Install or update a copy of Market Signals (access through a separate Tailscale pod, options below)
 - `metoro` — Install Metoro eBPF monitoring + in-cluster OTLP collector (`METORO_BEARER_TOKEN`; `--client-service` for trace attribution)
 - `openclaw` — Install OpenClaw with mandatory kernel-level network monitoring
 - `gha-runners` — Install self-hosted GitHub Actions runners for one repo (Actions Runner Controller, runner scale set; fixed namespaces, options below)
@@ -101,6 +102,20 @@ netcup-kube install <recipe> [recipe-options]
 - `--workspace-bootstrap-mode <overwrite|off>` — Control backup + override apply behavior for detected agent workspaces (default: `off`).
 - `--upgrade` — Force rollout restart of deployment `openclaw` after Helm succeeds.
 - `OPENCLAW_HOST` — Env default alternative to `--host`.
+
+`market-signals` recipe options:
+- `--version <commit>` — One full commit, 40 lowercase hexadecimal characters, for the base files and the image (default: `MARKET_SIGNALS_VERSION` in `recipes.conf`). Required when the PVC `market-signals-db` exists without the deployment, for example after `--uninstall`. Such a run checks no order of versions and makes no backup.
+- `--namespace <name>` — Namespace to install into, and the machine name in the tailnet (default: `market-signals`).
+- `--node <name>` — Node for the pod of the copy (default: the scheduler chooses). The install refuses an unknown node, and a node that differs from the node of the existing database PVC. Repeat the option on each run.
+- `--ts-authkey-file <path>` — File with the Tailscale auth key (env alternative: `TS_AUTHKEY`). Required when no Tailscale Secret exists. On a rerun, a supplied key replaces the stored key and restarts the Tailscale pod.
+- `--uninstall` — Remove the workload. The PVCs, the Secrets and the namespace stay. The output names the deployed version. The printed commands that delete the data hold the kubeconfig and the context of the run. The uninstall refuses without a change when it cannot read the context. Requires confirmation (`CONFIRM=true` without a TTY).
+- `--host` is not accepted, because the recipe creates no Ingress.
+- An install needs `git`, `curl` and `openssl`, and access to GitHub and `ghcr.io`. A missing command, base files that do not load, and an image that the registry does not confirm are refused before the first change.
+- An update to another version is refused when the running version is unknown or is not an ancestor of the wanted one. Otherwise, the install makes a backup before the first change. A failed backup stops it.
+- Values with an unaccepted form are refused before any cluster call. A failed read stops the install.
+- A rerun never writes to the Secret `market-signals`. The login, the tokens and the auth key travel on stdin, never in command arguments or output.
+- Dry-run performs the live reads, loads the base files, checks the image and the order of the versions, and writes nothing to the cluster.
+- Prerequisites, update, way back and removal: [scripts/recipes/market-signals/README.md](../scripts/recipes/market-signals/README.md).
 
 `gha-runners` recipe options:
 - Namespaces are fixed: the controller runs in `arc-systems`, the runners in `arc-runners`. The common `--namespace` and `--host` options are not accepted.
@@ -164,7 +179,7 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 
 **Common Options:**
 - `--help`, `-h` — Show recipe-specific help
-- `--host <fqdn>` — Create Traefik Ingress for this host (prints the `dns` command that adds the host to Caddy; not accepted by `gha-runners` and `cloudroom`)
+- `--host <fqdn>` — Create Traefik Ingress for this host (prints the `dns` command that adds the host to Caddy; not accepted by `gha-runners`, `cloudroom` and `market-signals`)
 - `--namespace <name>` — Namespace to install into (recipe-specific default; not accepted by `gha-runners`)
 
 **Environment:**

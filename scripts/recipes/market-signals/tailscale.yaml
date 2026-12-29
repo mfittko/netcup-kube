@@ -1,0 +1,135 @@
+# The private access to the copy. install.sh replaces the placeholders in double underscores.
+# Tailscale must never run in the pod of the copy: it forwards every port without a serve rule to 127.0.0.1 of its pod,
+# and the api treats a caller from there as local and gives it the model key.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: market-signals-serve
+  namespace: "__NAMESPACE__"
+  labels:
+    app.kubernetes.io/managed-by: netcup-kube
+data:
+  # The container replaces ${TS_CERT_DOMAIN}.
+  serve.json: |
+    {
+      "TCP": {"443": {"HTTPS": true}},
+      "Web": {"${TS_CERT_DOMAIN}:443": {"Handlers": {"/": {"Proxy": "http://market-signals:3000"}}}}
+    }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: market-signals
+  namespace: "__NAMESPACE__"
+spec:
+  podSelector:
+    matchLabels:
+      app: market-signals
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: market-signals-tailscale
+      ports:
+        - {protocol: TCP, port: 3000}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: market-signals-tailscale
+  namespace: "__NAMESPACE__"
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: market-signals-tailscale
+  namespace: "__NAMESPACE__"
+spec:
+  replicas: 1
+  # After this time, "rollout status" fails at once. The default of 10 minutes would stop a rerun before it waits.
+  progressDeadlineSeconds: 3600
+  # Two processes must never share the login state.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: market-signals-tailscale
+  template:
+    metadata:
+      labels:
+        app: market-signals-tailscale
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tailscale
+          image: "__IMAGE_TAILSCALE__"
+          env:
+            # A path, because the image passes this value to "tailscale up" as a process argument.
+            - name: TS_AUTHKEY
+              value: file:/etc/market-signals-auth/TS_AUTHKEY
+            # Uses the key only without a login state, so that an expired key does not break a restart.
+            - name: TS_AUTH_ONCE
+              value: "true"
+            - name: TS_HOSTNAME
+              value: "__NAMESPACE__"
+            # If this is unset, the image looks for a service account token and exits.
+            - name: TS_KUBE_SECRET
+              value: ""
+            - name: TS_SERVE_CONFIG
+              value: /etc/market-signals-serve/serve.json
+            # Not the mount itself: Tailscale creates this folder, so it owns it and can set its mode.
+            - name: TS_STATE_DIR
+              value: /var/lib/tailscale/state
+            - name: TS_USERSPACE
+              value: "true"
+            - name: TS_ENABLE_HEALTH_CHECK
+              value: "true"
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            # On loopback, the health check would answer the tailnet.
+            - name: TS_LOCAL_ADDR_PORT
+              value: "$(POD_IP):9002"
+          # Passes after the login and the Serve setup. If HTTPS is off in the tailnet, it passes without Serve.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 9002
+            periodSeconds: 10
+            timeoutSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi, ephemeral-storage: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi, ephemeral-storage: 256Mi}
+          volumeMounts:
+            - {name: state, mountPath: /var/lib/tailscale}
+            - {name: serve, mountPath: /etc/market-signals-serve, readOnly: true}
+            - {name: authkey, mountPath: /etc/market-signals-auth, readOnly: true}
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: market-signals-tailscale
+        - name: serve
+          configMap:
+            name: market-signals-serve
+        - name: authkey
+          secret:
+            secretName: market-signals-tailscale

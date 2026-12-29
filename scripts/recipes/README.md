@@ -46,6 +46,7 @@ NAMESPACE=prod-db STORAGE=50Gi netcup-kube install postgres
 - **dashboard**: Kubernetes Dashboard
 - **redisinsight**: Redis GUI for development
 - **llm-proxy**: Install llm-proxy from its Helm chart (Secret-backed config)
+- **market-signals**: Market Signals with a database and daily backups (access through a separate Tailscale pod, no `--host`; see [market-signals/README.md](market-signals/README.md))
 - **metoro**: Metoro eBPF monitoring (exporter + node-agent) and in-cluster OTLP collector
 - **openclaw**: OpenClaw agent with mandatory kernel-level network monitoring
 - **gha-runners**: Self-hosted GitHub Actions runners for one repository (Actions Runner Controller in scale set mode, optional kubernetes container mode where the workflow picks the job image, image pre-pull, optional `--block-private-egress`, which blocks private networks, the nodes and the Kubernetes API for job containers, token from `--token-file` or `GITHUB_PAT`; fixed namespaces `arc-systems` and `arc-runners`, no `--namespace` or `--host`)
@@ -82,6 +83,6 @@ recipe-name/
 All recipes:
 - Source `scripts/lib/common.sh` for shared functions
 - Source `scripts/recipes/recipes.conf` for configuration management
-- Follow consistent argument parsing (`--namespace`, `--host`, etc.; exceptions: `gha-runners` uses fixed namespaces and rejects `--namespace` and `--host`, `cloudroom` rejects `--host`)
+- Follow consistent argument parsing (`--namespace`, `--host`, etc.; exceptions: `gha-runners` uses fixed namespaces and rejects `--namespace` and `--host`, `cloudroom` and `market-signals` reject `--host`)
 - Provide clear output with connection instructions
 

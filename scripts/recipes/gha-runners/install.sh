@@ -244,21 +244,7 @@ HOOK_CM="gha-${NAME}-hook"
 operation_args=(--repo "${REPO}" --name "${NAME}" --namespace "${RUNNER_NS}" --controller-namespace "${CONTROLLER_NS}")
 [[ "${DRY_RUN:-false}" != "true" ]] || operation_args+=(--dry-run)
 if [[ "${UNINSTALL}" == "true" ]]; then
-  # Only `netcup-kube install` sets the source. It puts a file that is private to this run first.
-  config="${KUBECONFIG}"
-  [[ -z "${NETCUP_KUBE_CONFIG_SOURCE+set}" ]] || config="${KUBECONFIG##*:}"
-  # Absolute paths, because the operator can run the printed commands from another directory.
-  files="" rest="${config}:"
-  while [[ -n "${rest}" ]]; do
-    file="${rest%%:*}" rest="${rest#*:}"
-    [[ -z "${file}" || "${file}" == /* ]] || file="${PWD}/${file}"
-    files+=":${file}"
-  done
-  printf -v kubectl 'kubectl --kubeconfig %q' "${files#:}"
-  [[ "${config}" != *:* ]] || printf -v kubectl 'KUBECONFIG=%q kubectl' "${files#:}"
-  context="$(k config current-context)" ||
-    die "Could not read the current context of ${config}. Nothing was changed. Set one with: ${kubectl} config use-context <context>. Then rerun the uninstall."
-  printf -v kubectl '%s --context %q' "${kubectl}" "${context}"
+  kubectl="$(recipe_kubectl_command)"
   recipe_confirm_or_die "Uninstall runner scale set '${NAME}' (repo ${REPO}) from namespace ${RUNNER_NS}"
   "${NETCUP_KUBE_BIN}" recipe-internal gha-runners-uninstall "${operation_args[@]}" --confirmed
   echo "If --block-private-egress was used, its policies and label stay, because other scale sets can use ${RUNNER_NS}."
