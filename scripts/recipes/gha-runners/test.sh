@@ -28,6 +28,7 @@ if [[ "$1" == upgrade ]]; then cat >> "${STUB_STDIN_LOG:-/dev/null}"; fi
 case "$1 ${2:-}" in
   "get values")
     if [[ "$3" == other ]]; then
+      [[ "${HELM_DRIVER}" == configmap ]] || exit 1
       echo '{"githubConfigUrl":"https://github.com/o/other"}'
       exit 0
     fi
@@ -52,12 +53,12 @@ if [[ "${STUB_READ_FAILURE:-false}" == true && "$1" == get ]]; then
   echo "fixture-canary" >&2
   exit 1
 fi
-if [[ "$1 ${2:-}" == "get secrets" ]]; then
+if [[ "$1 ${2:-}" == "get secrets" || "$1 ${2:-}" == "get secrets,configmaps" ]]; then
   if [[ "${STUB_OTHER:-false}" == true ]]; then
-    echo '{"items":[{"metadata":{"name":"sh.helm.release.v1.other.v1","namespace":"arc-runners","labels":{"name":"other","owner":"helm"}}}]}'
+    echo '{"items":[{"kind":"ConfigMap","metadata":{"name":"sh.helm.release.v1.other.v1","namespace":"arc-runners","labels":{"name":"other","owner":"helm"}}}]}'
   elif [[ "${STUB_INSTALLED:-false}" == true ]]; then
     cat << 'STUB_JSON'
-{"items":[{"metadata":{"name":"sh.helm.release.v1.app.v1","namespace":"arc-runners","labels":{"name":"app","owner":"helm","status":"unknown"}}}]}
+{"items":[{"kind":"Secret","metadata":{"name":"sh.helm.release.v1.app.v1","namespace":"arc-runners","labels":{"name":"app","owner":"helm","status":"unknown"}}}]}
 STUB_JSON
   else
     printf '{"items":[]}'
@@ -376,11 +377,11 @@ help_text="$(tr -s ' \n' ' ' <<< "${OUT}")"
 for text in \
   "service account can read every Secret in arc-runners and execute commands in other runner pods" \
   "If any scale set uses kubernetes mode, all scale sets in arc-runners must belong to one repository" \
-  "Use the same HELM_DRIVER storage backend for every install. Switching backends hides earlier releases from this check"; do
+  "Installs check Helm releases in both Secrets and ConfigMaps"; do
   [[ "${help_text}" == *"${text}"* ]] || fail "--help does not state the trust boundary of kubernetes mode: ${text}"
 done
 NETCUP_KUBE_BIN="${TMP}/missing" expect 1 "Build bin/netcup-kube" -- --repo o/app
-grep -Fq "kubectl fixture-kubeconfig get secrets --namespace arc-runners --selector owner=helm -o json" "${CALLS}" || fail "missing live Helm storage guard in dry-run"
+grep -Fq "kubectl fixture-kubeconfig get secrets,configmaps --namespace arc-runners --selector owner=helm -o json" "${CALLS}" || fail "missing live Helm storage guard in dry-run"
 grep -Fq "kubectl fixture-kubeconfig get autoscalingrunnerset app --namespace arc-runners --ignore-not-found=true -o json" "${CALLS}" || fail "missing exact live RunnerSet target"
 if grep -Eq ' (apply|create|replace|delete|label|uninstall|upgrade) ' "${CALLS}"; then fail "dry-run mutated"; fi
 if grep -Fq "${SENTINEL}" "${CALLS}"; then fail "token in argv"; fi

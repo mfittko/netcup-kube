@@ -50,25 +50,34 @@ func (o Options) validate() error {
 	return nil
 }
 
+type releaseRef struct {
+	name, driver string // Empty driver uses the active Helm backend.
+}
+
 // releaseOwned checks storage directly because Helm list omits unknown-status releases.
-func releaseOwned(ctx context.Context, o Options, run recipes.Command) (bool, []string, error) {
+func releaseOwned(ctx context.Context, o Options, run recipes.Command, install bool) (bool, []releaseRef, error) {
 	for _, variable := range os.Environ() {
 		key, value, _ := strings.Cut(variable, "=")
 		if strings.HasPrefix(key, "HELM_KUBE") && value != "" {
 			return false, nil, errors.New("Helm-specific Kubernetes overrides are unsupported; use KUBECONFIG; refusing mutation")
 		}
 	}
-	kind := "secrets"
+	active := "secret"
 	switch os.Getenv("HELM_DRIVER") {
 	case "", "secret", "secrets":
 	case "configmap", "configmaps":
-		kind = "configmaps"
+		active = "configmap"
 	default:
 		return false, nil, errors.New("unsupported HELM_DRIVER; refusing mutation")
+	}
+	kind := active + "s"
+	if install {
+		kind = "secrets,configmaps"
 	}
 	raw, _, err := run(ctx, "kubectl", []string{"get", kind, "--namespace", o.Namespace, "--selector", "owner=helm", "-o", "json"}, nil)
 	var releases struct {
 		Items []struct {
+			Kind     string
 			Metadata struct {
 				Name, Namespace string
 				Labels          map[string]string
@@ -78,41 +87,68 @@ func releaseOwned(ctx context.Context, o Options, run recipes.Command) (bool, []
 	if err != nil || json.Unmarshal(raw, &releases) != nil || releases.Items == nil {
 		return false, nil, errors.New("could not list runner release; refusing mutation")
 	}
-	names := make(map[string]bool)
+	names := make(map[releaseRef]bool)
 	for _, release := range releases.Items {
 		m := release.Metadata
 		name := m.Labels["name"]
 		if m.Name == "" || m.Namespace != o.Namespace || name == "" || m.Labels["owner"] != "helm" {
 			return false, nil, errors.New("invalid runner release identity; refusing mutation")
 		}
-		names[name] = true
+		ref := releaseRef{name: name}
+		if install {
+			if release.Kind != "Secret" && release.Kind != "ConfigMap" {
+				return false, nil, errors.New("invalid runner release kind; refusing mutation")
+			}
+			if driver := strings.ToLower(release.Kind); driver != active {
+				if name == o.Name {
+					return false, nil, fmt.Errorf("runner release already exists with HELM_DRIVER=%s; use that driver or pass a distinct --name", driver)
+				}
+				ref.driver = driver
+			}
+		}
+		names[ref] = true
 	}
-	if !names[o.Name] {
-		return false, slices.Sorted(maps.Keys(names)), nil
+	current := releaseRef{name: o.Name}
+	owned := names[current]
+	delete(names, current)
+	others := slices.SortedFunc(maps.Keys(names), func(a, b releaseRef) int {
+		if a.name == b.name {
+			return strings.Compare(a.driver, b.driver)
+		}
+		return strings.Compare(a.name, b.name)
+	})
+	if !owned {
+		return false, others, nil
 	}
-	delete(names, o.Name)
-	values, err := releaseValues(ctx, o, run, o.Name)
+	values, err := releaseValues(ctx, o, run, current)
 	if err != nil || values["githubConfigUrl"] != "https://github.com/"+o.Repo || values["runnerScaleSetName"] != o.Name || values["githubConfigSecret"] != "gha-"+o.Name+"-github" {
 		return false, nil, errors.New("runner release ownership mismatch or unreadable values; refusing mutation; pass a distinct --name")
 	}
-	return true, slices.Sorted(maps.Keys(names)), nil
+	return true, others, nil
 }
 
-func releaseValues(ctx context.Context, o Options, run recipes.Command, name string) (map[string]any, error) {
-	raw, _, err := run(ctx, "helm", []string{"get", "values", name, "--namespace", o.Namespace, "-o", "json"}, nil)
+func releaseValues(ctx context.Context, o Options, run recipes.Command, ref releaseRef) (map[string]any, error) {
+	command, prefix := "helm", ""
+	args := []string{"get", "values", ref.name, "--namespace", o.Namespace, "-o", "json"}
+	if ref.driver != "" {
+		command, prefix = "env", "HELM_DRIVER="+ref.driver
+		args = append([]string{prefix, "helm"}, args...)
+		prefix += " "
+	}
+	raw, _, err := run(ctx, command, args, nil)
 	// A map keeps Helm's case-sensitive keys; struct decoding would also match case variants.
 	var values map[string]any
 	if err != nil || json.Unmarshal(raw, &values) != nil {
-		return nil, fmt.Errorf("cannot read release %s; refusing install; make helm get values %s -n %s work, then rerun", name, name, o.Namespace)
+		return nil, fmt.Errorf("cannot read release %s; refusing install; make %shelm get values %s -n %s work, then rerun", ref.name, prefix, ref.name, o.Namespace)
 	}
 	return values, nil
 }
 
-func checkRepositoryIsolation(ctx context.Context, o Options, run recipes.Command, others []string) error {
+func checkRepositoryIsolation(ctx context.Context, o Options, run recipes.Command, others []releaseRef) error {
 	container := o.ContainerMode != "runner"
 	var conflicts []string
-	for _, name := range others {
-		values, err := releaseValues(ctx, o, run, name)
+	for _, ref := range others {
+		values, err := releaseValues(ctx, o, run, ref)
 		if err != nil {
 			return err
 		}
@@ -126,7 +162,7 @@ func checkRepositoryIsolation(ctx context.Context, o Options, run recipes.Comman
 		if url == "https://github.com/"+o.Repo {
 			continue
 		}
-		label := "--name " + name
+		label := "--name " + ref.name
 		raw, _ := url.(string)
 		if repo, ok := strings.CutPrefix(raw, "https://github.com/"); ok && repoPattern.MatchString(repo) {
 			label += " (" + repo + ")"
@@ -178,7 +214,7 @@ func PrepareCredentials(ctx context.Context, o Options, run recipes.Command, out
 	if err := o.validate(); err != nil {
 		return err
 	}
-	owned, others, err := releaseOwned(ctx, o, run)
+	owned, others, err := releaseOwned(ctx, o, run, true)
 	if err != nil {
 		return err
 	}
@@ -242,7 +278,7 @@ func Uninstall(ctx context.Context, o Options, run recipes.Command, out io.Write
 	if !o.Confirmed {
 		return errors.New("runner uninstall requires confirmation")
 	}
-	owned, _, err := releaseOwned(ctx, o, run)
+	owned, _, err := releaseOwned(ctx, o, run, false)
 	if err != nil {
 		return err
 	}

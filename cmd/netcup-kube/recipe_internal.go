@@ -108,7 +108,9 @@ func recipeCommand() (recipes.Command, error) {
 		}
 	}
 	return func(ctx context.Context, name string, args []string, stdin []byte) ([]byte, []byte, error) {
-		if name == "helm" {
+		if name == "helm" || (name == "env" && len(args) >= 4 &&
+			(args[0] == "HELM_DRIVER=secret" || args[0] == "HELM_DRIVER=configmap") &&
+			args[1] == "helm" && args[2] == "get" && args[3] == "values") {
 			return recipes.Exec(ctx, name, args, stdin)
 		}
 		if name != "kubectl" {

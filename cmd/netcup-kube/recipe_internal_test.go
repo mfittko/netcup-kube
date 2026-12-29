@@ -37,7 +37,7 @@ fi
 [ "$KUBECONFIG" = fixture-kubeconfig ] || exit 1
 printf 'kube fixture-kubeconfig %s\n' "$*" >> "$CALLS"
 if [ "$1" = kubectl ]; then shift; fi
-if [ "$1 $2" = 'get secrets' ]; then
+if [ "$1 $2" = 'get secrets' ] || [ "$1 $2" = 'get secrets,configmaps' ]; then
  if [ "$INSTALLED" = true ]; then
   /bin/cat << 'STUB_JSON'
 {"items":[{"metadata":{"name":"sh.helm.release.v1.app.v1","namespace":"arc-runners","labels":{"name":"app","owner":"helm","status":"unknown"}}}]}
