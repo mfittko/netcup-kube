@@ -1,0 +1,54 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "enabledManagers": ["gomod", "github-actions", "dockerfile", "custom.regex"],
+  "ignorePaths": ["Dockerfile.cloudroom"],
+  "schedule": ["* * * * 1"],
+  "minimumReleaseAge": "7 days",
+  "draftPR": true,
+  "automerge": false,
+  "prConcurrentLimit": 3,
+  "prHourlyLimit": 0,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["scripts/recipes/recipes.conf", ".github/workflows/*.yml"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: registryUrl=(?<registryUrl>\\S+))?(?: extractVersion=(?<extractVersion>\\S+))?\\s+\\w+(?:=|: )(?:[^\\s@]+:)?(?<currentValue>[^\\s@:]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "matchManagers": ["gomod"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "Go modules"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "description": "One pull request for go.mod and the build image: the build needs an image that is not older than go.mod",
+      "matchPackageNames": ["go", "golang"],
+      "rangeStrategy": "bump",
+      "groupName": "Go version"
+    },
+    {
+      "description": "A patch release stays visible beside a newer minor release that waits for the approval",
+      "matchPackageNames": ["docker.io/stalwartlabs/stalwart"],
+      "separateMinorPatch": true
+    },
+    {
+      "matchPackageNames": ["docker.io/stalwartlabs/stalwart"],
+      "matchUpdateTypes": ["major", "minor"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "matchPackageNames": ["kube-prometheus-stack", "docker.io/bitnamicharts/**", "docker.io/redis/redisinsight"],
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    }
+  ]
+}

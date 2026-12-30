@@ -5,12 +5,30 @@ on:
     tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
+  # Only for govulncheck. The jobs that need lint are skipped with it.
+  schedule:
+    - cron: '17 6 * * 1'
 
 jobs:
-  lint:
+  govulncheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - name: Search the called functions for known vulnerabilities
+        env:
+          # renovate: datasource=go depName=golang.org/x/vuln
+          GOVULNCHECK_VERSION: v1.11.0
+        run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
+
+  lint:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install tools
         run: |
           sudo apt-get update -y
@@ -18,16 +36,23 @@ jobs:
       - name: Lint/format (make check)
         run: |
           make check
+      - name: Validate renovate.json
+        env:
+          # renovate: datasource=docker depName=docker.io/renovate/renovate
+          RENOVATE_IMAGE: docker.io/renovate/renovate:45.60.2@sha256:696c7da27d3238a921d286eb2fa153394c90b94f6be636151b0426cd2b4198f8
+        run: |
+          docker run --rm -v "${PWD}/renovate.json:/tmp/renovate.json:ro" "${RENOVATE_IMAGE}" \
+            renovate-config-validator --strict --no-global /tmp/renovate.json
 
   go-test:
     runs-on: ubuntu-latest
     needs: lint
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version: '1.23'
+          go-version-file: go.mod
       - name: Build CLI
         run: |
           go build -v ./cmd/netcup-kube
@@ -53,11 +78,11 @@ jobs:
     runs-on: ubuntu-latest
     needs: [lint, go-test]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version: '1.23'
+          go-version-file: go.mod
       # Loads the pinned base files from GitHub and contacts no cluster.
       - name: Check the market-signals recipe with the real base files
         run: REAL_BASE=true scripts/recipes/market-signals/test.sh
@@ -82,9 +107,10 @@ jobs:
     secrets: inherit
 
   cloudroom-image:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Build and test the cloudroom image (amd64)
         env:
           DOCKER_DEFAULT_PLATFORM: linux/amd64
@@ -93,6 +119,7 @@ jobs:
       # Findings do not fail the job, because the operator decides. A failed scan does.
       - name: Scan the cloudroom image for vulnerabilities
         env:
+          # renovate: datasource=docker depName=ghcr.io/aquasecurity/trivy
           SCANNER: ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
         run: |
           set -o pipefail
