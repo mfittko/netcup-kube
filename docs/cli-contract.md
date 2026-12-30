@@ -20,13 +20,14 @@ This document specifies the current CLI contract for `netcup-kube` to ensure com
 
 ## Overview
 
-The `netcup-kube` project provides five primary CLI entrypoints:
+The `netcup-kube` project provides six primary CLI entrypoints:
 
 1. **`netcup-kube`** — Main orchestrator for k3s cluster bootstrapping and configuration
 2. **`netcup-kube install`** — Recipe dispatcher for installing optional components
 3. **`netcup-kube remote`** — Remote bootstrap and command execution
 4. **`netcup-kube target`** — Read-only inspection and verification of the selected cluster target
-5. **`netcup-kube ssh`** — SSH shell and tunnel manager for local kubectl access
+5. **`netcup-kube app`** — Daily operation of an installed recipe
+6. **`netcup-kube ssh`** — SSH shell and tunnel manager for local kubectl access
 
 All scripts follow bash `set -euo pipefail` semantics: they exit on any error, undefined variable access, or pipeline failure.
 
@@ -55,11 +56,12 @@ netcup-kube <command> [options]
 - `validate` — Validate configuration
 - `remote` — Execute commands on remote hosts
 - `target` — Inspect or verify the selected cluster target (read-only)
+- `app` — Stop, start, inspect or enter an installed recipe, or copy one of its passwords
 - `help`, `-h`, `--help` — Show usage information
 
 **Requirements:**
 - Commands that modify the cluster (`bootstrap`, `join`, `dns`, `pair`) must run as root (via `sudo` or as root user)
-- Commands that interact with the cluster (`install`) require `kubectl` on `PATH`, an existing kubeconfig and a reachable API server
+- Commands that interact with the cluster (`install`, `app`) require `kubectl` on `PATH`, an existing kubeconfig and a reachable API server
 - Requires Debian-based system (tested on Debian 13)
 
 ---
@@ -210,6 +212,7 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 - A recipe script that is started directly uses `KUBECONFIG`, else `/etc/rancher/k3s/k3s.yaml`, for `kubectl` and `helm`. It ignores `HELM_KUBE*` and `HELM_NAMESPACE`.
 - `install` and the recipe scripts never change Caddy, on a client and on the server. `--host`, `--admin-host` of `g-way` and a host from the recipe environment, for example `OPENCLAW_HOST`, only configure the workload. They are accepted with and without `--env-file`.
 - `--host` and `--admin-host` of `g-way` accept a comma-separated list of lowercase DNS names without a port. Each name gets one Ingress rule. Any other nonempty value refuses before the first cluster change. To change a name, pass the new and the old name until the clients have moved: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#change-a-name).
+- `g-way` installs the version `CHART_VERSION_LLM_PROXY` of `recipes.conf` for the chart and the image tag. `--chart-version` or `LLM_PROXY_CHART_VERSION` changes both, and `--image-tag` changes only the image. With a local chart or a Git clone, `--chart-version` changes only the image tag. An empty version gives the pin. A version that is not of the form `X.Y.Z` refuses before the first cluster change. Update: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#update).
 - For each host, the recipe prints one command for the operator to run. `g-way` prints one command with all names of the run as `<host>`. `<bin>` is the running `netcup-kube`. For a script that is started directly, it is `NETCUP_KUBE_BIN`, else `bin/netcup-kube` of the checkout:
 
   | Case | Printed command |
@@ -313,7 +316,7 @@ netcup-kube target inspect [selection flags] [-o|--output text|json] [--check]
 netcup-kube target verify  [selection flags] --fingerprint sha256:<64 lowercase hex>
 ```
 
-**Selection flags** (`--flag value` and `--flag=value`; `--kubeconfig` and `--context` are accepted only by the `target` commands):
+**Selection flags** (`--flag value` and `--flag=value`; `--kubeconfig` and `--context` are accepted only by the `target` and `app` commands):
 - `--env-file <file>` — The sole deployment configuration. Every command accepts the root `--env-file` flag; on `target` it applies the stricter selection rules below (one value only, no flag-like value). It must exist and be readable. It must set `KUBECONFIG` (relative to the file's directory), or the caller passes `--kubeconfig`. There is no fallback to `/etc/rancher/k3s/k3s.yaml` or `config/k3s.yaml`.
 - `--kubeconfig <file>` — One kubeconfig file. Relative paths resolve from the invocation directory.
 - `--context <name>` — Context in that file.
@@ -342,6 +345,45 @@ netcup-kube target verify  [selection flags] --fingerprint sha256:<64 lowercase 
 - `--output json` prints one object: `schema_version`, `config_source`, `selection_mode`, `kubeconfig`, `context`, `cluster`, `user`, `namespace`, `server`, `tls` (`server_name`, `ca_sha256`, `system_roots`), `transport`, `tunnel`, `fingerprint`, `live_check` (`not_requested` or `verified`). `config_source` is null when no env file was read. `tls.server_name` is null when the cluster sets no `tls-server-name`, and `tls.ca_sha256` is null when no CA is set (then `system_roots` is true). `tunnel` is null for `direct` transport; for `ssh` it is an object with the string fields `ssh_user`, `ssh_host`, `local_host`, `local_port`, `remote_host` and `remote_port`. Text output shows the same fields; a value that holds a non-printable character is printed as a quoted Go string literal.
 - `verify` prints a match line and exits 0, or prints a mismatch on stderr and exits 1. It never runs `--check`.
 - Errors go to stderr, exit 1, and never include captured kubeconfig data or credentials.
+
+---
+
+### 5. `netcup-kube app`
+
+**Purpose:** Stop, start, inspect and enter an installed recipe, or copy one of its passwords. Supported recipes: `cloudroom`, `g-way` (alias: `llm-proxy`) and `market-signals`.
+
+**Usage:**
+```bash
+netcup-kube app status <recipe> [flags]
+netcup-kube app stop   <recipe> [flags] [--dry-run]
+netcup-kube app start  <recipe> [flags] [--dry-run]
+netcup-kube app shell  <recipe> [flags]
+netcup-kube app secret <recipe> <name> [flags]
+```
+
+**Flags:** `--env-file`, `--kubeconfig` and `--context` select the target with the rules of [`netcup-kube target`](#4-netcup-kube-target). `--namespace <name>` selects another copy of the recipe. `app` refuses `KUBE_TRANSPORT=ssh` and an unreachable tunnel, as `install` does. One command uses one target for all its `kubectl` calls. `status`, `shell` and `secret` ignore `--dry-run` and `DRY_RUN`.
+
+**Commands:**
+- `status` prints the namespace and, for each declared workload, the ready and the wanted number of replicas.
+- `stop` saves the number of replicas of each declared workload in the annotation `netcup-kube/replicas` and scales the workload to 0, in one write per workload. It deletes nothing. A workload at 0 stays unchanged and keeps its saved number.
+- `start` scales each declared workload to the saved number, or to 1 without a saved number. A workload that runs stays unchanged.
+- `shell` opens an interactive login shell in the declared container: `bash`, or `sh` in an image without `bash`. It returns the exit code of the shell.
+- `secret` copies one declared password to the clipboard with `pbcopy` (macOS) and never prints it. Names: `token` for `cloudroom`, `management-token` for `g-way`, `login` for `market-signals` (form `<name>:<password>`). Without `pbcopy`, it refuses before it reads the Secret.
+
+**Rules of `stop` and `start`:**
+- They read all declared workloads first. If one is missing, or if a saved number that `start` needs is not a positive whole number, they refuse before the first change.
+- They print the target and the workloads. Then they need `yes` on a terminal, or `CONFIRM=true` without a terminal. With `--dry-run` or `DRY_RUN=true`, they only print. If the output cannot be written, they refuse before the first change.
+- They read `DRY_RUN` and `CONFIRM` only from the process environment. The same settings in the env file have no effect.
+- If a workload changes between the read and the write, the write is refused. Run the same command again to finish.
+
+**Data file:** `scripts/recipes/<recipe>/app.conf` holds one JSON object. The CLI reads it as data and never executes it. An unknown recipe, a recipe without this file, and a file with an unknown or a missing field refuse before any cluster call. All fields are required:
+
+| Field | Content |
+|-------|---------|
+| `namespace` | Default namespace |
+| `workloads` | Names of the Deployments that `status`, `stop` and `start` use |
+| `shell` | `workload` (one of `workloads`) and `container` for `shell` |
+| `secrets` | For each password name, the `secret` (name of the Secret) and the `key` |
 
 ---
 
@@ -746,6 +788,8 @@ Certain operations are considered **dangerous** and require explicit confirmatio
 
 1. **`dns` command:** Overwrites `/etc/caddy/Caddyfile` and restarts Caddy. With `--add-domains`, it changes only the host list and reloads Caddy
 2. **`pair --allow-from`:** Opens UFW firewall port 6443
+3. **`app stop`:** Scales the declared workloads of a recipe to 0
+4. **`app start`:** Scales the declared workloads of a recipe to the saved number of replicas, or to 1
 
 ### Confirmation Mechanism
 

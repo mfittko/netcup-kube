@@ -27,13 +27,15 @@ Options:
   --create-secret            Create/Update the Kubernetes Secret from provided env/flags (default: false).
   --restart                  Restart llm-proxy workloads after install/upgrade (rollout restart) (default: false).
   --db-driver <name>         Database driver: sqlite|postgres|mysql (default: mysql, a dedicated release).
-  --chart-version <ver>      OCI chart version to install (default: latest available).
+  --chart-version <X.Y.Z>    One g-way version for the OCI chart and the image tag
+                             (default: CHART_VERSION_LLM_PROXY in scripts/recipes/recipes.conf).
+                             With a local chart or a Git clone, it changes only the image tag.
   --use-oci                  Use OCI Helm chart from ghcr.io (default: true).
   --chart-dir <path>         Local path to the llm-proxy chart directory (disables OCI).
   --git-url <url>            Git URL to clone llm-proxy from (default: https://github.com/mfittko/g-way.git).
   --git-ref <ref>            Git ref/branch to use when cloning (default: main).
-  --image-repo <repo>        Override image.repository.
-  --image-tag <tag>          Override image.tag.
+  --image-repo <repo>        Override image.repository. A fork also needs --image-tag.
+  --image-tag <tag>          Override only the image tag (default: the chart version).
   --management-token <tok>   MANAGEMENT_TOKEN value (WARNING: may leak via shell history).
   --database-url <url>       DATABASE_URL value (WARNING: may leak via shell history).
   --use-platform-postgres    If a Postgres install exists in the platform namespace, use it automatically (default: true).
@@ -380,6 +382,11 @@ fi
 host_list_form="a comma-separated list of lowercase DNS names without a port, for example a.example.com,b.example.com"
 [[ -z "${HOSTNAME_MAIN}" ]] || require_form --host "${HOSTNAME_MAIN}" "^${DNS_NAME_RE}(,${DNS_NAME_RE})*\$" "${host_list_form}"
 [[ -z "${HOSTNAME_ADMIN}" ]] || require_form --admin-host "${HOSTNAME_ADMIN}" "^${DNS_NAME_RE}(,${DNS_NAME_RE})*\$" "${host_list_form}"
+CHART_VERSION="${CHART_VERSION:-${CHART_VERSION_LLM_PROXY}}"
+# Helm would also accept a range, and a range is no image tag.
+require_form --chart-version "${CHART_VERSION}" '^[0-9]+\.[0-9]+\.[0-9]+$' "one version of the form X.Y.Z, for example 0.2.0"
+# Without a tag, the chart uses its appVersion, for example v0.2.0. No image has a tag with a "v".
+IMAGE_TAG="${IMAGE_TAG:-${CHART_VERSION}}"
 
 log "Installing llm-proxy into namespace: ${NAMESPACE}"
 
@@ -627,11 +634,7 @@ fi
 if [[ "${USE_OCI}" == "true" ]]; then
   CHART_SOURCE="oci://ghcr.io/mfittko/charts/llm-proxy"
   log "Using OCI Helm chart from: ${CHART_SOURCE}"
-  if [[ -n "${CHART_VERSION}" ]]; then
-    log "Chart version: ${CHART_VERSION}"
-  else
-    log "Chart version: latest available"
-  fi
+  log "Chart version: ${CHART_VERSION}"
 else
   if [[ -z "${CHART_DIR}" ]]; then
     need_cmd git
@@ -654,6 +657,7 @@ else
   CHART_SOURCE="${CHART_DIR}"
   log "Using local Helm chart from: ${CHART_SOURCE}"
 fi
+log "Image tag: ${IMAGE_TAG}"
 
 app_database_url="${DATABASE_URL}"
 if [[ "${CREATE_SECRET}" != "true" ]]; then
@@ -705,7 +709,7 @@ if [[ "${ENABLE_DISPATCHER}" == "true" ]]; then
   )
 fi
 
-if [[ -n "${CHART_VERSION}" && "${USE_OCI}" == "true" ]]; then
+if [[ "${USE_OCI}" == "true" ]]; then
   HELM_ARGS+=(--version "${CHART_VERSION}")
 fi
 
@@ -761,9 +765,7 @@ if [[ -n "${IMAGE_REPO}" ]]; then
   HELM_ARGS+=(--set "image.repository=${IMAGE_REPO}")
 fi
 
-if [[ -n "${IMAGE_TAG}" ]]; then
-  HELM_ARGS+=(--set "image.tag=${IMAGE_TAG}")
-fi
+HELM_ARGS+=(--set "image.tag=${IMAGE_TAG}")
 
 if [[ -n "${CPU_REQUEST}" ]]; then
   HELM_ARGS+=(--set-string "resources.requests.cpu=${CPU_REQUEST}")

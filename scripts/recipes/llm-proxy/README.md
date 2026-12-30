@@ -162,6 +162,157 @@ The old name keeps working while the clients move. Each run sets the complete li
 4. Move the clients to the new name.
 5. Run the recipe with the new name only. The old name stays in the host list of Caddy. To remove it, edit `/etc/caddy/Caddyfile` on the server by hand and reload Caddy.
 
+## Update
+
+`CHART_VERSION_LLM_PROXY` in [recipes.conf](../recipes.conf) pins one g-way version for the chart and the image. A run of the recipe updates the installation to this version. These steps describe the update from 0.1.4 to 0.2.0, which has no database migration.
+
+The `kubectl` and `helm` commands use the current context of your shell. Make sure that it is the cluster that `netcup-kube install` selects. The commands use the default names.
+
+For other names, pass `--namespace` and `--release` in every recipe run: steps 5 and 7 and the way back. In the `kubectl` and `helm` commands, replace the namespace `platform` and the release `llm-proxy`, also in `llm-proxy-mysql-0` and `llm-proxy-secrets`. The container is always `llm-proxy`. The deployment has the release name if that name contains `llm-proxy`. Otherwise it is `<release>-llm-proxy`.
+
+Read [Changes for clients](#changes-for-clients) first.
+
+1. Read the active settings. Each run sets the complete state, so a setting that you do not pass returns to its default.
+
+   ```bash
+   helm -n platform list --filter '^llm-proxy$'
+   helm -n platform get values llm-proxy
+   ```
+
+   | Active value | Option for the run |
+   |---|---|
+   | `ingress.hosts` | `--host` with all names |
+   | `admin.ingress.hosts` | `--admin-host` with all names |
+   | `env.DB_DRIVER` | `--db-driver` with this value |
+   | the size of the MySQL volume in `kubectl -n platform get pvc`, if it is not `20Gi` | `--mysql-storage` |
+   | `env.LLM_PROXY_EVENT_BUS: redis-streams` | `--enable-redis`. If `redis.external.addr` starts with `redis-master.`, use `--use-platform-redis`. |
+   | `metrics.serviceMonitor.enabled: true` | `--enable-metrics` |
+   | `metrics.redisDashboard.enabled: true` | `--enable-redis-dashboard` |
+   | `dispatcher.enabled: true` | `--enable-dispatcher` |
+   | `secrets.managementToken.existingSecret.name`, if it is not `<release>-secrets` | `--secret-name` |
+   | `image.repository`, if it is not `ghcr.io/mfittko/g-way` | `--image-repo` and `--image-tag` |
+   | `resources`, if they differ from [values.yaml](values.yaml) | the variables in [Resource sizing](#resource-sizing-persistent--configurable) |
+
+   For an external database, also set `LLM_PROXY_DATABASE_URL` and pass `--create-secret` in every run. Without the URL, the recipe installs or selects another database.
+
+   For the platform Postgres, set `LLM_PROXY_POSTGRES_SSLMODE` again if your installation uses it. Step 7 rebuilds `DATABASE_URL`, and the default is `disable`.
+
+2. Count the log lines that can contain a key or a token. Do this before the update, because the update deletes the logs of the old pods.
+
+   ```bash
+   kubectl -n platform logs -l app.kubernetes.io/instance=llm-proxy --all-containers --tail=-1 --max-log-requests=10 | grep -cE 'Validation error|Usage:'
+   ```
+
+   The count is valid only if `kubectl` prints no error. With the count 0, `grep` exits with 1. If the count is not 0, run the command with `grep -E` on your computer and read the lines. Replace each key or token that appears there. This check does not cover rotated log files on the node.
+
+3. Check that a copy of the encryption key exists outside the cluster. With encrypted data, 0.2.0 does not start without the correct key. Run this line, then paste the copy and press Enter. The input is not shown.
+
+   ```bash
+   read -rs KEY_COPY
+   ```
+
+   The two checksums must be equal:
+
+   ```bash
+   printf '%s' "$KEY_COPY" | cksum
+   kubectl -n platform get secret llm-proxy-secrets -o jsonpath='{.data.ENCRYPTION_KEY}' | base64 -d | cksum
+   unset KEY_COPY
+   ```
+
+4. Write a backup of the dedicated MySQL database to a new file that only you can read. The pod reads the password itself. For another database, use the backup tool of that database.
+
+   ```bash
+   GWAY_BACKUP="$HOME/g-way-before-0.2.0.sql"
+   (umask 077; set -C; kubectl -n platform exec llm-proxy-mysql-0 -c mysql -- bash -c 'MYSQL_PWD="$(cat "$MYSQL_ROOT_PASSWORD_FILE")" exec /opt/bitnami/mysql/bin/mysqldump -uroot --single-transaction --no-tablespaces --set-gtid-purged=OFF llmproxy' > "$GWAY_BACKUP") &&
+     tail -n 1 "$GWAY_BACKUP"
+   ```
+
+   The backup is complete only if the command prints a line that starts with `-- Dump completed`. If the file already exists, the command refuses and keeps it. Then use another file name. After any other failure, delete the new file and repeat this step.
+
+5. Run the recipe with all options from step 1, for example:
+
+   ```bash
+   netcup-kube install g-way --host g-way.example.com --admin-host g-way-admin.example.com --enable-redis
+   ```
+
+   The log names the chart version and the image tag. Then check that each deployment is ready and uses the new image:
+
+   ```bash
+   kubectl -n platform get deployments -l app.kubernetes.io/instance=llm-proxy -o wide
+   ```
+
+6. Read the encryption status. Use the deployment `llm-proxy`, because the admin deployment has no access to the database.
+
+   ```bash
+   kubectl -n platform exec deploy/llm-proxy -c llm-proxy -- /app/bin/llm-proxy migrate encrypt-status
+   ```
+
+   If it reports plaintext, stop here and plan the encryption as its own step. `migrate encrypt` needs a stopped server.
+
+7. Replace the management token. Old admin cookies contain the old token. First write down the checksum of the database URL and the encryption key:
+
+   ```bash
+   kubectl -n platform get secret llm-proxy-secrets -o jsonpath='{.data.DATABASE_URL} {.data.ENCRYPTION_KEY}' | cksum
+   ```
+
+   Create a random token with at least 16 characters in your password manager. Run this line, then paste the token and press Enter:
+
+   ```bash
+   read -rs LLM_PROXY_MANAGEMENT_TOKEN
+   ```
+
+   Run the recipe with `--create-secret` and all options from step 1. `LLM_PROXY_ENCRYPTION_KEY` must not be set, because it would replace the key. The pods restart.
+
+   ```bash
+   export LLM_PROXY_MANAGEMENT_TOKEN
+   netcup-kube install g-way --create-secret --host g-way.example.com --admin-host g-way-admin.example.com --enable-redis
+   unset LLM_PROXY_MANAGEMENT_TOKEN
+   ```
+
+   Run the checksum command again. The checksum must be the same as before. All admins sign in again with the new token.
+
+Delete the backup when you no longer need it.
+
+### Changes for clients
+
+Version 0.2.0 changes these answers:
+
+- A request body above 10 MB gets 413.
+- A request of an inactive project gets 403. If g-way cannot read the project state, the answer is 503 with the code `service_unavailable`. Version 0.1.4 did not check the state.
+- The paths `/v1/completions`, `/v1/edits`, `/v1/fine-tunes`, `/v1/files`, `/v1/images/generations` and `/v1/audio/transcriptions`, and all paths below them, get 404.
+- A path below an allowed path, for example `/v1/models/gpt-4o`, gets 404. The allowed exact paths are `/v1/chat/completions`, `/v1/embeddings`, `/v1/models` and `/v1/moderations`.
+- A POST request with a body that is not a JSON object gets 400 with the code `invalid_request_body`. Version 0.1.4 sent such a body to the provider.
+- A POST request for a model outside this list gets 400 with the code `param_not_allowed`: `gpt-4o`, `gpt-4o-*`, `gpt-4.1`, `gpt-4.1-*`, `gpt-5`, `gpt-5-*`, `o4-mini`, `omni-moderation-*` and `text-embedding-3-small`. For example, `gpt-5.1` and `text-embedding-3-large` are not in the list. Version 0.1.4 accepted every model.
+- A DELETE request gets 405.
+- A streamed chat completion ends with one more chunk, which has empty `choices`.
+
+The allowed paths and the model list are the defaults of 0.2.0. The recipe has no option to change them.
+
+Two settings need care in 0.2.0:
+
+- Clearing "Active" on the edit page of a token has no effect. Use "Revoke" in the token list.
+- Keep `HTTP_CACHE_STREAM_RESPONSES` off. The cache can store a stream that was cut and serve it again.
+
+### If the update fails
+
+| State | Recovery |
+|---|---|
+| The new pods do not start | The old pods keep running. Read the log of a new pod. Check the encryption key first, then use the [way back](#way-back). |
+| The recipe stops before the Helm step of g-way | g-way still runs the old version. The Secrets or MySQL can already be changed. Correct the cause and run the recipe again. |
+| Helm was interrupted, and the release is in `pending-upgrade` | Find the last revision with the status `deployed` in `helm -n platform history llm-proxy`. Run `helm -n platform rollback llm-proxy <revision>`, then run the recipe again. |
+| An app gets 400, 403, 404, 405, 413 or 503 after the update | Compare the request with [Changes for clients](#changes-for-clients). |
+| The new management token is lost before it is saved | Repeat step 7 with another token. |
+
+### Way back
+
+Run the recipe with the old version and all options from step 1:
+
+```bash
+netcup-kube install g-way --chart-version 0.1.4 --host g-way.example.com --admin-host g-way-admin.example.com --enable-redis
+```
+
+The database needs no restore, because the stored formats did not change. Admins sign in again. The faults of 0.1.4 return. A later run without `--chart-version 0.1.4` updates the installation again.
+
 ## Resource sizing (persistent + configurable)
 
 The recipe now defaults to a smaller llm-proxy CPU footprint:
@@ -238,17 +389,19 @@ By default, the recipe uses the **published OCI Helm chart** from GitHub Contain
 oci://ghcr.io/mfittko/charts/llm-proxy
 ```
 
-You can override the chart version:
+`CHART_VERSION_LLM_PROXY` in [recipes.conf](../recipes.conf) pins the version of the chart and the image tag. You can override both together with one version of the form `X.Y.Z`. An empty value gives the pin.
 
 ```bash
 CONFIRM=true \
-LLM_PROXY_CHART_VERSION="0.1.0" \
+LLM_PROXY_CHART_VERSION="0.1.4" \
 netcup-kube install g-way
 ```
 
+`--image-tag` changes only the image. A fork with `--image-repo` also needs `--image-tag`.
+
 ### Testing a specific llm-proxy branch (e.g. a PR)
 
-For development/testing, you can use a local chart directory or clone from a specific Git ref:
+For development/testing, you can use a local chart directory or clone from a specific Git ref. The image tag is still the pinned version. In this case, `--chart-version` changes only the image tag.
 
 ```bash
 # Clone a specific branch

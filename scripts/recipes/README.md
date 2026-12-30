@@ -66,6 +66,20 @@ STORAGE=20Gi netcup-kube install redis
 netcup-kube install kube-prometheus-stack --namespace my-monitoring
 ```
 
+## Operate an Installed Recipe
+
+`cloudroom`, `g-way` and `market-signals` have a data file `app.conf`. It declares the default namespace, the Deployments, the shell container and the passwords of the recipe. The `app` commands use it:
+
+```bash
+netcup-kube app status g-way
+netcup-kube app stop g-way      # keeps the databases and saves the number of replicas
+netcup-kube app start g-way
+netcup-kube app shell cloudroom
+netcup-kube app secret market-signals login   # copies to the clipboard (macOS)
+```
+
+The `app.conf` of `g-way` describes the default release name `llm-proxy`. The fields and the rules are in [docs/cli-contract.md](../../docs/cli-contract.md#5-netcup-kube-app).
+
 ## Recipe Structure
 
 Each recipe follows a consistent pattern:
@@ -75,6 +89,7 @@ recipe-name/
 ├── install.sh        # Main installation script
 ├── values.yaml       # Helm values (optional)
 ├── *.yaml            # Additional manifests (optional)
+├── app.conf          # Data for the app commands (optional)
 └── README.md         # Recipe-specific docs (optional)
 ```
 
