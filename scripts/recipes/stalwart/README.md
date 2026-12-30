@@ -276,7 +276,7 @@ The IP restriction of an app password works for IMAP and SMTP. For JMAP, CalDAV 
 - The administration interface is reachable from the internet. Use a strong password and two-factor authentication for the permanent administrator.
 - All web clients share the proxy address in the view of Stalwart. A sign-in ban or a scan ban of this address blocks all of them, so the guide [exempts it](#exempt-the-proxy-address). Neither ban then protects the web interface.
 - Other pods in the cluster can reach the plain HTTP port 8080.
-- The memory request is 512Mi and the limit is 3Gi. A local test with one account held about 520 MiB at the end and 800 MiB at the peak. Stalwart sizes its budget for messages in transit from the container limit, so a lower limit can refuse large messages. The live test must still confirm the values. The server can use more than its request, so Kubernetes can evict it early when the node runs out of memory.
+- The memory request is 512Mi and the limit is 3Gi. A local test with one account held about 520 MiB at the end and 800 MiB at the peak. Stalwart sizes its budget for messages in transit from the container limit, so a lower limit can refuse large messages. The live server used about 215 MiB with one nearly empty mailbox. A full mailbox was not measured live. The server can use more than its request, so Kubernetes can evict it early when the node runs out of memory.
 
 ## Backup
 
