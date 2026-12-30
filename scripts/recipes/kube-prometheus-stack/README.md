@@ -77,7 +77,7 @@ Prometheus and Grafana restart during the update, so the metrics have a gap. An 
    cksum "$GRAFANA_COPY"
    ```
 
-7. Delete the temporary pod and start Grafana again. Without the second command, an update with Helm 4 can stop with a conflict on the field `replicas`.
+7. Delete the temporary pod and start Grafana again. The second command brings Grafana back when you run the update later.
 
    ```bash
    kubectl -n monitoring delete pod grafana-copy
@@ -121,7 +121,7 @@ The way back loses every change in Grafana since the copy. The metrics stay, and
    ```
 
    - When Helm 3 reports a missing Role, run the same command again.
-   - When Helm 4 stops with a conflict on the field `replicas` or on the password in the Secret, run the same command with `--force-conflicts`.
+   - When Helm 4 stops with a conflict on the password in the Secret, run the same command with `--force-conflicts`.
 
 The rollback puts the password of the old revision back into the Secret. If you changed the password after that revision, update the Secret again as in [Password](#password). Use the password that was valid at the time of the copy.
 
