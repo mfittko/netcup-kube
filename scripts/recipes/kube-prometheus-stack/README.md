@@ -44,7 +44,7 @@ Grafana keeps the login in its database. To change the password later, do all th
 
 Alertmanager can send alerts through a mail server, for example the [Stalwart recipe](../stalwart/README.md). You need a mail account that may send from the sender address.
 
-1. Store the password of the mail account in a Secret in the namespace of the recipe. `read` waits for the password and does not show it. If the namespace does not exist, first run `kubectl create namespace monitoring`.
+1. Store the password of the mail account in a Secret in the namespace of the recipe. If the namespace does not exist, first run `kubectl create namespace monitoring`. Run the `read` line alone and enter the password, which stays hidden. Then run the other lines. If you paste all lines together, some shells take the second line as the password.
 
    ```bash
    read -rs ALERT_PASSWORD
@@ -71,7 +71,7 @@ Alertmanager can send alerts through a mail server, for example the [Stalwart re
 
 | Severity | Email |
 |---|---|
-| `critical` | At once, again every 12 hours while the alert fires, and when it is resolved |
+| `critical` | At once, again every 12 hours while the alert fires, and when it is resolved. A further alert with the same name in the same namespace is reported within 5 minutes. |
 | `warning` | One email a day for all warnings. The first one comes 5 minutes after the first warning. |
 | Others | None |
 
@@ -81,6 +81,7 @@ Limits:
 
 - A mail server in the same cluster cannot report its own failure or the failure of its node.
 - A warning that starts and ends between two daily emails is not reported.
+- After a start or a changed configuration of Alertmanager, the first warning email can come at once and hold only some of the warnings. The others follow a day later. The 24 hours also start again, so the time between two warning emails can be almost two days.
 
 ## Update
 

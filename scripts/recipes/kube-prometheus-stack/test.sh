@@ -82,6 +82,7 @@ refuses() {
 # Without mail settings: no values, no test command and a note.
 install
 [[ "${rc}" == 0 && "${out}" == *"Alerts send no email."* && "${out}" != *amtool* ]] || fail "without settings (exit ${rc}): ${out}"
+[[ -f "${TMP}/values" ]] || fail "helm did not run without settings"
 [[ "$(cat "${TMP}/values")" == "" ]] || fail "values without settings: $(cat "${TMP}/values")"
 ! grep -q alert-mail "${CALLS}" || fail "a read of the mail Secret without settings"
 

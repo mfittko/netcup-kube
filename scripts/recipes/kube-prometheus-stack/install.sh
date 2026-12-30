@@ -159,7 +159,7 @@ if [[ "${MAIL}" == "true" ]]; then
   if [[ "${mail_secret}" != "ok" ]]; then
     problem="The Secret ${ALERT_SMTP_PASSWORD_SECRET} does not exist in namespace ${NAMESPACE}."
     [[ -z "${mail_secret}" ]] || problem="The Secret ${ALERT_SMTP_PASSWORD_SECRET} in namespace ${NAMESPACE} has no value in the key password."
-    die "${problem} Nothing was changed. Store the password of the mail user with these commands, then rerun the recipe. The first command waits for the password and does not show it.
+    die "${problem} Nothing was changed. Store the password of the mail user with these commands, then rerun the recipe. Run the read line alone and enter the password, which stays hidden. Then run the other lines. If you paste all lines together, some shells take the second line as the password.
   read -rs ALERT_PASSWORD
   printf '%s' \"\${ALERT_PASSWORD}\" | ${kubectl} create secret generic ${ALERT_SMTP_PASSWORD_SECRET} -n ${NAMESPACE} --from-file=password=/dev/stdin --dry-run=client -o yaml | ${kubectl} apply -n ${NAMESPACE} --server-side -f -
   unset ALERT_PASSWORD
