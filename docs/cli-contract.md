@@ -358,7 +358,8 @@ netcup-kube app secret <recipe> <name> [flags]
 
 **Rules of `stop` and `start`:**
 - They read all declared workloads first. If one is missing, or if a saved number that `start` needs is not a positive whole number, they refuse before the first change.
-- They print the target and the workloads. Then they need `yes` on a terminal, or `CONFIRM=true` without a terminal. With `--dry-run` or `DRY_RUN=true`, they only print.
+- They print the target and the workloads. Then they need `yes` on a terminal, or `CONFIRM=true` without a terminal. With `--dry-run` or `DRY_RUN=true`, they only print. If the output cannot be written, they refuse before the first change.
+- They read `DRY_RUN` and `CONFIRM` only from the process environment. The same settings in the env file have no effect.
 - If a workload changes between the read and the write, the write is refused. Run the same command again to finish.
 
 **Data file:** `scripts/recipes/<recipe>/app.conf` holds one JSON object. The CLI reads it as data and never executes it. An unknown recipe, a recipe without this file, and a file with an unknown or a missing field refuse before any cluster call. All fields are required:
@@ -773,6 +774,8 @@ Certain operations are considered **dangerous** and require explicit confirmatio
 
 1. **`dns` command:** Overwrites `/etc/caddy/Caddyfile` and restarts Caddy. With `--add-domains`, it changes only the host list and reloads Caddy
 2. **`pair --allow-from`:** Opens UFW firewall port 6443
+3. **`app stop`:** Scales the declared workloads of a recipe to 0
+4. **`app start`:** Scales the declared workloads of a recipe to the saved number of replicas, or to 1
 
 ### Confirmation Mechanism
 

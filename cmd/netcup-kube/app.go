@@ -34,7 +34,10 @@ const (
 	appCallTimeout = 30 * time.Second
 )
 
-var appNamespace = onceFlag{name: "namespace"}
+var (
+	appNamespace = onceFlag{name: "namespace"}
+	ttyPath      = "/dev/tty" // Tests replace it.
+)
 
 var appCmd = &cobra.Command{
 	Use:   "app",
@@ -132,6 +135,8 @@ type appRun struct {
 func (c *appConf) run(do func(appRun) error) error {
 	ctx, stop := signal.NotifyContext(context.Background(), target.InterruptSignals()...)
 	defer stop()
+	// Without this, a write to a closed stdout or stderr ends the process before the cleanup.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	resolver, err := newTargetResolver()
 	if err != nil {
 		return err
@@ -224,7 +229,7 @@ func appScale(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		out := cmd.OutOrStdout()
+		out := bufio.NewWriter(cmd.OutOrStdout()) // Flush returns the first write error.
 		_, _ = fmt.Fprintf(out, "target: context %s, server %s, namespace %s\n",
 			printable(a.target.Context), printable(a.target.Server), printable(a.namespace))
 		type change struct{ name, patch string }
@@ -252,6 +257,9 @@ func appScale(cmd *cobra.Command, args []string) error {
 			_, _ = fmt.Fprintf(out, "deployment %s: from %d to %d replicas\n", name, d.Spec.Replicas, replicas)
 			changes = append(changes, change{name, string(patch)})
 		}
+		if err := out.Flush(); err != nil {
+			return fmt.Errorf("the preview could not be written: %w", err)
+		}
 		if len(changes) == 0 || dryRun || os.Getenv("DRY_RUN") == "true" {
 			return nil
 		}
@@ -269,7 +277,7 @@ func appScale(cmd *cobra.Command, args []string) error {
 
 // confirm needs "yes" on a terminal, or CONFIRM=true without one, as recipe_confirm_or_die does.
 func confirm(ctx context.Context, action string) error {
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	tty, err := os.OpenFile(ttyPath, os.O_RDWR, 0)
 	if err != nil {
 		if os.Getenv("CONFIRM") != "true" {
 			return fmt.Errorf("a run without a terminal requires CONFIRM=true; refusing: %s", action)

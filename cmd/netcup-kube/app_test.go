@@ -28,11 +28,18 @@ fi
 state="$STATE/${4##*/}"
 case "$3" in
 get) [ -z "$INTERRUPT" ] || { kill -TERM $PPID; exec sleep 30; }; [ -f "$state" ] || { echo "Error from server (NotFound): $4" >&2; exit 1; }; cat "$state" ;;
-patch) [ -z "$CONFLICT" ] || { echo 'Error from server (Conflict)' >&2; exit 1; }; printf '%s' "$7" > "$state" ;;
+patch) [ "$CONFLICT" != "${4##*/}" ] || { echo 'Error from server (Conflict)' >&2; exit 1; }; printf '%s' "$7" > "$state" ;;
 exec) exit 7 ;;
 *) exit 64 ;;
 esac
 `
+
+// The CLI child process of a test uses the file TEST_TTY as its terminal.
+func init() {
+	if path := os.Getenv("TEST_TTY"); path != "" {
+		ttyPath = path
+	}
+}
 
 type appFixture struct {
 	installFixture
@@ -58,20 +65,28 @@ func (f appFixture) deploy(t *testing.T, name, annotations string, wanted, ready
 // app runs "netcup-kube app" without a controlling terminal and returns the cluster calls of this run.
 func (f appFixture) app(t *testing.T, env []string, args ...string) (cliResult, string) {
 	t.Helper()
+	var stdout bytes.Buffer
+	res, calls := f.appTo(t, &stdout, env, args...)
+	res.stdout = stdout.String()
+	return res, calls
+}
+
+func (f appFixture) appTo(t *testing.T, stdout io.Writer, env []string, args ...string) (cliResult, string) {
+	t.Helper()
 	if err := os.RemoveAll(f.calls); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(os.Args[0], append([]string{"app"}, args...)...)
 	cmd.Dir, cmd.Env = f.cwd, append(append(f.env, "NETCUP_KUBE_TEST_RUN_MAIN=1"), env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = stdout, &stderr
 	var exitErr *exec.ExitError
 	if err := cmd.Run(); err != nil && !errors.As(err, &exitErr) {
 		t.Fatal(err)
 	}
 	f.assertClean(t)
-	return cliResult{stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()}, readFile(t, f.calls)
+	return cliResult{"", stderr.String(), cmd.ProcessState.ExitCode()}, readFile(t, f.calls)
 }
 
 const (
@@ -162,12 +177,72 @@ func TestAppStopEndsAfterConflictOrInterrupt(t *testing.T) {
 		env, want string
 		patches   int
 	}{
-		{"CONFLICT=1", "deployment llm-proxy was not scaled", 1},
+		{"CONFLICT=llm-proxy", "deployment llm-proxy was not scaled", 1},
 		{"INTERRUPT=1", "deployment llm-proxy could not be read: context canceled", 0}, // app checks that no private file stays
 	} {
 		res, calls := f.app(t, []string{"CONFIRM=true", tc.env}, "stop", "g-way", "--env-file", f.bEnv)
 		if res.code != 1 || !strings.Contains(res.stderr, tc.want) || strings.Count(calls, " patch ") != tc.patches {
 			t.Fatalf("%s: exit %d stderr %s calls\n%s", tc.env, res.code, res.stderr, calls)
+		}
+	}
+}
+
+func TestAppStopRerunFinishesAfterConflict(t *testing.T) {
+	f := newAppFixture(t)
+	f.deploy(t, "llm-proxy", "", 2, 2)
+	f.deploy(t, "llm-proxy-admin", "", 1, 1)
+	stoppedProxy := `{"metadata":{"annotations":{"netcup-kube/replicas":"2"},"resourceVersion":"41"},"spec":{"replicas":0}}`
+	stoppedAdmin := strings.Replace(stoppedProxy, `"2"`, `"1"`, 1)
+	for _, step := range []struct {
+		env, patches, stderr string
+		code                 int
+	}{
+		{"CONFLICT=llm-proxy-admin", patchProxy + stoppedProxy + "\n" + patchAdmin + stoppedAdmin + "\n", "deployment llm-proxy-admin was not scaled", 1},
+		{"CONFLICT=", patchAdmin + stoppedAdmin + "\n", "", 0},
+	} {
+		res, calls := f.app(t, []string{"CONFIRM=true", step.env}, "stop", "g-way", "--env-file", f.bEnv)
+		if res.code != step.code || !strings.Contains(res.stderr, step.stderr) || calls != getProxy+getAdmin+step.patches {
+			t.Fatalf("%s: exit %d stderr %s calls\n%s", step.env, res.code, res.stderr, calls)
+		}
+		if got := readFile(t, filepath.Join(f.state, "llm-proxy")); got != stoppedProxy {
+			t.Fatalf("%s: llm-proxy is %s", step.env, got)
+		}
+	}
+}
+
+func TestAppScaleEndsWhenThePreviewIsLost(t *testing.T) {
+	f := newAppFixture(t)
+	for verb, replicas := range map[string]int{"stop": 1, "start": 0} {
+		f.deploy(t, "cloudroom", "", replicas, replicas)
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = r.Close()
+		// appTo checks that no private file stays.
+		res, calls := f.appTo(t, w, []string{"CONFIRM=true"}, verb, "cloudroom", "--env-file", f.bEnv)
+		_ = w.Close()
+		if res.code != 1 || !strings.Contains(res.stderr, "broken pipe") || calls != "ctx-b -n cloudroom get deployment/cloudroom -o json\n" {
+			t.Fatalf("%s: exit %d stderr %s calls\n%s", verb, res.code, res.stderr, calls)
+		}
+	}
+}
+
+func TestAppStopOnTerminalNeedsYes(t *testing.T) {
+	const prompt = "stop cloudroom (type 'yes' to continue) [no]: "
+	f := newAppFixture(t)
+	tty := filepath.Join(f.state, "tty")
+	for _, tc := range []struct {
+		reply         string
+		code, patches int
+	}{{"no", 1, 0}, {"yes", 0, 1}} {
+		f.deploy(t, "cloudroom", "", 1, 1)
+		// The prompt overwrites the spaces, so the next read returns the reply.
+		writeFile(t, tty, strings.Repeat(" ", len(prompt))+tc.reply+"\n", 0600)
+		// CONFIRM=true does not replace the reply on a terminal.
+		res, calls := f.app(t, []string{"CONFIRM=true", "TEST_TTY=" + tty}, "stop", "cloudroom", "--env-file", f.bEnv)
+		if res.code != tc.code || strings.Count(calls, " patch ") != tc.patches || readFile(t, tty) != prompt+tc.reply+"\n" {
+			t.Fatalf("%s: exit %d stderr %s terminal %q calls\n%s", tc.reply, res.code, res.stderr, readFile(t, tty), calls)
 		}
 	}
 }
@@ -344,11 +419,19 @@ func TestAppConfMatchesRecipe(t *testing.T) {
 		t.Fatal(err)
 	}
 	defaults := readFile(t, "scripts/recipes/recipes.conf")
-	for recipe, namespace := range map[string]string{"cloudroom": "NAMESPACE_CLOUDROOM", "llm-proxy": "NAMESPACE_PLATFORM", "market-signals": "NAMESPACE_MARKET_SIGNALS"} {
+	for recipe, want := range map[string]struct{ namespace, password string }{
+		"cloudroom":      {"NAMESPACE_CLOUDROOM", "token"},
+		"llm-proxy":      {"NAMESPACE_PLATFORM", "management-token"},
+		"market-signals": {"NAMESPACE_MARKET_SIGNALS", "login"},
+	} {
 		t.Run(recipe, func(t *testing.T) {
+			namespace := want.namespace
 			conf, err := loadAppConf(recipe)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if _, ok := conf.Secrets[want.password]; !ok || len(conf.Secrets) != 1 {
+				t.Errorf("app.conf declares the passwords %v, want only %q", conf.Secrets, want.password)
 			}
 			dir := filepath.Join("scripts", "recipes", recipe)
 			install, files := readFile(t, filepath.Join(dir, "install.sh")), ""
