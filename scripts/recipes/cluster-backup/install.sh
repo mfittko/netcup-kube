@@ -73,10 +73,11 @@ while [[ $# -gt 0 ]]; do
   shift || true
 done
 
+# In some locales, [a-z] also matches uppercase letters.
+export LC_ALL=C
 if [[ "${UNINSTALL}" != "true" ]]; then
-  # In some locales, [a-z] also matches uppercase letters.
-  LC_ALL=C require_form --node "${NODE}" '^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$' "a lowercase node name, for example node-1"
-  LC_ALL=C require_form --backup-node "${BACKUP_NODE}" '^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$' "a lowercase node name, for example node-2"
+  require_form --node "${NODE}" '^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$' "a lowercase node name, for example node-1"
+  require_form --backup-node "${BACKUP_NODE}" '^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$' "a lowercase node name, for example node-2"
   [[ "${BACKUP_NODE}" != "${NODE}" ]] || die "--backup-node must differ from --node. A copy on the server node is lost with it."
 
   need_cmd openssl
