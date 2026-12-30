@@ -2,6 +2,7 @@
 # Offline checks of the alert email of the kube-prometheus-stack recipe with stubs of kubectl and helm. Nothing reaches
 # a cluster or a mail server. tests/integration/smoke.sh runs it in CI.
 # With REAL_CHART=true, it also loads the pinned chart from its Helm repository and renders it with the real helm.
+# It then renders the text of the emails with amtool from the Alertmanager image of the chart, which needs Docker.
 # Usage: [REAL_CHART=true] scripts/recipes/kube-prometheus-stack/test.sh
 set -euo pipefail
 
@@ -115,9 +116,23 @@ alertmanager:
     receivers:
       - name: 'null'
       - name: critical-email
-        email_configs: [{to: 'ops@example.com', send_resolved: true}]
+        email_configs:
+          - to: 'ops@example.com'
+            send_resolved: true
+            html: ''
+            text: &alert_text |
+              {{ range .Alerts }}{{ .Status | toUpper }}: {{ .Labels.alertname }}
+              {{ with .Labels.severity }}Severity: {{ . }}
+              {{ end }}{{ with .Labels.namespace }}Namespace: {{ . }}
+              {{ end }}{{ range (.Labels.Remove (stringSlice "alertname" "severity" "namespace" "prometheus")).SortedPairs }}{{ .Name }}: {{ .Value }}
+              {{ end }}{{ with .Annotations.summary }}Summary: {{ . }}
+              {{ end }}{{ with .Annotations.description }}Description: {{ . }}
+              {{ end }}Started: {{ .StartsAt.UTC.Format "2006-01-02 15:04 UTC" }}
+              {{ if eq .Status "resolved" }}Ended: {{ .EndsAt.UTC.Format "2006-01-02 15:04 UTC" }}
+              {{ end }}
+              {{ end }}
       - name: warning-email
-        email_configs: [{to: 'ops@example.com', send_resolved: false}]
+        email_configs: [{to: 'ops@example.com', send_resolved: false, html: '', text: *alert_text}]
 EOF
 install "${MAIL[@]}" -- --password x
 [[ "${rc}" == 0 && "${out}" != *"Alerts send no email."* ]] || fail "with settings (exit ${rc}): ${out}"
@@ -154,6 +169,77 @@ if [[ -n "${REAL_HELM}" ]]; then
   # The route for all other severities.
   grep -qx '  receiver: "null"' <<< "${config}" || fail "wrong root route: ${config}"
   grep -A1 '^  secrets:$' "${TMP}/chart.yaml" | grep -q -- '- alert-mail$' || fail "Alertmanager does not mount the Secret"
+
+  image="$(sed -n 's/^  image: "\{0,1\}\([^" ]*\/alertmanager:[^" ]*\).*/\1/p' "${TMP}/chart.yaml")"
+  [[ -n "${image}" ]] || fail "the chart names no Alertmanager image"
+  amtool() { docker run --rm -i --network none --entrypoint amtool "${image}" "$@"; }
+  amtool check-config <<< "${config}" > "${TMP}/check" 2>&1 || fail "amtool refuses the configuration: $(cat "${TMP}/check")"
+  [[ "$(grep -c '^  - html: ""$' <<< "${config}")" == 2 ]] || fail "not both receivers have an empty html field: ${config}"
+  # text_of <number of the email receiver>: its template without the YAML indentation.
+  text_of() {
+    awk -v n="$1" '/^    text: \|$/ {i++; on = 1; next} !/^      / {on = 0} on && i == n {print substr($0, 7)}' <<< "${config}"
+  }
+  # The substitution cuts the last line break, and amtool prints one after the text.
+  text="$(text_of 1)"
+  [[ "${text}" == *"{{ range .Alerts }}"* && "${text}" == "$(text_of 2)" ]] || fail "not both receivers have the template: ${config}"
+  # renders <case> <alerts>: compares the full text with stdin.
+  renders() {
+    cat > "${TMP}/want"
+    printf '{"status": "firing", "externalURL": "http://external.example.com", "alerts": [%s]}' "$2" |
+      amtool template render --template.glob=/none --template.data=/dev/stdin --template.text="${text}" > "${TMP}/text" || fail "amtool cannot render: $1"
+    ! grep -F '://' "${TMP}/text" || fail "a link in the text: $1"
+    diff "${TMP}/want" "${TMP}/text" || fail "wrong text: $1"
+  }
+  links='"generatorURL": "http://generator.example.com"'
+  one='{"status": "firing", "labels": {"alertname": "PodDown", "severity": "critical", "namespace": "shop", "pod": "web-0", "container": "web", "prometheus": "monitoring/main"},
+    "annotations": {"summary": "The pod is down.", "description": "The pod web-0 does not answer.", "runbook_url": "http://runbook.example.com"},
+    "startsAt": "2026-01-02T01:04:05+02:00", "endsAt": "0001-01-01T00:00:00Z", '"${links}"'}'
+  solved='{"status": "resolved", "labels": {"alertname": "DiskFull", "severity": "critical"},
+    "annotations": {"summary": "The disk is full."}, "startsAt": "2026-01-02T03:04:05Z", "endsAt": "2026-01-02T01:05:00-03:00", '"${links}"'}'
+  no_summary='{"status": "firing", "labels": {"alertname": "NoSummary"},
+    "annotations": {"runbook_url": "http://runbook.example.com"}, "startsAt": "2026-01-02T03:04:05Z", "endsAt": "0001-01-01T00:00:00Z", '"${links}"'}'
+  special='{"status": "firing", "labels": {"alertname": "A\"b'"'"'c", "severity": "warning", "path": "{{ .Status }}\nnext"},
+    "annotations": {"summary": "say \"hi\" }} {{ template \"no\" }}", "description": "line 1\nline 2 <b> & '"'x'"'"}, "startsAt": "2026-01-02T03:04:05Z", "endsAt": "0001-01-01T00:00:00Z", '"${links}"'}'
+  renders "one alert" "${one}" << 'EOF'
+FIRING: PodDown
+Severity: critical
+Namespace: shop
+container: web
+pod: web-0
+Summary: The pod is down.
+Description: The pod web-0 does not answer.
+Started: 2026-01-01 23:04 UTC
+
+EOF
+  renders "several alerts" "${one}, ${solved}, ${no_summary}, ${special}" << 'EOF'
+FIRING: PodDown
+Severity: critical
+Namespace: shop
+container: web
+pod: web-0
+Summary: The pod is down.
+Description: The pod web-0 does not answer.
+Started: 2026-01-01 23:04 UTC
+
+RESOLVED: DiskFull
+Severity: critical
+Summary: The disk is full.
+Started: 2026-01-02 03:04 UTC
+Ended: 2026-01-02 04:05 UTC
+
+FIRING: NoSummary
+Started: 2026-01-02 03:04 UTC
+
+FIRING: A"b'c
+Severity: warning
+path: {{ .Status }}
+next
+Summary: say "hi" }} {{ template "no" }}
+Description: line 1
+line 2 <b> & 'x'
+Started: 2026-01-02 03:04 UTC
+
+EOF
 fi
 
 # Incomplete and malformed settings refuse before any call.
