@@ -632,6 +632,15 @@ expect_folders "${COPIES}" "${future}" "${running}" "${new}" "${kept[@]}" "${bet
 command rm -f -r "${COPIES:?}/${future}"
 pull 0 "OK: the newest copy is ${running}"
 expect_folders "${COPIES}" "${running}" "${new}" "${kept[@]:0:12}" "${between}" keep-me
+# The fourth argument replaces the 14 copies.
+empty_backups
+kept=()
+for run in {0..27}; do kept+=("$(name $((run * 6 + 2)))"); done
+for folder in "${kept[@]}" "$(name $((28 * 6 + 2)))"; do add "${COPIES}" "${folder}" "${manifest}"; done
+pull 0 "OK" 14 28
+expect_folders "${COPIES}" "${kept[@]}"
+pull 0 "OK" 14
+expect_folders "${COPIES}" "${kept[@]:0:14}"
 empty_backups
 pull 1 "no copy"
 

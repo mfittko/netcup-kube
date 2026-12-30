@@ -105,6 +105,7 @@ netcup-kube install <recipe> [recipe-options]
 - `gha-runners` — Install self-hosted GitHub Actions runners for one repo (Actions Runner Controller, runner scale set; fixed namespaces, options below)
 - `cloudroom` — Install a self-hosted Cloudroom Core with Claude Code (access through a Tailscale sidecar, options below)
 - `stalwart` — Install a Stalwart mail, calendar and contacts server (options below)
+- `cluster-backup` — Copy the K3s snapshots, the server token and the settings of K3s and Caddy to a second node, encrypted (options below)
 
 `openclaw` recipe config management:
 - `--config-file <path>` — Supply an OpenClaw JSON/JSON5 template from repo or local path.
@@ -199,10 +200,21 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 - Dry-run performs the live reads and no writes, and does not print the Caddy command.
 - Prerequisites, first sign-in, mail setup, limits, backup and upgrade: [scripts/recipes/stalwart/README.md](../scripts/recipes/stalwart/README.md).
 
+`cluster-backup` recipe options:
+- `--node <name>` — The K3s server node (required). The install refuses an unknown node, and a node that differs from the node of the existing PVC `cluster-backup`.
+- `--backup-node <name>` — Node that stores the copies (required). The install refuses an unknown node, the node of `--node`, and a node that differs from the node of the existing PVC `cluster-backup-copy`.
+- `--recipient-cert <file>` — PEM file with the certificate that encrypts the archives (required). The install refuses a file that contains a private key, and a certificate that is not valid today or cannot encrypt. Only the certificate goes into the cluster.
+- `--uninstall` — Remove the jobs, the backup server and the alert. The archives, the copies, the namespace and the storage class `cluster-backup-copy` stay. Requires confirmation (`CONFIRM=true` without a TTY).
+- The namespace is `cluster-backup`. `--namespace` and `--host` are not accepted.
+- The CronJob `cluster-backup-pack` writes an encrypted archive on the server node every 6 hours, and `cluster-backup-copy` copies it to the backup node. The server node keeps 2 archives, the backup node 28. The install creates an alert only if the cluster has the PrometheusRule CRD.
+- Wrong option values and certificates are refused before any cluster call. All cluster reads come before the first write, and a failed read stops the install.
+- An install needs `openssl` 3 or newer. Dry-run performs the live reads and no writes.
+- Key pair, checks and limits: [scripts/recipes/cluster-backup/README.md](../scripts/recipes/cluster-backup/README.md).
+
 **Common Options:**
 - `--help`, `-h` — Show recipe-specific help
-- `--host <fqdn>` — Create Traefik Ingress for this host (prints the `dns` command that adds the host to Caddy; not accepted by `gha-runners`, `cloudroom` and `market-signals`)
-- `--namespace <name>` — Namespace to install into (recipe-specific default; not accepted by `gha-runners`)
+- `--host <fqdn>` — Create Traefik Ingress for this host (prints the `dns` command that adds the host to Caddy; not accepted by `gha-runners`, `cloudroom`, `market-signals` and `cluster-backup`)
+- `--namespace <name>` — Namespace to install into (recipe-specific default; not accepted by `gha-runners` and `cluster-backup`)
 
 **Environment:**
 - `KUBECONFIG`, `NETCUP_KUBE_CONTEXT` — Selection without `--env-file`

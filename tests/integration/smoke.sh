@@ -115,6 +115,9 @@ bash scripts/recipes/cloudroom/test.sh
 # stalwart manifests, secret handling, printed Caddy command, refusals and backup scripts (stub kubectl, rclone and netcup-kube).
 bash scripts/recipes/stalwart/test.sh
 
+# cluster-backup manifests, refusals and uninstall (stub kubectl). CI runs the parts that need Docker in its own step.
+bash scripts/recipes/cluster-backup/test.sh
+
 # kube-prometheus-stack alert email: values, secret handling, refusals and the printed test command (stub kubectl and helm).
 bash scripts/recipes/kube-prometheus-stack/test.sh
 
