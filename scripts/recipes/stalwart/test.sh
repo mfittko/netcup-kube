@@ -440,7 +440,7 @@ expect_writes "${server_deletions}
 ${backup_deletions}"
 
 # Backup scripts. The clock, the free space, the lock and rclone are stubs, so the results do not depend on the machine.
-SCRIPTS="${TMP}/repo/scripts/recipes/stalwart/backup"
+SCRIPTS="${TMP}/repo/scripts/recipes/backup-lib"
 SOURCE="${TMP}/source"
 COPIES="${TMP}/copies"
 export SOURCE COPIES NOW=1798632000 STUB_FREE_KB=99999999
@@ -529,11 +529,11 @@ expect_folders() {
   want="$(printf '%s\n' "$@" | sort)"
   [[ "${have}" == "${want:-*}" ]] || fail "expected the folders '${want}' in ${directory##*/}, got '${have}'"
 }
-# pull <0|1> <expected output substring>
+# pull <0|1> <expected output substring> [<maximum age in hours>]
 pull() {
   local rc=0
   : > "${CALLS}"
-  OUT="$(sh "${SCRIPTS}/pull.sh" src: "${COPIES}" 2>&1)" || rc=$?
+  OUT="$(sh "${SCRIPTS}/pull.sh" src: "${COPIES}" "${@:3}" 2>&1)" || rc=$?
   [[ "${rc}" == "$1" && "${OUT}" == *"$2"* ]] || fail "pull (rc=${rc}, want $1 '$2')"
 }
 
@@ -616,6 +616,9 @@ expect_folders "${COPIES}" "${new}" "${kept[@]}" "${between}" keep-me
 command rm -f -r "${SOURCE:?}/${new}"
 NOW=$((NOW + 21 * 3600)) pull 0 "OK"
 NOW=$((NOW + 21 * 3600 + 1)) pull 1 "the newest copy is older than 30 hours: ${new}"
+# The third argument replaces the 30 hours.
+NOW=$((NOW + 5 * 3600)) pull 0 "OK" 14
+NOW=$((NOW + 5 * 3600 + 1)) pull 1 "the newest copy is older than 14 hours: ${new}" 14
 expect_folders "${COPIES}" "${new}" "${kept[@]}" "${between}" keep-me
 STUB_FAIL="lsf --dirs-only" pull 1 ""
 expect_folders "${COPIES}" "${new}" "${kept[@]}" "${between}" keep-me

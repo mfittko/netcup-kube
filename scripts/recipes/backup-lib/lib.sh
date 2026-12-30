@@ -1,5 +1,5 @@
 #!/bin/sh
-# Shared by both nodes. Stalwart names a backup after its start time in UTC and writes manifest.json last.
+# Shared by both nodes. The name of a backup is its start time in UTC, and manifest.json is written last.
 
 # only_backups: keeps the lines with the exact name form, oldest first.
 only_backups() { grep -Ex 'backup-[0-9]{8}T[0-9]{6}Z' | sort; }
