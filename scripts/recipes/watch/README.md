@@ -52,6 +52,7 @@ Each counter also has its time of creation (`_created`). The Prometheus of `kube
 ## Limits
 
 - Each workload has at most 200 targets for each direction, and at most 200 domains. Further ones count as `other`. A name with characters other than letters, digits, `.`, `-` and `_`, a name that is an address, and a name without a dot, for example that of a pod, also count as `other`. The limits start again when a collector restarts.
+- The number of workloads has no limit, and the collector keeps the counters of each workload until it restarts. Each pod without an owner that has a new name adds a workload. Many such pods can exceed the memory limit of 64 MB. The collector then restarts, and its counters start again.
 - Connections that exist when the collector starts do not count as new, and only their later bytes count.
 - Byte counters cover only connections that started after the switch. Restart a workload to count the bytes of its old connections.
 - Pods that use the network of the host, and programs on the host, do not count as workloads.
