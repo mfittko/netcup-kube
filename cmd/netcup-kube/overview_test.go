@@ -273,6 +273,75 @@ func TestOverviewComparesVersions(t *testing.T) {
 	}
 }
 
+// The clock of the child process is fixed at 2026-01-02T00:10:00Z.
+func TestOverviewFindsPodsThatStayNotReady(t *testing.T) {
+	const (
+		limit     = "2026-01-02T00:05:00Z"
+		belowIt   = "2026-01-02T00:05:01Z"
+		longAgo   = "2026-01-01T00:00:00Z"
+		scheduled = `{"type":"PodScheduled","status":"True","lastTransitionTime":"` + longAgo + `"}`
+	)
+	since := func(changed string) string {
+		return `"conditions":[` + scheduled + `,{"type":"Ready","status":"False","lastTransitionTime":"` + changed + `"}]`
+	}
+	waits := func(reason string) string { return `{"ready":false,"state":{"waiting":{"reason":"` + reason + `"}}}` }
+	containers := func(statuses ...string) string { return `,"containerStatuses":[` + strings.Join(statuses, ",") + `]` }
+	const job = `,"ownerReferences":[{"kind":"Job"}]`
+	f := newOverviewFixture(t)
+	for _, tc := range []struct{ name, created, owner, status, reason, severity string }{
+		{"just below the limit", longAgo, "", since(belowIt), "Pending", ""},
+		{"at the limit", longAgo, "", since(limit), "Pending", "error"},
+		{"no condition, just below the limit", belowIt, "", `"conditions":[` + scheduled + `]`, "Pending", ""},
+		{"no condition, at the limit", limit, "", `"conditions":[` + scheduled + `]`, "Pending", "error"},
+		{"new pod that starts", belowIt, "", since(belowIt) + containers(waits("ContainerCreating")), "ContainerCreating", ""},
+		{"CrashLoopBackOff", belowIt, "", since(belowIt) + containers(waits("CrashLoopBackOff")), "CrashLoopBackOff", "error"},
+		{"ImagePullBackOff", belowIt, "", since(belowIt) + containers(waits("ImagePullBackOff")), "ImagePullBackOff", "error"},
+		{"ErrImagePull", belowIt, "", since(belowIt) + containers(waits("ErrImagePull")), "ErrImagePull", "error"},
+		{"CreateContainerConfigError", belowIt, "", since(belowIt) + containers(waits("CreateContainerConfigError")), "CreateContainerConfigError", "error"},
+		{"hidden by another container", belowIt, "", since(belowIt) + containers(waits("ContainerCreating"), waits("CrashLoopBackOff")), "ContainerCreating", "error"},
+		{"init container", belowIt, "", since(belowIt) + `,"initContainerStatuses":[` + waits("CrashLoopBackOff") + `]` + containers(waits("PodInitializing")), "CrashLoopBackOff", "error"},
+		{"pod of a Job, just below the limit", longAgo, job, since(belowIt), "Pending", ""},
+		{"pod of a Job, at the limit", longAgo, job, since(limit), "Pending", "warning"},
+		{"pod of a Job that crashes", belowIt, job, since(belowIt) + containers(waits("CrashLoopBackOff")), "CrashLoopBackOff", "warning"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.list(t, "pods", `{"metadata":{"namespace":"a","name":"p","creationTimestamp":"`+tc.created+`"`+tc.owner+`},"status":{"phase":"Pending",`+tc.status+`}}`)
+			res, _ := f.overview(t, nil, "--output", "json")
+			r, data := decodeResult(t, res)
+			if res.code != 0 || !strings.Contains(data, `"podsNotReady":[{"namespace":"a","name":"p","reason":"`+tc.reason+`"}]`) || r.OK != (tc.severity != "error") {
+				t.Fatalf("exit %d result %s", res.code, res.stdout)
+			}
+			if tc.severity == "" {
+				if len(r.Findings) != 0 {
+					t.Fatalf("findings %+v", r.Findings)
+				}
+			} else if len(r.Findings) != 1 || r.Findings[0].Code != "pod-not-ready" || r.Findings[0].Severity != tc.severity {
+				t.Fatalf("findings %+v, want one with severity %s", r.Findings, tc.severity)
+			}
+		})
+	}
+}
+
+func TestOverviewWeighsAMissingWorkloadByNamespace(t *testing.T) {
+	f := newOverviewFixture(t)
+	for namespace, severity := range map[string]string{"platform": "error", "copy": "warning"} {
+		t.Run(namespace, func(t *testing.T) {
+			f.list(t, "deployments", deploymentItem(namespace, "llm-proxy", 1, 1, "llm-proxy", "ghcr.io/mfittko/g-way:0.0.1"))
+			res, _ := f.overview(t, nil, "--output", "json")
+			r, _ := decodeResult(t, res)
+			var got []string
+			for _, f := range r.Findings {
+				if f.Code == "workload-missing" {
+					got = append(got, f.Severity+" "+f.Object)
+				}
+			}
+			if want := severity + " deployment/" + namespace + "/llm-proxy-admin"; len(got) != 1 || got[0] != want || r.OK != (severity == "warning") {
+				t.Fatalf("got %q, want %q, result %s", got, want, res.stdout)
+			}
+		})
+	}
+}
+
 func TestReadingCommandsRefuse(t *testing.T) {
 	const valid = `{"namespace":"n","workloads":["w"],"shell":{"workload":"w","container":"c"},"secrets":{"s":{"secret":"s","key":"k"}}}`
 	probe := func(content string) func(*testing.T, appFixture) {

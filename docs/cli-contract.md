@@ -416,6 +416,7 @@ The selection flags follow the rules of [`netcup-kube target`](#4-netcup-kube-ta
 - A pinned value with a `/` is compared with the complete image, and any other value with the image tag. `version` is the complete image when the image has no tag, and null when the workload or the container does not exist. Without `version` in `app.conf`, `version` and `pinnedVersion` are null.
 - The requested memory of a node is the sum over its pods that are not `Succeeded` or `Failed`. A pod counts with the requests of its containers and its restartable init containers, or with its largest init container if that is higher.
 - A pod is not ready when its phase is not `Succeeded` and its condition `Ready` is not `True`. `reason` is the reason of a container state other than `Completed`, or the phase.
+- `podsNotReady` lists each pod that is not ready. The finding `pod-not-ready` follows when the pod has not been ready for 5 minutes or more. The time counts from the last transition of the condition `Ready`, or from the creation of the pod when that condition is absent. A container or init container that waits with the reason `CrashLoopBackOff`, `ImagePullBackOff`, `ErrImagePull` or `CreateContainerConfigError` gives the finding at once, also when `reason` shows the state of another container.
 
 #### Result of the reading commands
 
@@ -435,10 +436,10 @@ The selection flags follow the rules of [`netcup-kube target`](#4-netcup-kube-ta
 | Code | Severity | Condition |
 |------|----------|-----------|
 | `node-not-ready` | error | The condition `Ready` of a node is not `True`. |
-| `workload-missing` | error | Only `overview`: an installed recipe does not have one of its declared workloads. `app status` refuses with `read-failed`. |
+| `workload-missing` | error, or warning for a copy outside the `namespace` of `app.conf` | Only `overview`: an installed recipe does not have one of its declared workloads. `app status` refuses with `read-failed`. |
 | `replicas-not-ready` | error | A workload has fewer ready than wanted replicas. A stopped workload wants 0 and gives no finding. |
 | `version-differs` | warning | The live version is not the pinned version. |
-| `pod-not-ready` | error, or warning for a pod of a Job | A pod is in `podsNotReady`. |
+| `pod-not-ready` | error, or warning for a pod of a Job | A pod has not been ready for 5 minutes or more, or a container waits with one of the reasons in the rules of [`overview`](#6-netcup-kube-overview). |
 | `cronjob-failed` | error | The last run started after the last success, or there is a last run and no success. No job is active. |
 | `target-invalid` | error | Refusal: the target could not be resolved or bound. |
 | `tunnel-closed` | error | Refusal: the API server on a loopback address does not answer. `next` starts the tunnel. It is absent when no env file selected the target. |

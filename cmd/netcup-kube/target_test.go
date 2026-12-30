@@ -10,13 +10,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mfittko/netcup-kube/internal/target"
 )
 
-// TestMain lets public invocation tests run the CLI entry point in a child process.
+// TestMain lets public invocation tests run the CLI entry point in a child process, with a fixed clock.
 func TestMain(m *testing.M) {
 	if os.Getenv("NETCUP_KUBE_TEST_RUN_MAIN") == "1" {
+		now = func() time.Time { return time.Date(2026, 1, 2, 0, 10, 0, 0, time.UTC) }
 		main()
 		os.Exit(0)
 	}

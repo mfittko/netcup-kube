@@ -23,6 +23,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// now is the clock. Only the test binary replaces it.
+var now = time.Now
+
 var overviewCmd = &cobra.Command{
 	Use:   "overview",
 	Short: "Show the state of the cluster: nodes, recipes, pods that are not ready and CronJobs",
@@ -185,14 +188,20 @@ type cronJobState struct {
 // The types below hold only the fields that overview needs. No type reads a message, because it can hold log lines.
 
 type objectMeta struct {
-	Namespace, Name string
-	OwnerReferences []struct{ Kind string }
+	Namespace, Name   string
+	CreationTimestamp time.Time
+	OwnerReferences   []struct{ Kind string }
 }
 
-type conditions []struct{ Type, Status string }
+type condition struct {
+	Type, Status       string
+	LastTransitionTime time.Time
+}
+
+type conditions []condition
 
 func (c conditions) ready() bool {
-	return slices.Contains(c, struct{ Type, Status string }{"Ready", "True"})
+	return slices.ContainsFunc(c, func(c condition) bool { return c.Type == "Ready" && c.Status == "True" })
 }
 
 type node struct {
@@ -248,6 +257,23 @@ func (p pod) reason() string {
 		}
 	}
 	return p.Status.Phase
+}
+
+// stuck reports whether a pod that is not ready gives a finding: a container waits with a reason of a failure, or 5 minutes passed.
+func (p pod) stuck() bool {
+	for _, c := range slices.Concat(p.Status.InitContainerStatuses, p.Status.ContainerStatuses) {
+		switch c.State.Waiting.Reason {
+		case "CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError":
+			return true
+		}
+	}
+	since := p.Metadata.CreationTimestamp
+	for _, c := range p.Status.Conditions {
+		if c.Type == "Ready" {
+			since = c.LastTransitionTime
+		}
+	}
+	return now().Sub(since) >= 5*time.Minute
 }
 
 type cronJob struct {
@@ -414,7 +440,11 @@ func (data *overviewData) addRecipes(r *result, apps []*appConf, deployments []d
 					return d.Metadata.Namespace == state.Namespace && d.Metadata.Name == name
 				})
 				if i < 0 {
-					r.add("error", "workload-missing", "deployment", state.Namespace, name, "the recipe "+app.recipe+" declares this deployment, but it does not exist")
+					severity := "error"
+					if state.Namespace != app.Namespace {
+						severity = "warning"
+					}
+					r.add(severity, "workload-missing", "deployment", state.Namespace, name, "the recipe "+app.recipe+" declares this deployment, but it does not exist")
 					continue
 				}
 				state.Workloads = append(state.Workloads, r.workload(state.Namespace, name, deployments[i]))
@@ -442,6 +472,9 @@ func (data *overviewData) addPods(r *result, pods []pod) {
 		}
 		state := podState{p.Metadata.Namespace, p.Metadata.Name, p.reason()}
 		data.PodsNotReady = append(data.PodsNotReady, state)
+		if !p.stuck() {
+			continue
+		}
 		severity := "error"
 		if slices.Contains(p.Metadata.OwnerReferences, struct{ Kind string }{"Job"}) {
 			severity = "warning"
