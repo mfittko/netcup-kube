@@ -289,7 +289,7 @@ for setting in \
   "fsGroup: 2000" \
   "allowPrivilegeEscalation: false" \
   $'capabilities:\n              drop: ["ALL"]\n              add: ["NET_BIND_SERVICE"]' \
-  "requests: {memory: 1Gi}" \
+  "requests: {memory: 512Mi}" \
   "limits: {memory: 3Gi}" \
   $'name: STALWART_PUBLIC_URL\n              value: "https://mail.example.com"' \
   $'name: STALWART_RECOVERY_MODE\n              value: "0"' \
@@ -438,8 +438,10 @@ SCRIPTS="${TMP}/repo/scripts/recipes/stalwart/backup"
 SOURCE="${TMP}/source"
 COPIES="${TMP}/copies"
 export SOURCE COPIES NOW=1798632000 STUB_FREE_KB=99999999
+# STUB_FAIL makes the calls fail that contain this text.
 cat > "${TMP}/bin/date" << 'EOF'
 #!/usr/bin/env bash
+[[ -z "${STUB_FAIL:-}" || "$*" != *"${STUB_FAIL}"* ]] || exit 1
 if [[ "$*" == "+%s" ]]; then
   echo "${NOW}"
 elif [[ "$1 $2 $3" == "-u -d @"* && $# == 4 ]]; then
@@ -661,6 +663,22 @@ add "${SOURCE}" "$(name 100)" "${manifest}"
 STUB_RM_FAIL="${fourth}" prune_source 1
 expect_folders "${SOURCE}" "${old}" "${second}" "${third}" "${running}" "${fourth}" backup-20200101
 [[ ! -e "${SOURCE}/${fourth}/manifest.json" ]] || fail "the manifest is not deleted first"
+# Backups from the future take the place of no real backup, and they stay.
+empty_backups
+futures=("$(name -1)" "$(name -25)")
+for folder in "${futures[@]}" "${new}" "${old}"; do add "${SOURCE}" "${folder}" "${manifest}"; done
+prune_source 0
+expect_folders "${SOURCE}" "${futures[@]}" "${new}" "${old}"
+# A third real backup makes the oldest one superfluous, but without the time nothing is deleted. The current second is
+# not the future.
+add "${SOURCE}" "$(name 0)" "${manifest}"
+for call in "+%s" "-u -d @"; do
+  STUB_FAIL="${call}" prune_source 1
+  [[ "${OUT}" == *"the current time cannot be read"* ]] || fail "the output does not name the failed time read"
+  expect_folders "${SOURCE}" "${futures[@]}" "$(name 0)" "${new}" "${old}"
+done
+prune_source 0
+expect_folders "${SOURCE}" "${futures[@]}" "$(name 0)" "${new}"
 
 [[ ! -s "${EDGE}" ]] || fail "the recipe ran netcup-kube: $(cat "${EDGE}")"
 [[ ! -s "${ESCAPES}" ]] || fail "a call that can leave the machine: $(cat "${ESCAPES}")"

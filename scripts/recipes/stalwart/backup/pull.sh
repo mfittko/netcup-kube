@@ -11,9 +11,6 @@ partial="${copies}/.partial"
 # encrypted: reads a manifest. The network between the nodes is not encrypted, so a backup without a key must not pass.
 encrypted() { tr -d ' \t\r\n' | grep -Eq '"key":\{[^{}]*"fingerprint":"[0-9a-fA-F]+"'; }
 
-# utc_name <time in seconds>: the name of a backup that started at this time.
-utc_name() { date -u -d "@$1" +backup-%Y%m%dT%H%M%SZ; }
-
 # later <name> <name>: the first one is later. An empty name is the earliest.
 later() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort | tail -n 1)" = "$1" ]; }
 
@@ -82,7 +79,7 @@ done
 
 newest="$(backups "${copies}" | complete "${copies}" | tail -n 1)"
 if later "${newest}" "${now_name}"; then
-  # It would take the place of a real copy, so this run deletes nothing.
+  # One of the clocks is wrong, so this run deletes nothing.
   echo "FAILED: the newest copy is in the future: ${newest}. Check the clocks of both nodes."
   failed=1
 else
