@@ -50,6 +50,7 @@ NAMESPACE=prod-db STORAGE=50Gi netcup-kube install postgres
 - **cloudroom**: Self-hosted Cloudroom Core with Claude Code for one trusted user (access through a Tailscale sidecar, no `--host`; see [cloudroom/README.md](cloudroom/README.md))
 - **stalwart**: Stalwart server for mail, calendars and contacts (`--node`, `--backup-node` and `--host` are required, or set `STALWART_NODE`, `STALWART_BACKUP_NODE` and `STALWART_HOST`; opens the ports 25, 465 and 993 on the node; copies encrypted backups to the backup node; see [stalwart/README.md](stalwart/README.md))
 - **watch**: cluster-watch, which counts for Prometheus which workload talks to which target, and the DNS queries (no `--host`; see [watch/README.md](watch/README.md))
+- **cluster-backup**: Encrypted copies of the K3s snapshots, the server token and the settings of K3s and Caddy on a second node (`--node`, `--backup-node` and `--recipient-cert` are required; fixed namespace `cluster-backup`, no `--namespace` or `--host`; see [cluster-backup/README.md](cluster-backup/README.md))
 
 ## Usage
 
@@ -98,6 +99,6 @@ recipe-name/
 All recipes:
 - Source `scripts/lib/common.sh` for shared functions
 - Source `scripts/recipes/recipes.conf` for configuration management
-- Follow consistent argument parsing (`--namespace`, `--host`, etc.; exceptions: `gha-runners` uses fixed namespaces and rejects `--namespace` and `--host`, `cloudroom`, `market-signals` and `watch` reject `--host`)
+- Follow consistent argument parsing (`--namespace`, `--host`, etc.; exceptions: `gha-runners` and `cluster-backup` use fixed namespaces and reject `--namespace` and `--host`, `cloudroom`, `market-signals` and `watch` reject `--host`)
 - Provide clear output with connection instructions
 

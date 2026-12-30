@@ -92,6 +92,12 @@ jobs:
       # Loads the pinned chart from its Helm repository and contacts no cluster.
       - name: Check the kube-prometheus-stack recipe with the real chart
         run: REAL_CHART=true scripts/recipes/kube-prometheus-stack/test.sh
+      # Runs the scripts of the jobs and promtool in their images and contacts no cluster.
+      - name: Check the cluster-backup recipe with the real images
+        env:
+          # renovate: datasource=docker depName=docker.io/prom/prometheus
+          PROMETHEUS_IMAGE: docker.io/prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+        run: scripts/recipes/cluster-backup/test.sh
       - name: Build netcup-kube binary for integration tests
         run: |
           make build-go
