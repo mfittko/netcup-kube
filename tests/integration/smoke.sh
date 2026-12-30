@@ -35,6 +35,7 @@ echo "  ✓ netcup-kube ssh --help"
 echo "  ✓ netcup-kube install --help"
 bash tests/integration/llm-proxy-secret.sh
 bash tests/integration/recipe-kubeconfig.sh
+bash tests/integration/printed-kubectl.sh
 bash tests/integration/caddy-add-domains.sh
 
 # metoro --client-service is interpolated into OTTL/YAML; unsafe values must be refused

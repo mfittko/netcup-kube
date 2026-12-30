@@ -70,6 +70,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "${ARGO_NS}" ]] || die "--namespace is required"
+kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
   recipe_confirm_or_die "Uninstall Argo CD resources from namespace ${ARGO_NS}"
@@ -136,7 +137,7 @@ log "Initial admin password"
 echo "  The initial admin password is stored in the 'argocd-initial-admin-secret' Secret"
 echo "  in the '${ARGO_NS}' namespace (if it has not been rotated or the secret deleted)."
 echo "  For authorized cluster admins, you can retrieve it manually with:"
-echo "    kubectl -n ${ARGO_NS} get secret argocd-initial-admin-secret \\"
+echo "    ${kubectl} -n ${ARGO_NS} get secret argocd-initial-admin-secret \\"
 echo "      -o jsonpath='{.data.password}' | base64 -d; echo"
 
 cat << EOF
@@ -144,7 +145,7 @@ cat << EOF
 Next steps
 ----------
 - UI (port-forward):
-    kubectl -n ${ARGO_NS} port-forward svc/argocd-server 8080:443
+    ${kubectl} -n ${ARGO_NS} port-forward svc/argocd-server 8080:443
     Then open: https://localhost:8080  (accept self-signed cert)
 
 - If you exposed via --host, ensure the domain resolves to the node IP and is in your Caddy edge-http list.

@@ -71,6 +71,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "${NAMESPACE}" ]] || die "Namespace is required"
+kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
   recipe_confirm_or_die "Uninstall Kubernetes Dashboard (Helm release 'kubernetes-dashboard') from namespace ${NAMESPACE}"
@@ -164,7 +165,7 @@ echo "Kubernetes Dashboard UI:"
 if [[ -n "${HOST}" ]]; then
   echo "  URL: https://${HOST}/"
 else
-  echo "  Port-forward: kubectl port-forward -n ${NAMESPACE} svc/kubernetes-dashboard-kong-proxy 8443:443"
+  echo "  Port-forward: ${kubectl} port-forward -n ${NAMESPACE} svc/kubernetes-dashboard-kong-proxy 8443:443"
   echo "  Then open: https://localhost:8443"
 fi
 echo
@@ -173,6 +174,6 @@ echo "  - Use a service account token"
 echo "  - Or upload your kubeconfig file"
 echo
 echo "To create an admin service account token:"
-echo "  kubectl create serviceaccount admin-user -n ${NAMESPACE}"
-echo "  kubectl create clusterrolebinding admin-user --clusterrole=cluster-admin --serviceaccount=${NAMESPACE}:admin-user"
-echo "  kubectl create token admin-user -n ${NAMESPACE} --duration=87600h"
+echo "  ${kubectl} create serviceaccount admin-user -n ${NAMESPACE}"
+echo "  ${kubectl} create clusterrolebinding admin-user --clusterrole=cluster-admin --serviceaccount=${NAMESPACE}:admin-user"
+echo "  ${kubectl} create token admin-user -n ${NAMESPACE} --duration=87600h"

@@ -94,12 +94,19 @@ while [[ $# -gt 0 ]]; do
 done
 
 require_form --namespace "${NAMESPACE}" '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$' "a lowercase DNS label, for example stalwart"
+if [[ "${UNINSTALL}" != "true" ]]; then
+  require_form --storage "${STORAGE}" '^[1-9][0-9]*(Mi|Gi|Ti)$' "a whole number with Mi, Gi or Ti, for example 20Gi"
+  require_form --node "${NODE}" '^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$' "a lowercase node name, for example node-1"
+  require_form --backup-node "${BACKUP_NODE}" '^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$' "a lowercase node name, for example node-2"
+  [[ "${BACKUP_NODE}" != "${NODE}" ]] || die "--backup-node must differ from --node. A copy on the mail node is lost with it."
+  require_form --host "${HOST}" '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$' "a lowercase host name with a domain, for example mail.example.com"
+fi
+kubectl="$(recipe_kubectl_command)"
 
 # Without Prometheus, the cluster does not know the kind PrometheusRule, and kubectl fails for it.
 read_rule_crd() { read_object get crd prometheusrules.monitoring.coreos.com -o name; }
 
 if [[ "${UNINSTALL}" == "true" ]]; then
-  kubectl="$(recipe_kubectl_command)"
   recipe_confirm_or_die "Uninstall Stalwart from namespace ${NAMESPACE} (the PVCs, the Secret and the namespace stay)"
   rule_crd="$(read_rule_crd)"
   run recipe_kdelete --cascade=foreground statefulset/stalwart -n "${NAMESPACE}"
@@ -129,12 +136,6 @@ EOF
   exit 0
 fi
 
-require_form --storage "${STORAGE}" '^[1-9][0-9]*(Mi|Gi|Ti)$' "a whole number with Mi, Gi or Ti, for example 20Gi"
-require_form --node "${NODE}" '^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$' "a lowercase node name, for example node-1"
-require_form --backup-node "${BACKUP_NODE}" '^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$' "a lowercase node name, for example node-2"
-[[ "${BACKUP_NODE}" != "${NODE}" ]] || die "--backup-node must differ from --node. A copy on the mail node is lost with it."
-require_form --host "${HOST}" '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$' "a lowercase host name with a domain, for example mail.example.com"
-
 # All reads and refusals come before the first write.
 recovery_secret="$(read_object -n "${NAMESPACE}" get secret stalwart-recovery -o name)"
 # read_claim <name>: prints the size and the node. The scheduler records the node in this annotation when it creates a
@@ -152,7 +153,7 @@ read -r _ copy_pvc_node <<< "${copy_pvc}"
 rule_crd="$(read_rule_crd)"
 for name in "${NODE}" "${BACKUP_NODE}"; do
   node="$(read_object get node "${name}" -o name)"
-  [[ -n "${node}" ]] || die "Node ${name} does not exist. List the nodes with: kubectl get nodes"
+  [[ -n "${node}" ]] || die "Node ${name} does not exist. List the nodes with: ${kubectl} get nodes"
 done
 [[ -z "${pvc_node}" || "${pvc_node}" == "${NODE}" ]] ||
   die "The PVC stalwart is on node ${pvc_node}. Moving the pod to ${NODE} requires a data migration. Use --node ${pvc_node}."
@@ -197,13 +198,13 @@ run k apply -f - <<< "${manifests}"
 log "Waiting for Stalwart to be ready"
 run k -n "${NAMESPACE}" rollout status statefulset/stalwart --timeout=600s ||
   die "Stalwart is not ready. Another process can use port 25, 465 or 993 on the node. Check the pod, then rerun the install:
-  kubectl -n ${NAMESPACE} describe pod stalwart-0
-  kubectl -n ${NAMESPACE} logs statefulset/stalwart
+  ${kubectl} -n ${NAMESPACE} describe pod stalwart-0
+  ${kubectl} -n ${NAMESPACE} logs statefulset/stalwart
 Kubernetes does not replace a pod that never became ready. After you fix the cause, delete it:
-  kubectl -n ${NAMESPACE} delete pod stalwart-0"
+  ${kubectl} -n ${NAMESPACE} delete pod stalwart-0"
 run k -n "${NAMESPACE}" rollout status deployment/stalwart-backup --timeout=300s ||
   die "The mail server is ready, but the backup server is not. Check its pod, then rerun the install:
-  kubectl -n ${NAMESPACE} describe pod -l app=stalwart-backup"
+  ${kubectl} -n ${NAMESPACE} describe pod -l app=stalwart-backup"
 
 exit_if_dry_run
 log "Stalwart is ready."
@@ -213,8 +214,8 @@ if [[ -n "${recovery_secret}" || "${create_secret}" == "true" ]]; then
 The recovery administrator is active and has full access. Next steps:
   1. Follow "First sign-in" in scripts/recipes/stalwart/README.md and create a permanent administrator.
   2. Then remove the recovery administrator:
-     kubectl -n ${NAMESPACE} delete secret/stalwart-recovery
-     kubectl -n ${NAMESPACE} rollout restart statefulset/stalwart
+     ${kubectl} -n ${NAMESPACE} delete secret/stalwart-recovery
+     ${kubectl} -n ${NAMESPACE} rollout restart statefulset/stalwart
 
 EOF
 fi

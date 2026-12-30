@@ -60,6 +60,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "${NAMESPACE}" ]] || die "Namespace is required"
+kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
   recipe_confirm_or_die "Uninstall Sealed Secrets (Helm release 'sealed-secrets') from namespace ${NAMESPACE}"
@@ -97,10 +98,10 @@ echo "  2. Fetch the public certificate:"
 echo "     kubeseal --fetch-cert --controller-namespace=${NAMESPACE} > pub-sealed-secrets.pem"
 echo
 echo "  3. Create a sealed secret:"
-echo "     kubectl create secret generic mysecret --dry-run=client --from-literal=password=mypass -o yaml | \\"
+echo "     ${kubectl} create secret generic mysecret --dry-run=client --from-literal=password=mypass -o yaml | \\"
 echo "       kubeseal --controller-namespace=${NAMESPACE} --format yaml > mysealedsecret.yaml"
 echo
 echo "  4. Apply the sealed secret (safe to commit to Git):"
-echo "     kubectl apply -f mysealedsecret.yaml"
+echo "     ${kubectl} apply -f mysealedsecret.yaml"
 echo
 echo "The controller will automatically decrypt it into a regular Secret."

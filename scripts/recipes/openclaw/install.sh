@@ -290,6 +290,24 @@ done
 
 [[ -n "${NAMESPACE}" ]] || die "Namespace is required"
 [[ -n "${STORAGE}" ]] || die "Storage size is required"
+if [[ "${UNINSTALL}" != "true" ]]; then
+  [[ -n "${SECRET_NAME}" ]] || die "Secret name cannot be empty."
+  [[ -n "${OPENCLAW_CONFIG_FILE}" ]] || die "OpenClaw config file is required."
+  [[ -f "${OPENCLAW_CONFIG_FILE}" ]] || die "OpenClaw config file not found: ${OPENCLAW_CONFIG_FILE}"
+  [[ "${OPENCLAW_CONFIG_MODE}" == "merge" || "${OPENCLAW_CONFIG_MODE}" == "overwrite" ]] || die "Invalid config mode '${OPENCLAW_CONFIG_MODE}'. Expected: merge or overwrite."
+  [[ "${WORKSPACE_BOOTSTRAP_MODE}" == "overwrite" || "${WORKSPACE_BOOTSTRAP_MODE}" == "off" ]] || die "Invalid workspace bootstrap mode '${WORKSPACE_BOOTSTRAP_MODE}'. Expected: overwrite or off."
+  if [[ "${WORKSPACE_BOOTSTRAP_MODE}" != "off" ]]; then
+    [[ -n "${AGENT_WORKSPACE_DIR}" ]] || die "Agent workspace directory is required unless --workspace-bootstrap-mode=off"
+    [[ -d "${AGENT_WORKSPACE_DIR}" ]] || die "Agent workspace directory not found: ${AGENT_WORKSPACE_DIR}"
+  fi
+  [[ -n "${METORO_NAMESPACE}" ]] || die "Metoro namespace is required"
+  [[ -n "${METORO_TOKEN}" ]] || die "Metoro token is required. Set METORO_BEARER_TOKEN or pass --metoro-token."
+  [[ -n "${OTEL_SERVICE_NAME}" ]] || die "OTEL service name is required"
+  if [[ -n "${CA_SECRET_NAME}" ]] && [[ -z "${CA_SECRET_KEY}" ]]; then
+    die "CA secret key cannot be empty when --ca-secret is set"
+  fi
+fi
+kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
   recipe_confirm_or_die "Uninstall OpenClaw from namespace ${NAMESPACE} (deletes its PVC and data)"
@@ -303,27 +321,11 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   echo
   log "OpenClaw uninstalled. Metoro is kept (remove with: netcup-kube install metoro --uninstall --namespace ${METORO_NAMESPACE})."
   log "Note: helm uninstall deletes the chart-owned 'openclaw' PVC and its data."
-  log "To remove namespace: kubectl delete namespace ${NAMESPACE}"
+  log "To remove namespace: ${kubectl} delete namespace ${NAMESPACE}"
   exit 0
 fi
 
-[[ -n "${SECRET_NAME}" ]] || die "Secret name cannot be empty."
-[[ -n "${OPENCLAW_CONFIG_FILE}" ]] || die "OpenClaw config file is required."
-[[ -f "${OPENCLAW_CONFIG_FILE}" ]] || die "OpenClaw config file not found: ${OPENCLAW_CONFIG_FILE}"
 EFFECTIVE_OPENCLAW_CONFIG_FILE="${OPENCLAW_CONFIG_FILE}"
-[[ "${OPENCLAW_CONFIG_MODE}" == "merge" || "${OPENCLAW_CONFIG_MODE}" == "overwrite" ]] || die "Invalid config mode '${OPENCLAW_CONFIG_MODE}'. Expected: merge or overwrite."
-[[ "${WORKSPACE_BOOTSTRAP_MODE}" == "overwrite" || "${WORKSPACE_BOOTSTRAP_MODE}" == "off" ]] || die "Invalid workspace bootstrap mode '${WORKSPACE_BOOTSTRAP_MODE}'. Expected: overwrite or off."
-if [[ "${WORKSPACE_BOOTSTRAP_MODE}" != "off" ]]; then
-  [[ -n "${AGENT_WORKSPACE_DIR}" ]] || die "Agent workspace directory is required unless --workspace-bootstrap-mode=off"
-  [[ -d "${AGENT_WORKSPACE_DIR}" ]] || die "Agent workspace directory not found: ${AGENT_WORKSPACE_DIR}"
-fi
-[[ -n "${METORO_NAMESPACE}" ]] || die "Metoro namespace is required"
-[[ -n "${METORO_TOKEN}" ]] || die "Metoro token is required. Set METORO_BEARER_TOKEN or pass --metoro-token."
-[[ -n "${OTEL_SERVICE_NAME}" ]] || die "OTEL service name is required"
-if [[ -n "${CA_SECRET_NAME}" ]] && [[ -z "${CA_SECRET_KEY}" ]]; then
-  die "CA secret key cannot be empty when --ca-secret is set"
-fi
-
 if [[ -n "${HOST}" ]]; then
   if [[ "${OPENCLAW_CONFIG_FILE}" == "${SCRIPT_DIR}/openclaw.json" ]]; then
     command -v python3 > /dev/null 2>&1 || die "python3 is required to materialize host-aware OpenClaw config when --host is set"
@@ -430,7 +432,7 @@ OpenClaw requires a pre-created Kubernetes Secret for credentials.
 The secret should contain the necessary API keys, tokens, or credentials.
 
 To create the secret, run:
-  kubectl create secret generic ${SECRET_NAME} \\
+  ${kubectl} create secret generic ${SECRET_NAME} \\
     --from-literal=OPENCLAW_GATEWAY_TOKEN=YOUR_GATEWAY_TOKEN \\
     --from-literal=DISCORD_BOT_TOKEN=YOUR_DISCORD_BOT_TOKEN \\
     --from-literal=GITHUB_TOKEN=YOUR_GITHUB_TOKEN \\
@@ -440,7 +442,7 @@ To create the secret, run:
     --namespace ${NAMESPACE}
 
 Or create from a file:
-  kubectl create secret generic ${SECRET_NAME} \\
+  ${kubectl} create secret generic ${SECRET_NAME} \\
     --from-file=credentials.json=path/to/credentials.json \\
     --namespace ${NAMESPACE}
 
@@ -566,12 +568,12 @@ helm "${HELM_OPENCLAW_ARGS[@]}" || {
 ERROR: Failed to install OpenClaw.
 
 Troubleshooting:
-1. Check pod status: kubectl -n ${NAMESPACE} get pods
-2. Check pod events: kubectl -n ${NAMESPACE} describe pod -l app.kubernetes.io/instance=openclaw
-3. Verify secret exists: kubectl -n ${NAMESPACE} get secret ${SECRET_NAME}
-4. Check logs: kubectl -n ${NAMESPACE} logs -l app.kubernetes.io/instance=openclaw
+1. Check pod status: ${kubectl} -n ${NAMESPACE} get pods
+2. Check pod events: ${kubectl} -n ${NAMESPACE} describe pod -l app.kubernetes.io/instance=openclaw
+3. Verify secret exists: ${kubectl} -n ${NAMESPACE} get secret ${SECRET_NAME}
+4. Check logs: ${kubectl} -n ${NAMESPACE} logs -l app.kubernetes.io/instance=openclaw
 5. Verify secret is accessible in pod environment:
-   kubectl -n ${NAMESPACE} exec -it <pod-name> -- env | grep -i api
+   ${kubectl} -n ${NAMESPACE} exec -it <pod-name> -- env | grep -i api
 6. If secret wiring failed, check the chart's app-template structure at:
    https://github.com/serhanekicii/openclaw-helm
 
@@ -670,19 +672,19 @@ EOF
 
 cat << EOF
 1. Confirm monitoring components are ready:
-  kubectl -n ${METORO_NAMESPACE} get pods
+  ${kubectl} -n ${METORO_NAMESPACE} get pods
 
 2. Check exporter ingestion endpoints and delivery status:
-  kubectl -n ${METORO_NAMESPACE} logs deployment/metoro-exporter --tail=100
+  ${kubectl} -n ${METORO_NAMESPACE} logs deployment/metoro-exporter --tail=100
 
 3. Validate OpenClaw service discovery in collected telemetry:
-  kubectl -n ${METORO_NAMESPACE} logs deployment/metoro-exporter --tail=300 | grep -i openclaw
+  ${kubectl} -n ${METORO_NAMESPACE} logs deployment/metoro-exporter --tail=300 | grep -i openclaw
 
 4. Verify node-level agent coverage:
-  kubectl -n ${METORO_NAMESPACE} get daemonset metoro-node-agent
+  ${kubectl} -n ${METORO_NAMESPACE} get daemonset metoro-node-agent
 
 5. Verify OpenClaw OTLP settings in pod environment:
-  kubectl -n ${NAMESPACE} exec deployment/openclaw -c main -- env | grep '^OTEL_'
+  ${kubectl} -n ${NAMESPACE} exec deployment/openclaw -c main -- env | grep '^OTEL_'
 
 6. Open the Metoro dashboard (cloud):
   https://us-east.metoro.io
@@ -728,11 +730,11 @@ fi
 
 cat << EOF
 - Via port-forward:
-  kubectl -n ${NAMESPACE} port-forward svc/${OPENCLAW_SVC} 8080:80
+  ${kubectl} -n ${NAMESPACE} port-forward svc/${OPENCLAW_SVC} 8080:80
   Then open: http://localhost:8080
 
 To retrieve credentials from the secret:
-  kubectl -n ${NAMESPACE} get secret ${SECRET_NAME} -o yaml
+  ${kubectl} -n ${NAMESPACE} get secret ${SECRET_NAME} -o yaml
 
 Next steps:
 -----------

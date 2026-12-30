@@ -365,6 +365,26 @@ if [[ "${UNINSTALL}" != "true" ]]; then
 fi
 recipe_check_kubeconfig "${DRY_RUN}"
 need_cmd helm
+if [[ "${UNINSTALL}" != "true" ]]; then
+  host_list_form="a comma-separated list of lowercase DNS names without a port, for example a.example.com,b.example.com"
+  [[ -z "${HOSTNAME_MAIN}" ]] || require_form --host "${HOSTNAME_MAIN}" "^${DNS_NAME_RE}(,${DNS_NAME_RE})*\$" "${host_list_form}"
+  [[ -z "${HOSTNAME_ADMIN}" ]] || require_form --admin-host "${HOSTNAME_ADMIN}" "^${DNS_NAME_RE}(,${DNS_NAME_RE})*\$" "${host_list_form}"
+  CHART_VERSION="${CHART_VERSION:-${CHART_VERSION_LLM_PROXY}}"
+  # Helm would also accept a range, and a range is no image tag.
+  require_form --chart-version "${CHART_VERSION}" '^[0-9]+\.[0-9]+\.[0-9]+$' "one version of the form X.Y.Z, for example 0.2.0"
+  # Without a tag, the chart uses its appVersion, for example v0.2.0. No image has a tag with a "v".
+  IMAGE_TAG="${IMAGE_TAG:-${CHART_VERSION}}"
+  if [[ -n "${DB_DRIVER}" ]]; then
+    DB_DRIVER="$(printf '%s' "${DB_DRIVER}" | tr '[:upper:]' '[:lower:]')"
+    case "${DB_DRIVER}" in
+      sqlite | postgres | mysql) ;;
+      *)
+        die "Invalid --db-driver/LLM_PROXY_DB_DRIVER value: '${DB_DRIVER}' (expected sqlite|postgres|mysql)"
+        ;;
+    esac
+  fi
+fi
+kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
   recipe_confirm_or_die "Uninstall llm-proxy (Helm release '${RELEASE}') and its dedicated MySQL and Redis instances from namespace ${NAMESPACE}"
@@ -379,31 +399,12 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   exit 0
 fi
 
-host_list_form="a comma-separated list of lowercase DNS names without a port, for example a.example.com,b.example.com"
-[[ -z "${HOSTNAME_MAIN}" ]] || require_form --host "${HOSTNAME_MAIN}" "^${DNS_NAME_RE}(,${DNS_NAME_RE})*\$" "${host_list_form}"
-[[ -z "${HOSTNAME_ADMIN}" ]] || require_form --admin-host "${HOSTNAME_ADMIN}" "^${DNS_NAME_RE}(,${DNS_NAME_RE})*\$" "${host_list_form}"
-CHART_VERSION="${CHART_VERSION:-${CHART_VERSION_LLM_PROXY}}"
-# Helm would also accept a range, and a range is no image tag.
-require_form --chart-version "${CHART_VERSION}" '^[0-9]+\.[0-9]+\.[0-9]+$' "one version of the form X.Y.Z, for example 0.2.0"
-# Without a tag, the chart uses its appVersion, for example v0.2.0. No image has a tag with a "v".
-IMAGE_TAG="${IMAGE_TAG:-${CHART_VERSION}}"
-
 log "Installing llm-proxy into namespace: ${NAMESPACE}"
 
 log "Temporary measure: forcing image.pullPolicy=Always (until automated patch releases exist)"
 recipe_ensure_namespace "${NAMESPACE}"
 
 PLATFORM_NS="${NAMESPACE_PLATFORM}"
-
-if [[ -n "${DB_DRIVER}" ]]; then
-  DB_DRIVER="$(printf '%s' "${DB_DRIVER}" | tr '[:upper:]' '[:lower:]')"
-  case "${DB_DRIVER}" in
-    sqlite | postgres | mysql) ;;
-    *)
-      die "Invalid --db-driver/LLM_PROXY_DB_DRIVER value: '${DB_DRIVER}' (expected sqlite|postgres|mysql)"
-      ;;
-  esac
-fi
 
 # If MySQL is explicitly selected, do not auto-configure platform Postgres.
 if [[ "${DB_DRIVER}" == "mysql" ]]; then
@@ -827,8 +828,8 @@ log "llm-proxy installed successfully."
 recipe_maybe_add_edge_http_domain "${HOSTNAME_MAIN}${HOSTNAME_MAIN:+${HOSTNAME_ADMIN:+,}}${HOSTNAME_ADMIN}"
 echo
 echo "Inspect resources:"
-echo "  kubectl get all -n ${NAMESPACE} -l app.kubernetes.io/instance=${RELEASE}"
+echo "  ${kubectl} get all -n ${NAMESPACE} -l app.kubernetes.io/instance=${RELEASE}"
 echo
 echo "Port-forward (default service name depends on chart fullname):"
-echo "  kubectl get svc -n ${NAMESPACE} | grep -i llm-proxy"
-echo "  kubectl port-forward -n ${NAMESPACE} svc/${RELEASE} 8080:8080  # or svc/${RELEASE}-llm-proxy"
+echo "  ${kubectl} get svc -n ${NAMESPACE} | grep -i llm-proxy"
+echo "  ${kubectl} port-forward -n ${NAMESPACE} svc/${RELEASE} 8080:8080  # or svc/${RELEASE}-llm-proxy"
