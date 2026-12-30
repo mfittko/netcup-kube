@@ -8,7 +8,7 @@
 - Security updates come with the next daily run.
 - The issue "Dependency Dashboard" lists all updates. Tick an update there to get its pull request with the next run. Two groups wait there for the tick:
   - Updates that need an approval: a new minor or major version of Stalwart, and a new major version of RedisInsight and of the charts for monitoring, PostgreSQL, MySQL and Redis.
-  - Updates without a release date. The registry `ghcr.io`, which holds the Trivy image, gives no dates.
+  - Updates without a release date. The registry `ghcr.io`, which holds the Trivy image, gives no dates. Single versions on `docker.io` can also have no date, for example of the PostgreSQL chart.
 - A run by hand ignores the Monday schedule: `gh workflow run renovate.yml`. The other rules still apply.
 
 ## Add a version to recipes.conf

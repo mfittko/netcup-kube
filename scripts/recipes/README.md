@@ -9,7 +9,7 @@ All Helm chart versions, container images, and default settings are centrally ma
 ### Updating Configuration
 
 1. Edit `scripts/recipes/recipes.conf`
-2. Update the relevant variable(s)
+2. Update the relevant variable(s). A new version or image needs a source comment or an exception comment directly above it: [docs/dependency-updates.md](../../docs/dependency-updates.md#add-a-version-to-recipesconf)
 3. Test the installation
 4. Commit the change
 
