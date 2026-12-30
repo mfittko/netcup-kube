@@ -54,6 +54,9 @@ Examples:
   netcup-kube app secret market-signals login`,
 	// Replaces the root hook: like the target commands, app reads only its own selection inputs.
 	PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
+	// Cobra checks Args only for a command with a run function. Without both, a mistyped subcommand exits 0.
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 }
 
 func init() {

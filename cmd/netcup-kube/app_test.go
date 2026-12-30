@@ -389,6 +389,18 @@ func TestAppRefusesRecipeBeforeClusterCall(t *testing.T) {
 	}
 }
 
+func TestAppRefusesUnknownSubcommand(t *testing.T) {
+	f := newAppFixture(t)
+	res, calls := f.app(t, []string{"CONFIRM=true"}, "stpo", "g-way", "--env-file", f.bEnv)
+	if res.code != 1 || calls != "" || !strings.Contains(res.stderr, `unknown command "stpo"`) {
+		t.Fatalf("exit %d stderr %s calls %s", res.code, res.stderr, calls)
+	}
+	res, calls = f.app(t, nil)
+	if res.code != 0 || calls != "" || !strings.Contains(res.stdout, "Available Commands:") {
+		t.Fatalf("without arguments: exit %d stdout %s stderr %s calls %s", res.code, res.stdout, res.stderr, calls)
+	}
+}
+
 func TestAppTargetSelection(t *testing.T) {
 	f := newAppFixture(t)
 	f.deploy(t, "cloudroom", "", 1, 1)

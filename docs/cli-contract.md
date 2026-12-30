@@ -61,7 +61,7 @@ netcup-kube <command> [options]
 
 **Requirements:**
 - Commands that modify the cluster (`bootstrap`, `join`, `dns`, `pair`) must run as root (via `sudo` or as root user)
-- Commands that interact with the cluster (`install`) require `kubectl` on `PATH`, an existing kubeconfig and a reachable API server
+- Commands that interact with the cluster (`install`, `app`) require `kubectl` on `PATH`, an existing kubeconfig and a reachable API server
 - Requires Debian-based system (tested on Debian 13)
 
 ---
