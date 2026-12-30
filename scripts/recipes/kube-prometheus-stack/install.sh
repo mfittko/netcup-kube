@@ -165,6 +165,18 @@ if [[ "${MAIL}" == "true" ]]; then
   unset ALERT_PASSWORD
 If the namespace does not exist, create it first: ${kubectl} create namespace ${NAMESPACE}"
   fi
+  # The default HTML of Alertmanager links to its internal address, which spam filters reject. An empty html field sends
+  # only this text. The indentation belongs to the YAML block below.
+  mail_text='              {{ range .Alerts }}{{ .Status | toUpper }}: {{ .Labels.alertname }}
+              {{ with .Labels.severity }}Severity: {{ . }}
+              {{ end }}{{ with .Labels.namespace }}Namespace: {{ . }}
+              {{ end }}{{ range (.Labels.Remove (stringSlice "alertname" "severity" "namespace" "prometheus")).SortedPairs }}{{ .Name }}: {{ .Value }}
+              {{ end }}{{ with .Annotations.summary }}Summary: {{ . }}
+              {{ end }}{{ with .Annotations.description }}Description: {{ . }}
+              {{ end }}Started: {{ .StartsAt.UTC.Format "2006-01-02 15:04 UTC" }}
+              {{ if eq .Status "resolved" }}Ended: {{ .EndsAt.UTC.Format "2006-01-02 15:04 UTC" }}
+              {{ end }}
+              {{ end }}'
   # repeat_interval of the warnings: Alertmanager compares it with the time after the last delivery, so 24h would skip
   # every second day. All other alerts keep the root route of the chart, which goes to the receiver 'null'.
   chart_values+="
@@ -194,9 +206,14 @@ alertmanager:
     receivers:
       - name: 'null'
       - name: critical-email
-        email_configs: [{to: '${ALERT_SMTP_TO}', send_resolved: true}]
+        email_configs:
+          - to: '${ALERT_SMTP_TO}'
+            send_resolved: true
+            html: ''
+            text: &alert_text |
+${mail_text}
       - name: warning-email
-        email_configs: [{to: '${ALERT_SMTP_TO}', send_resolved: false}]"
+        email_configs: [{to: '${ALERT_SMTP_TO}', send_resolved: false, html: '', text: *alert_text}]"
 fi
 
 # Ensure namespace exists

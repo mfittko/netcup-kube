@@ -77,6 +77,24 @@ Alertmanager can send alerts through a mail server, for example the [Stalwart re
 
 A rerun without the variables removes the email setup. The Secret stays. To change the password, repeat step 1. Alertmanager needs no restart, but Kubernetes can take about a minute to update the mounted Secret.
 
+Each email is plain text. It has these lines for each alert, and a line without a value is left out:
+
+- The state and the name, for example `FIRING: KubePodCrashLooping`.
+- The severity and the namespace.
+- Every other label, for example `pod: web-0`. The label `prometheus` is left out.
+- The summary and the description.
+- The start time in UTC. A resolved alert also has the end time.
+
+The recipe adds no link to Alertmanager, Prometheus or a runbook, because spam filters reject links to internal names. If a label, a summary or a description contains a link, the email shows it.
+
+If an email arrives in the spam folder, open its source in the mail program. Some mail servers add their spam result as a header, for example `X-Spamd-Result`, `X-Rspamd-Action` or `X-Spam-Status`. The names of the rules differ between spam filters. These are names of Rspamd:
+
+| Rule | Meaning |
+|---|---|
+| `URI_NO_TLD` | The email has a link to an internal name. This rule must not appear, unless a label, a summary or a description contains such a link. |
+| `MIME_MA_MISSING_TEXT`, `MIME_HTML_ONLY` | The email has no plain text part. These rules must not appear. If they do, read [Update](#update) and run the recipe again with the same `ALERT_SMTP_*` variables. |
+| `MID_RHS_NOT_FQDN` | The Message-ID contains the name of the pod. This rule can stay, because its score is low. |
+
 Limits:
 
 - A mail server in the same cluster cannot report its own failure or the failure of its node.
