@@ -359,7 +359,7 @@ func TestReadingCommandsRefuse(t *testing.T) {
 	replace := func(kind, content string) func(*testing.T, appFixture) {
 		return func(t *testing.T, f appFixture) { writeFile(t, filepath.Join(f.state, kind), content, 0600) }
 	}
-	overview, status := []string{"overview"}, []string{"app", "status", "cloudroom"}
+	overview, status, check := []string{"overview"}, []string{"app", "status", "cloudroom"}, []string{"app", "check", "cloudroom"}
 	for _, tc := range []struct {
 		name          string
 		args          []string
@@ -388,6 +388,10 @@ func TestReadingCommandsRefuse(t *testing.T) {
 			}},
 		{name: "closed tunnel", args: overview, setup: func(t *testing.T, f appFixture) { f.writeB(t, "https://127.0.0.1:1") }, code: "tunnel-closed", message: "is not reachable", target: true},
 		{name: "closed tunnel", args: status, setup: func(t *testing.T, f appFixture) { f.writeB(t, "https://127.0.0.1:1") }, code: "tunnel-closed", message: "is not reachable", target: true},
+		{name: "closed tunnel", args: check, setup: func(t *testing.T, f appFixture) { f.writeB(t, "https://127.0.0.1:1") }, code: "tunnel-closed", message: "is not reachable", target: true},
+		{name: "unknown recipe", args: []string{"app", "check", "none"}, code: "recipe-invalid", message: "unknown recipe: none"},
+		{name: "unreadable selection", args: check, setup: func(t *testing.T, f appFixture) { f.writeBEnv(t, "X=1\n") }, code: "target-invalid", message: "sets no KUBECONFIG"},
+		{name: "interrupt", args: check, env: "INTERRUPT=1", code: "read-failed", message: "context canceled", target: true, calls: 1},
 		{name: "closed tunnel without an env file", args: overview, setup: func(t *testing.T, f appFixture) { f.writeB(t, "https://127.0.0.1:1") }, code: "tunnel-closed", message: "netcup-kube ssh tunnel start --env-file <deployment.env>", target: true, noEnvFile: true},
 		{name: "nodes fail", args: overview, setup: remove("nodes"), code: "read-failed", message: "nodes could not be read", target: true, calls: 1},
 		{name: "pods fail", args: overview, setup: remove("pods"), code: "read-failed", message: "pods could not be read", target: true, calls: 2},
@@ -447,6 +451,7 @@ func TestReadingCommandsRefuseTheCommandLine(t *testing.T) {
 	for _, args := range [][]string{
 		{"overview", "--output", "yaml"}, {"overview", "--output", "json", "--unknown"}, {"overview", "--output", "json", "extra"},
 		{"app", "status", "cloudroom", "--output", "yaml"}, {"app", "status", "--output", "json"},
+		{"app", "check", "cloudroom", "--output", "yaml"}, {"app", "check", "--output", "json"},
 	} {
 		var stdout bytes.Buffer
 		res, calls := f.runTo(t, &stdout, nil, append(args, "--env-file", f.bEnv)...)

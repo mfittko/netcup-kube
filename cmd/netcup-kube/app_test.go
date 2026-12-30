@@ -376,11 +376,14 @@ func TestAppRefusesRecipeBeforeClusterCall(t *testing.T) {
 		{"probe", strings.Replace(valid, `,"container":"c"`, "", 1), "malformed"},
 		{"probe", strings.Replace(valid, `,"key":"k"`, "", 1), "malformed"},
 		{"probe", strings.Replace(valid, `{"s":{"secret":"s","key":"k"}}`, "{}", 1), "malformed"},
+		{"probe", strings.Replace(valid, "{", `{"checks":{"i":"health"},`, 1), "malformed"},
+		{"probe", strings.Replace(valid, "{", `{"checks":{"i":""},`, 1), "malformed"},
+		{"probe", strings.Replace(valid, "{", `{"checks":{"":"/"},`, 1), "malformed"},
 	} {
 		if tc.conf != "" {
 			writeFile(t, conf, tc.conf, 0600)
 		}
-		for _, args := range [][]string{{"status", tc.recipe}, {"stop", tc.recipe}, {"start", tc.recipe}, {"shell", tc.recipe}, {"secret", tc.recipe, "s"}} {
+		for _, args := range [][]string{{"status", tc.recipe}, {"check", tc.recipe}, {"stop", tc.recipe}, {"start", tc.recipe}, {"shell", tc.recipe}, {"secret", tc.recipe, "s"}} {
 			res, calls := f.app(t, []string{"CONFIRM=true"}, append(args, "--env-file", f.bEnv)...)
 			if res.code != 1 || calls != "" || !strings.Contains(res.stderr, tc.want) {
 				t.Fatalf("%q with %s: exit %d stderr %s calls %s", args, tc.conf, res.code, res.stderr, calls)
@@ -485,7 +488,16 @@ func TestAppConfMatchesRecipe(t *testing.T) {
 				secret := conf.Secrets["management-token"]
 				contains(install, `SECRET_NAME="${RELEASE}`+strings.TrimPrefix(secret.Secret, conf.Workloads[0])+`"`)
 				contains(install, "secrets.managementToken.existingSecret.key="+secret.Key+`"`)
+				// The chart names each Ingress after its Deployment.
+				if len(conf.Checks) != 2 {
+					t.Errorf("checks %q", conf.Checks)
+				}
+				contains(install, `add_ingress_hosts ingress "${HOSTNAME_MAIN}" /v1 `+conf.Checks[conf.Workloads[0]]+"\n")
+				contains(install, `add_ingress_hosts admin.ingress "${HOSTNAME_ADMIN}" `+conf.Checks[conf.Workloads[1]]+"\n")
 				return
+			}
+			if len(conf.Checks) != 0 {
+				t.Errorf("the recipe has no Ingress, app.conf has the checks %q", conf.Checks)
 			}
 			var names []string
 			for _, m := range regexp.MustCompile(`(?:deployment/|kind: Deployment\nmetadata:\n  name: )([a-z-]+)`).FindAllStringSubmatch(files, -1) {
