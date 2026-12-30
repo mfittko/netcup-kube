@@ -99,6 +99,7 @@ netcup-kube install <recipe> [recipe-options]
 - `openclaw` — Install OpenClaw with mandatory kernel-level network monitoring
 - `gha-runners` — Install self-hosted GitHub Actions runners for one repo (Actions Runner Controller, runner scale set; fixed namespaces, options below)
 - `cloudroom` — Install a self-hosted Cloudroom Core with Claude Code (access through a Tailscale sidecar, options below)
+- `stalwart` — Install a Stalwart mail, calendar and contacts server (options below)
 
 `openclaw` recipe config management:
 - `--config-file <path>` — Supply an OpenClaw JSON/JSON5 template from repo or local path.
@@ -179,6 +180,19 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 - The generated Core token stays the same on a rerun. The token and the auth key travel on stdin, never in command arguments or output.
 - Dry-run performs the live reads and no writes.
 - Prerequisites, limits, backup and upgrade: [scripts/recipes/cloudroom/README.md](../scripts/recipes/cloudroom/README.md).
+
+`stalwart` recipe options:
+- `--node <name>` — Node for the pod and the host ports 25, 465 and 993 (required; env alternative: `STALWART_NODE`). The install refuses an unknown node, and a node that differs from the node of the existing PVC `stalwart` or `stalwart-backup`.
+- `--backup-node <name>` — Node that stores the copies of the encrypted backups (required; env alternative: `STALWART_BACKUP_NODE`). It never runs the mail server. The install refuses an unknown node, the node of `--node`, and a node that differs from the node of the existing PVC `stalwart-backup-copy`.
+- `--host <fqdn>` — Host name for mail and HTTPS (required; env alternative: `STALWART_HOST`). The install does not change Caddy. It prints the command that adds the host.
+- `--storage <size>` — Size of a new PVC `stalwart`, a whole number with `Mi`, `Gi` or `Ti` (default: `20Gi`; env alternative: `STORAGE`). An existing PVC keeps its size.
+- `--namespace <name>` — Namespace to install into (default: `stalwart`).
+- `--uninstall` — Remove the workload. The PVCs, the Secret, the namespace and the storage class `stalwart-backup-copy` stay. Requires confirmation (`CONFIRM=true` without a TTY).
+- The CronJob `stalwart-backup-copy` copies complete, encrypted backups to the backup node four times a day. The install creates an alert for it only if the cluster has the PrometheusRule CRD.
+- Flags take precedence over the environment. Values with an unaccepted form are refused before any cluster call.
+- The first install creates a recovery administrator password in the Secret `stalwart-recovery` and never prints it. A rerun with an existing PVC does not create the Secret again.
+- Dry-run performs the live reads and no writes, and does not print the Caddy command.
+- Prerequisites, first sign-in, mail setup, limits, backup and upgrade: [scripts/recipes/stalwart/README.md](../scripts/recipes/stalwart/README.md).
 
 **Common Options:**
 - `--help`, `-h` — Show recipe-specific help
