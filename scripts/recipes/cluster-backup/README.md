@@ -19,7 +19,7 @@ The server node keeps the newest 2 archives. The backup node keeps the newest 28
 - A cluster with a K3s server node that writes snapshots, and a second node. `netcup-kube bootstrap` sets up a snapshot every 6 hours. Compressed snapshots (`etcd-snapshot-compress`) are not supported.
 - The directories `/etc/rancher/k3s` and `/etc/caddy` on the server node. Without one of them, the pack job does not start.
 - More than 20 GB of free disk space on the backup node. The copy job refuses a copy that would leave less.
-- OpenSSL 3 or newer on the computer that runs the install.
+- OpenSSL 3 or newer on the computers that create the key pair, run the install and restore a copy. Check it with `openssl version`. macOS comes with LibreSSL, which cannot decrypt an archive.
 
 ## Create the key pair
 
@@ -79,7 +79,7 @@ If the cluster has the [kube-prometheus-stack](../kube-prometheus-stack/README.m
 
 ## Test a restore
 
-Test the restore after the install and after each change of the key pair. You need SSH to the backup node, the private key, OpenSSL 3 and Docker. Run the commands on your own computer.
+Test the restore after the install and after each change of the key pair. You need SSH to the backup node, the private key, OpenSSL 3 (see the [prerequisites](#prerequisites)) and Docker. Run the commands on your own computer. The `ssh` commands in this file need a user that can run `sudo` without a password.
 
 1. List the copies. The newest one has the latest time in its name:
 
@@ -104,7 +104,7 @@ Test the restore after the install and after each change of the key pair. You ne
    mkdir plain && tar -C plain -xf cluster.tar
    ```
 
-4. Restore the snapshot in a container without network access. It starts no app. `ssh <user>@<backup node> k3s --version` prints the version. In the image tag, write `-` in place of `+`, for example `v1.33.6-k3s1`:
+4. Restore the snapshot in a container without network access. `ssh <user>@<backup node> k3s --version` prints the version. In the image tag, write `-` in place of `+`, for example `v1.33.6-k3s1`:
 
    ```bash
    docker create --name cluster-restore-test --network none --entrypoint sh rancher/k3s:<version> -c '
@@ -136,11 +136,19 @@ Use this guide only when the old server does not come back. Keep it switched off
 
 Leave K3s on the backup node installed. `k3s-agent-uninstall.sh` deletes the copies and the volumes of the apps on that node. The new server needs the K3s version and the node name of the lost one, because volumes and jobs are tied to that name. Its address can be different.
 
-1. Follow the steps 1 to 3 of the [restore test](#test-a-restore) and keep the files. Also save the copies that other recipes store on the backup node.
-2. Prepare the new server with `netcup-kube remote --host <new server> --user <user> provision`. Do not run `bootstrap` yet, because it starts an empty cluster. Then set the name and send the files:
+1. Follow the steps 1 to 5 of the [restore test](#test-a-restore). In the list of nodes, note the `VERSION` of the lost server. It is the `<version>` in step 3 below. Then run `docker rm -f -v cluster-restore-test`, and keep the directory `cluster-restore`. Also save the copies that other recipes store on the backup node.
+2. Prepare the new server. Run the `netcup-kube` commands on your computer in the root directory of this repository. `build` needs Go. Do not run `bootstrap` yet, because it starts an empty cluster:
+
+   ```bash
+   netcup-kube remote --host <new server> --user <user> provision
+   netcup-kube remote --host <new server> --user <user> build
+   ```
+
+   Then set the name and send the files from the directory `cluster-restore`. The second command stops cloud-init from changing the name at a reboot:
 
    ```bash
    ssh <user>@<new server> 'sudo hostnamectl set-hostname <server node>'
+   ssh <user>@<new server> 'sudo sh -c "mkdir -p /etc/cloud/cloud.cfg.d; echo preserve_hostname: true > /etc/cloud/cloud.cfg.d/99-hostname.cfg"'
    ssh <user>@<new server> 'sudo sh -c "umask 077; mkdir /root/restore; tar -C /root/restore -xf -"' < cluster.tar
    ```
 
@@ -155,7 +163,12 @@ Leave K3s on the backup node installed. `k3s-agent-uninstall.sh` deletes the cop
    K3S_TOKEN="$(cat "${old}/token")" k3s server --cluster-reset --cluster-reset-restore-path "$(ls -d "${old}"/db/snapshots/*)"
    ```
 
-   The command ends with `Managed etcd cluster membership has been reset`. If an old address was still in the file, the next start fails with `cannot assign requested address`, and a later correction is not enough. Correct the file in both places, run `mv /var/lib/rancher/k3s/server /root/restore/failed`, and repeat the last command.
+   The command ends with `Managed etcd cluster membership has been reset`. If an old address was still in the file, the next start fails with `cannot assign requested address`, and a later correction is not enough. Correct the file in `/root/restore/etc/rancher/k3s` and in `/etc/rancher/k3s`. Then run these commands, repeat the last two lines of the block above, and continue with step 4:
+
+   ```bash
+   systemctl stop k3s
+   mv /var/lib/rancher/k3s/server "/root/restore/failed-$(date +%s)"
+   ```
 
 4. If the address changed, correct it in the node object. Otherwise K3s stops again and again with `failed to find interface with specified node ip`. Run `k3s server --disable-agent`, which starts no pods. In a second root shell, run:
 
@@ -175,19 +188,37 @@ Leave K3s on the backup node installed. `k3s-agent-uninstall.sh` deletes the cop
 
    Delete only the objects of nodes that no longer exist: `k3s kubectl delete node <name>`.
 
-5. Run `netcup-kube bootstrap` on the new server with the settings of the first bootstrap. It keeps the installed K3s and sets up the firewall and Caddy. It also overwrites two files, so put them back:
+5. Write the settings of the first bootstrap to a file on your computer. Replace every address of the old server, for example in `NODE_IP`, `NODE_EXTERNAL_IP` and `TLS_SANS_EXTRA`, and set `DASH_ENABLE=false`. Then run:
+
+   ```bash
+   netcup-kube remote --host <new server> --user <user> run --env-file <settings file> bootstrap
+   ```
+
+   Bootstrap keeps the installed K3s and sets up the firewall and Caddy. If `apt` asks about the existing `/etc/caddy/Caddyfile`, keep the installed version. Bootstrap waits for Traefik before it sets up Caddy and the firewall rules. If it stops there, run it again. It also overwrites two files. When it is done, put them back in the root shell on the new server:
 
    ```bash
    cp -a /root/restore/etc/caddy/. /etc/caddy/
    cp -a /root/restore/etc/rancher/k3s/config.yaml /etc/rancher/k3s/
-   systemctl restart caddy
    ```
 
-6. Join the backup node again. If the new server uses UFW, first run `netcup-kube pair --allow-from <address of the backup node>` there. On the backup node, replace the old address in the line `server:` of `/etc/rancher/k3s/config.yaml` and in the firewall rules. The token stays the same. Then run `sudo systemctl restart k3s-agent`.
+6. Join the backup node again. The archive has no UFW rules. If the new server uses UFW, open the K3s API for the backup node from your computer:
+
+   ```bash
+   netcup-kube remote --host <new server> --user <user> run -- pair --allow-from <address of the backup node>
+   ```
+
+   Then add the rules again that you once made by hand. Bootstrap opens the ports between the nodes only for `PRIVATE_CIDR`. Without it, the new server needs at least these rules:
+
+   ```bash
+   ufw allow from <address of the backup node> to any port 8472 proto udp
+   ufw allow from <address of the backup node> to any port 10250 proto tcp
+   ```
+
+   On the backup node, replace the old address in the line `server:` of `/etc/rancher/k3s/config.yaml` and in the firewall rules. The token stays the same. Then run `sudo systemctl restart k3s-agent`.
 
    If you had to replace this node too, its log can show `Node password rejected`. Run `k3s kubectl delete node <backup node>` on the server. This also deletes the Secret with the old node password, and the node joins by itself.
 
-7. Change the DNS records to the new address, and `MGMT_HOST` in your `<deployment.env>`. The archive holds no TLS certificates of Caddy, so Caddy requests new ones.
+7. Change the DNS records to the new address, and `MGMT_HOST` in your `<deployment.env>`. When the names resolve to the new address, run `systemctl restart caddy` on the new server. Caddy then loads the restored files and requests new certificates, because the archive holds none.
 8. Restore the data of the apps. Volumes on the backup node still have their data. The pods with a volume on the lost server wait, because its directory `does not exist`. List the directories on the new server:
 
    ```bash
@@ -195,7 +226,9 @@ Leave K3s on the backup node installed. `k3s-agent-uninstall.sh` deletes the cop
    mkdir -p -m 700 /var/lib/rancher/k3s/storage
    ```
 
-   Then take one app after the other. Create its directory with `mkdir -m 777 '<path>'`, and restore the data as its README describes. The app starts empty within a few minutes, and its backup job can then push out good backups. For `cluster-backup`, create the directory of the claim `cluster-backup` and repeat [the first backup](#check-the-first-backup).
+   Then take one app after the other. Create its directory with `mkdir -m 777 '<path>'`, and follow only the section of its README that restores the data. The app starts empty within a few minutes, and its backup job can then push out good backups. For Stalwart, the section is [Restore](../stalwart/README.md#restore). Skip the section about the loss of the mail node, because that one sets up a new cluster.
+
+   For `cluster-backup`, create the directory of the claim `cluster-backup`. The new server has no snapshot before the next scheduled one, so run `k3s etcd-snapshot save` there. Then repeat [the first backup](#check-the-first-backup).
 9. When everything works, run `rm -r /root/restore` on the new server, and delete `cluster-restore` on your computer.
 
 ## Replace the key pair
