@@ -25,6 +25,9 @@ Options:
 
 Environment:
   KUBECONFIG           Kubeconfig to use. If not set, defaults to /etc/rancher/k3s/k3s.yaml (on the node).
+  ALERT_SMTP_HOST, ALERT_SMTP_PORT, ALERT_SMTP_FROM, ALERT_SMTP_TO, ALERT_SMTP_USER, ALERT_SMTP_PASSWORD_SECRET
+                       Mail server, addresses, user and name of the Secret with the password for alerts by email.
+                       Set all or none. Without them, alerts send no email, and a rerun removes an earlier email setup.
 
 Notes:
   - This installs kube-prometheus-stack from the prometheus-community Helm chart.
@@ -44,6 +47,27 @@ NAMESPACE="monitoring"
 HOST=""
 PASSWORD=""
 UNINSTALL="false"
+MAIL="false"
+
+# Sets MAIL. The values go into YAML and into the Go templates of Alertmanager, so no form allows a quote or a brace.
+check_mail_settings() {
+  # In some locales, [a-z] also matches uppercase letters.
+  local LC_ALL=C name missing=""
+  for name in ALERT_SMTP_HOST ALERT_SMTP_PORT ALERT_SMTP_FROM ALERT_SMTP_TO ALERT_SMTP_USER ALERT_SMTP_PASSWORD_SECRET; do
+    if [[ -n "${!name:-}" ]]; then MAIL="true"; else missing+=" ${name}"; fi
+  done
+  [[ "${MAIL}" == "true" ]] || return 0
+  [[ -z "${missing}" ]] ||
+    die "The mail settings for alerts are incomplete. Nothing was changed. Set these missing variables, or remove all ALERT_SMTP_* variables:${missing}"
+  local address='^[A-Za-z0-9_%+-]+(\.[A-Za-z0-9_%+-]+)*@([A-Za-z0-9-]+\.)+[A-Za-z0-9-]+$'
+  require_form ALERT_SMTP_HOST "${ALERT_SMTP_HOST}" '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$' "a lowercase host name with a domain, for example mail.example.com"
+  [[ "${ALERT_SMTP_PORT}" =~ ^[1-9][0-9]{0,4}$ && "${ALERT_SMTP_PORT}" -le 65535 ]] ||
+    die "ALERT_SMTP_PORT must be a port number from 1 to 65535, for example 465."
+  require_form ALERT_SMTP_FROM "${ALERT_SMTP_FROM}" "${address}" "one plain address, for example alerts@example.com"
+  require_form ALERT_SMTP_TO "${ALERT_SMTP_TO}" "${address}" "one plain address, for example ops@example.com"
+  require_form ALERT_SMTP_USER "${ALERT_SMTP_USER}" '^[A-Za-z0-9._%+@-]+$' "a user name of letters, digits and the characters . _ % + @ -"
+  require_form ALERT_SMTP_PASSWORD_SECRET "${ALERT_SMTP_PASSWORD_SECRET}" '^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$' "the name of a Secret, for example alert-mail"
+}
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -86,6 +110,7 @@ done
 
 [[ -n "${NAMESPACE}" ]] || die "Namespace is required"
 [[ "${UNINSTALL}" == "true" || "${PASSWORD}" != *[[:cntrl:]]* ]] || die "--password must not contain control characters."
+[[ "${UNINSTALL}" == "true" ]] || check_mail_settings
 kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
@@ -118,14 +143,60 @@ if [[ "${release}" != "[]" ]]; then
     die "The installed chart ${installed} is newer than the chart ${CHART_VERSION_KUBE_PROMETHEUS_STACK} of this recipe. Nothing was changed. Update your checkout of netcup-kube."
 fi
 
-grafana_values=""
+chart_values=""
 if [[ -n "${PASSWORD}" ]]; then
   secret="$(read_object get secret kube-prometheus-stack-grafana -n "${NAMESPACE}" -o name)"
   [[ -z "${secret}" ]] ||
     die "--password works only for a new installation, because Grafana keeps the login in its database. Nothing was changed. To keep the existing password, rerun without --password. To change it, first change the password in Grafana, then update the Secret kube-prometheus-stack-grafana. The commands are in ${SCRIPT_DIR}/README.md."
   # Single-quoted YAML scalar with doubled quotes. Bash 3.2 would keep the backslashes of \'\' in the replacement.
   quote="'"
-  grafana_values="grafana: {adminPassword: '${PASSWORD//${quote}/${quote}${quote}}'}"
+  chart_values="grafana: {adminPassword: '${PASSWORD//${quote}/${quote}${quote}}'}"
+fi
+
+if [[ "${MAIL}" == "true" ]]; then
+  # The template prints only a marker, so this script never holds the password.
+  mail_secret="$(read_object get secret "${ALERT_SMTP_PASSWORD_SECRET}" -n "${NAMESPACE}" -o 'go-template={{if .data.password}}ok{{else}}no-key{{end}}')"
+  if [[ "${mail_secret}" != "ok" ]]; then
+    problem="The Secret ${ALERT_SMTP_PASSWORD_SECRET} does not exist in namespace ${NAMESPACE}."
+    [[ -z "${mail_secret}" ]] || problem="The Secret ${ALERT_SMTP_PASSWORD_SECRET} in namespace ${NAMESPACE} has no value in the key password."
+    die "${problem} Nothing was changed. Store the password of the mail user with these commands, then rerun the recipe. The first command waits for the password and does not show it.
+  read -rs ALERT_PASSWORD
+  printf '%s' \"\${ALERT_PASSWORD}\" | ${kubectl} create secret generic ${ALERT_SMTP_PASSWORD_SECRET} -n ${NAMESPACE} --from-file=password=/dev/stdin --dry-run=client -o yaml | ${kubectl} apply -n ${NAMESPACE} --server-side -f -
+  unset ALERT_PASSWORD
+If the namespace does not exist, create it first: ${kubectl} create namespace ${NAMESPACE}"
+  fi
+  # repeat_interval of the warnings: Alertmanager compares it with the time after the last delivery, so 24h would skip
+  # every second day. All other alerts keep the root route of the chart, which goes to the receiver 'null'.
+  chart_values+="
+alertmanager:
+  alertmanagerSpec:
+    secrets: ['${ALERT_SMTP_PASSWORD_SECRET}']
+  config:
+    global:
+      smtp_smarthost: '${ALERT_SMTP_HOST}:${ALERT_SMTP_PORT}'
+      smtp_from: '${ALERT_SMTP_FROM}'
+      smtp_auth_username: '${ALERT_SMTP_USER}'
+      smtp_auth_password_file: '/etc/alertmanager/secrets/${ALERT_SMTP_PASSWORD_SECRET}/password'
+      smtp_require_tls: true
+    route:
+      routes:
+        - matchers: ['severity = critical']
+          receiver: critical-email
+          group_by: [alertname, namespace]
+          group_wait: 0s
+          repeat_interval: 12h
+        - matchers: ['severity = warning']
+          receiver: warning-email
+          group_by: [severity]
+          group_wait: 5m
+          group_interval: 24h
+          repeat_interval: 23h
+    receivers:
+      - name: 'null'
+      - name: critical-email
+        email_configs: [{to: '${ALERT_SMTP_TO}', send_resolved: true}]
+      - name: warning-email
+        email_configs: [{to: '${ALERT_SMTP_TO}', send_resolved: false}]"
 fi
 
 # Ensure namespace exists
@@ -152,7 +223,7 @@ helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheu
   --values "${SCRIPT_DIR}/values.yaml" \
   --values - \
   --wait \
-  --timeout 10m <<< "${grafana_values}"
+  --timeout 10m <<< "${chart_values}"
 
 log "kube-prometheus-stack installed successfully!"
 echo
@@ -204,6 +275,15 @@ echo
 echo "Alertmanager UI:"
 echo "  Port-forward: ${kubectl} port-forward -n ${NAMESPACE} svc/kube-prometheus-stack-alertmanager 9093:9093"
 echo "  Then open: http://localhost:9093"
+echo
+if [[ "${MAIL}" == "true" ]]; then
+  echo "Alert email: wait until Alertmanager is ready:"
+  echo "  ${kubectl} rollout status -n ${NAMESPACE} statefulset/alertmanager-kube-prometheus-stack-alertmanager"
+  echo "Then check the delivery. This adds a critical test alert, which sends an email now and another one after it ends in about 5 minutes:"
+  echo "  ${kubectl} exec -n ${NAMESPACE} alertmanager-kube-prometheus-stack-alertmanager-0 -c alertmanager -- amtool --alertmanager.url=http://localhost:9093 alert add alertname=NetcupKubeTest severity=critical"
+else
+  log "Alerts send no email. To change that, set the ALERT_SMTP_* variables. Read \"Alert email\" in ${SCRIPT_DIR}/README.md."
+fi
 echo
 echo "Pre-configured Grafana dashboards:"
 echo "  - Kubernetes / Compute Resources / Cluster"
