@@ -32,7 +32,7 @@ Find the task in the table and run its command. `netcup-kube --help` and `--help
 | Change the checkout on the server | `netcup-kube remote git` | yes |
 | Upload a new CLI to the server | `netcup-kube remote build` | yes |
 | Upload a new CLI and test it in dry-run mode | `netcup-kube remote smoke` | yes |
-| Run a command on the server | `netcup-kube remote run -- <command>` | as for that command |
+| Run `bootstrap`, `join`, `pair`, `dns`, `install` or `ssh` on the server | `netcup-kube remote run -- <command>` | as for that command; yes with `--branch`, `--ref` or `--pull`, which first change the checkout on the server |
 | Run a recipe on the server | `netcup-kube remote install <recipe>` | yes |
 
 The recipes call `netcup-kube recipe-internal` themselves. Do not run `netcup-kube recipe-internal llm-proxy-secret`, `netcup-kube recipe-internal gha-runners-credentials` or `netcup-kube recipe-internal gha-runners-uninstall`.
@@ -40,17 +40,19 @@ The recipes call `netcup-kube recipe-internal` themselves. Do not run `netcup-ku
 ## Select the target
 
 - `netcup-kube target` and `netcup-kube app` accept `--env-file`, `--kubeconfig` and `--context`. An env file must set `KUBECONFIG`, unless you also pass `--kubeconfig`. Always pass a selection, because a call without one uses defaults.
-- `netcup-kube install` accepts only `--env-file`.
+- `install` accepts only `--env-file`.
 - For `netcup-kube app`, `--namespace <name>` selects another copy of a recipe.
 - `netcup-kube remote` selects the server with `--config <deployment.env>` or `--host <host>`.
+- `ssh` and `ssh tunnel` select the server with `--host <host>` or `--env-file <deployment.env>`. `--host` wins. A `MGMT_*` or `TUNNEL_*` variable that is set in the environment wins over the same variable in the env file. Unset these variables before you use `--env-file`.
 
 ## Get an approval
 
 - Reading commands need no approval. Every change of the cluster, a server, Caddy or DNS needs an approval of the operator before you run it. Name the target and the effect when you ask.
 - `CONFIRM=true` only answers the prompt of a command. It is no approval. Set it only after the operator approved that command.
-- Many changing commands, for example `netcup-kube bootstrap` and `netcup-kube install`, start without a prompt.
-- `--dry-run` is a preview for `app stop`, `app start`, `bootstrap`, `join`, `dns` and `pair --allow-from`. For `install`, it is a preview only for the recipes `cloudroom`, `g-way`, `gha-runners` and `market-signals`. Other recipes can change the cluster with it.
-- `netcup-kube remote run` passes `--dry-run` to the server only after `--`. The other `remote` commands ignore it, except `remote install`.
+- Many changing commands, for example `bootstrap` and `install`, start without a prompt.
+- `--dry-run` is a preview for `app stop`, `app start` and `pair --allow-from`. For `install`, it is a preview only for the recipes `cloudroom`, `g-way`, `gha-runners` and `market-signals`. Other recipes can change the cluster with it.
+- `bootstrap`, `join` and `dns` can still change something with `--dry-run`, for example dashboard objects, the dashboard password file, or files when `DRY_RUN_WRITE_FILES=true`. That call needs an approval as well.
+- `remote run` passes `--dry-run` to the server only after `--`. The other `remote` commands ignore it, except `remote install`.
 - Do not repeat a join token or a password in an answer, a file or a commit.
 
 ## Use raw kubectl
