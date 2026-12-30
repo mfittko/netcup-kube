@@ -105,6 +105,11 @@ netcup-kube install <recipe> [recipe-options]
 - `gha-runners` — Install self-hosted GitHub Actions runners for one repo (Actions Runner Controller, runner scale set; fixed namespaces, options below)
 - `cloudroom` — Install a self-hosted Cloudroom Core with Claude Code (access through a Tailscale sidecar, options below)
 - `stalwart` — Install a Stalwart mail, calendar and contacts server (options below)
+- `watch` — Install cluster-watch, which counts the traffic and the DNS queries of each workload for Prometheus
+  - Options: `--namespace <name>` (default: `cluster-watch`) and `--uninstall`, which requires confirmation (`CONFIRM=true` without a TTY). `--host` is not accepted.
+  - The recipe changes only the key `cluster-watch.override` of the ConfigMap `coredns-custom` in `kube-system`. It creates the ConfigMap when it is missing and never deletes it.
+  - The PodMonitor is installed only if the cluster has its CRD. Dry-run performs the live reads and no writes.
+  - Metrics, limits, rights and removal: [scripts/recipes/watch/README.md](../scripts/recipes/watch/README.md).
 - `cluster-backup` — Copy the K3s snapshots, the server token and the settings of K3s and Caddy to a second node, encrypted (options below)
 
 `openclaw` recipe config management:
@@ -213,7 +218,7 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 
 **Common Options:**
 - `--help`, `-h` — Show recipe-specific help
-- `--host <fqdn>` — Create Traefik Ingress for this host (prints the `dns` command that adds the host to Caddy; not accepted by `gha-runners`, `cloudroom`, `market-signals` and `cluster-backup`)
+- `--host <fqdn>` — Create Traefik Ingress for this host (prints the `dns` command that adds the host to Caddy; not accepted by `gha-runners`, `cloudroom`, `market-signals`, `cluster-backup` and `watch`)
 - `--namespace <name>` — Namespace to install into (recipe-specific default; not accepted by `gha-runners` and `cluster-backup`)
 
 **Environment:**

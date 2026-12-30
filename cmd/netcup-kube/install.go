@@ -46,6 +46,7 @@ Available recipes:
   gha-runners              Install self-hosted GitHub Actions runners (ARC scale set)
   cloudroom                Install a self-hosted Cloudroom Core with Claude Code (Tailscale access)
   stalwart                 Install a Stalwart mail, calendar and contacts server (--node, --backup-node and --host required)
+  watch                    Install cluster-watch (Prometheus metrics: which workload talks to which target)
   cluster-backup           Copy the K3s snapshots and the server token to a second node, encrypted (--node, --backup-node and --recipient-cert required)
 
 Examples:
