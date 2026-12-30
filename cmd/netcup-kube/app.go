@@ -42,8 +42,8 @@ var (
 
 var appCmd = &cobra.Command{
 	Use:   "app",
-	Short: "Stop, start, inspect and enter an installed recipe",
-	Long: `Stop, start, inspect and enter an installed recipe, or copy one of its passwords.
+	Short: "Stop, start, inspect, check and enter an installed recipe",
+	Long: `Stop, start, inspect, check and enter an installed recipe, or copy one of its passwords.
 
 Recipes: cloudroom, g-way (alias: llm-proxy), market-signals. The file app.conf in the recipe folder
 declares the workloads. The selection flags follow the rules of 'netcup-kube target'.

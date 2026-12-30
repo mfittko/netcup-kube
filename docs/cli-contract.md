@@ -57,7 +57,7 @@ netcup-kube <command> [options]
 - `validate` — Validate configuration
 - `remote` — Execute commands on remote hosts
 - `target` — Inspect or verify the selected cluster target (read-only)
-- `app` — Stop, start, inspect or enter an installed recipe, or copy one of its passwords
+- `app` — Stop, start, inspect, check or enter an installed recipe, or copy one of its passwords
 - `overview` — Show the state of the cluster and the next command for each problem (read-only)
 - `help`, `-h`, `--help` — Show usage information
 
@@ -353,7 +353,7 @@ netcup-kube target verify  [selection flags] --fingerprint sha256:<64 lowercase 
 
 ### 5. `netcup-kube app`
 
-**Purpose:** Stop, start, inspect and enter an installed recipe, or copy one of its passwords. Supported recipes: `cloudroom`, `g-way` (alias: `llm-proxy`) and `market-signals`.
+**Purpose:** Stop, start, inspect, check and enter an installed recipe, or copy one of its passwords. Supported recipes: `cloudroom`, `g-way` (alias: `llm-proxy`) and `market-signals`.
 
 **Usage:**
 ```bash
