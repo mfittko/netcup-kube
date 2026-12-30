@@ -268,7 +268,7 @@ func (r Resolver) Resolve(sel Selection, check bool) (*Target, error) {
 			}
 		}
 		if kubeconfig == "" {
-			return nil, fmt.Errorf("env file %s sets no KUBECONFIG; set it there (only the target commands accept --kubeconfig)", source)
+			return nil, fmt.Errorf("env file %s sets no KUBECONFIG; set it there (only the target and app commands accept --kubeconfig)", source)
 		}
 		contextName = firstNonEmpty(contextName, file["NETCUP_KUBE_CONTEXT"])
 	case sel.Kubeconfig != "" || sel.Context != "" || env["KUBECONFIG"] != "" || env["NETCUP_KUBE_CONTEXT"] != "":
@@ -278,7 +278,7 @@ func (r Resolver) Resolve(sel Selection, check bool) (*Target, error) {
 			}
 		}
 		if kubeconfig == "" {
-			return nil, errors.New("a context was selected without a kubeconfig; set KUBECONFIG (only the target commands accept --kubeconfig)")
+			return nil, errors.New("a context was selected without a kubeconfig; set KUBECONFIG (only the target and app commands accept --kubeconfig)")
 		}
 		// Ambient NETCUP_KUBE_CONTEXT selects only within the ambient KUBECONFIG.
 		if sel.Kubeconfig == "" {
@@ -309,7 +309,7 @@ func (r Resolver) Resolve(sel Selection, check bool) (*Target, error) {
 
 	// One signal context covers every kubectl call, so an interrupt kills the running call and
 	// the deferred projection cleanup still runs.
-	ctx, stop := signal.NotifyContext(context.Background(), interruptSignals()...)
+	ctx, stop := signal.NotifyContext(context.Background(), InterruptSignals()...)
 	defer stop()
 	toolEnv, cleanup, err := r.kubectlEnv(ctx, env)
 	if err != nil {
@@ -484,7 +484,7 @@ func identity(raw []byte, contextName string, t *Target) error {
 	contextName = firstNonEmpty(contextName, kc.CurrentContext)
 	if contextName == "" {
 		return fmt.Errorf("no context selected and kubeconfig %s has no current-context; "+
-			"set NETCUP_KUBE_CONTEXT or its current-context (only the target commands accept --context)", t.Kubeconfig)
+			"set NETCUP_KUBE_CONTEXT or its current-context (only the target and app commands accept --context)", t.Kubeconfig)
 	}
 	n, ci := 0, 0
 	for i, c := range kc.Contexts {
