@@ -133,7 +133,7 @@ Serve a recipe host through Caddy
 
 How an update reaches the cluster
 1) Renovate opens a draft pull request for a new version, for example of a chart in `scripts/recipes/recipes.conf`. Some updates wait in the issue "Dependency Dashboard" until the operator ticks them.
-2) The operator reads the release notes, checks CI and approves the pull request.
+2) The operator reads the release notes, checks CI, marks the draft as ready for review and approves the pull request.
 3) The operator merges it. Nothing merges automatically, and the cluster still runs the old version.
 4) The operator updates the checkout and runs the recipe again with the options of the first install: `./bin/netcup-kube install <recipe> --env-file <deployment.env>`. This step changes the cluster.
 

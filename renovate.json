@@ -36,6 +36,11 @@
       "groupName": "Go version"
     },
     {
+      "description": "A patch release stays visible beside a newer minor release that waits for the approval",
+      "matchPackageNames": ["docker.io/stalwartlabs/stalwart"],
+      "separateMinorPatch": true
+    },
+    {
       "matchPackageNames": ["docker.io/stalwartlabs/stalwart"],
       "matchUpdateTypes": ["major", "minor"],
       "dependencyDashboardApproval": true
