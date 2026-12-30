@@ -53,6 +53,7 @@ case "$*" in
     ;;
 esac
 case "$*" in
+  "config current-context") echo "my context" ;;
   "create namespace "*" --dry-run=client -o yaml")
     printf 'kind: Namespace\nmetadata:\n  name: %s\n' "$3"
     ;;
@@ -411,6 +412,8 @@ expect_dry_run --uninstall
 STUB_SCHEDULED_NODE=node-a expect 0 "" -- "${args[@]}"
 refuse "requires CONFIRM=true" -- --uninstall
 CONFIRM=true STUB_FAIL="get crd" refuse "Restore the cluster access and rerun" -- --uninstall
+# Without the context, the printed commands could reach another cluster.
+CONFIRM=true STUB_FAIL="config current-context" refuse "Could not read the current context of ${TMP}/kubeconfig. Nothing was changed." -- --uninstall
 server_deletions="delete --ignore-not-found=true --cascade=foreground statefulset/stalwart -n stalwart
 delete --ignore-not-found=true ingress/stalwart service/stalwart configmap/stalwart -n stalwart"
 backup_deletions="delete --ignore-not-found=true cronjob/stalwart-backup-copy deployment/stalwart-backup service/stalwart-backup networkpolicy/stalwart-backup configmap/stalwart-backup -n stalwart"
@@ -419,13 +422,15 @@ expect_writes "${server_deletions}
 delete --ignore-not-found=true prometheusrule/stalwart-backup -n stalwart
 ${backup_deletions}"
 expect_edge ""
+kubectl="kubectl --kubeconfig ${TMP}/kubeconfig --context my\\ context"
 for text in \
-  "kubectl -n stalwart delete pvc/stalwart pvc/stalwart-backup secret/stalwart-recovery" \
-  "kubectl -n stalwart delete pvc/stalwart-backup-copy" \
-  "kubectl delete pv \"\${volume}\"" \
+  "  ${kubectl} -n stalwart delete pvc/stalwart pvc/stalwart-backup secret/stalwart-recovery" \
+  "volume=\"\$(${kubectl} -n stalwart get pvc stalwart-backup-copy -o jsonpath='{.spec.volumeName}')\"" \
+  "  ${kubectl} -n stalwart delete pvc/stalwart-backup-copy" \
+  "  ${kubectl} delete pv \"\${volume}\"" \
   "sudo sh -c 'rm -r /var/lib/rancher/k3s/storage/*_stalwart_stalwart-backup-copy'" \
-  "kubectl delete namespace stalwart" \
-  "kubectl delete storageclass stalwart-backup-copy"; do
+  "  ${kubectl} delete namespace stalwart" \
+  "  ${kubectl} delete storageclass stalwart-backup-copy"; do
   [[ "${OUT}" == *"${text}"* ]] || fail "the uninstall output lacks: ${text}"
 done
 command rm -f "${STATE}/crd-prometheusrules.monitoring.coreos.com"

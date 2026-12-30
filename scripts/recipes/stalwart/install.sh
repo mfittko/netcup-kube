@@ -99,6 +99,7 @@ require_form --namespace "${NAMESPACE}" '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$' "
 read_rule_crd() { read_object get crd prometheusrules.monitoring.coreos.com -o name; }
 
 if [[ "${UNINSTALL}" == "true" ]]; then
+  kubectl="$(recipe_kubectl_command)"
   recipe_confirm_or_die "Uninstall Stalwart from namespace ${NAMESPACE} (the PVCs, the Secret and the namespace stay)"
   rule_crd="$(read_rule_crd)"
   run recipe_kdelete --cascade=foreground statefulset/stalwart -n "${NAMESPACE}"
@@ -111,19 +112,19 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   cat << EOF
 This recipe does not change Caddy. If the Caddyfile lists the host name, remove it there.
 Delete all mail, calendars, contacts, settings and the backups on the mail node (this cannot be undone):
-  kubectl -n ${NAMESPACE} delete pvc/stalwart pvc/stalwart-backup secret/stalwart-recovery
+  ${kubectl} -n ${NAMESPACE} delete pvc/stalwart pvc/stalwart-backup secret/stalwart-recovery
 The copies on the backup node are then the only backups. To delete them too:
   1. Delete the claim and its volume. The files stay on the node:
-     volume="\$(kubectl -n ${NAMESPACE} get pvc stalwart-backup-copy -o jsonpath='{.spec.volumeName}')"
-     kubectl -n ${NAMESPACE} delete pvc/stalwart-backup-copy
-     kubectl delete pv "\${volume}"
+     volume="\$(${kubectl} -n ${NAMESPACE} get pvc stalwart-backup-copy -o jsonpath='{.spec.volumeName}')"
+     ${kubectl} -n ${NAMESPACE} delete pvc/stalwart-backup-copy
+     ${kubectl} delete pv "\${volume}"
   2. Delete the files on the backup node. Check the list first:
      sudo sh -c 'ls -d /var/lib/rancher/k3s/storage/*_${NAMESPACE}_stalwart-backup-copy'
      sudo sh -c 'rm -r /var/lib/rancher/k3s/storage/*_${NAMESPACE}_stalwart-backup-copy'
 Delete the namespace too, if nothing else uses it:
-  kubectl delete namespace ${NAMESPACE}
+  ${kubectl} delete namespace ${NAMESPACE}
 Delete the storage class, if no other namespace has copies:
-  kubectl delete storageclass stalwart-backup-copy
+  ${kubectl} delete storageclass stalwart-backup-copy
 EOF
   exit 0
 fi
