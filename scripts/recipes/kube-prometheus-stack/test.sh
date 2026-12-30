@@ -2,7 +2,7 @@
 # Offline checks of the alert email of the kube-prometheus-stack recipe with stubs of kubectl and helm. Nothing reaches
 # a cluster or a mail server. tests/integration/smoke.sh runs it in CI.
 # With REAL_CHART=true, it also loads the pinned chart from its Helm repository and renders it with the real helm.
-# It then renders the text of the emails with amtool from the Alertmanager image of the chart, which needs Docker.
+# It then tests the routes and renders the text of the emails with amtool from the Alertmanager image of the chart, which needs Docker.
 # Usage: [REAL_CHART=true] scripts/recipes/kube-prometheus-stack/test.sh
 set -euo pipefail
 
@@ -107,6 +107,8 @@ alertmanager:
           group_by: [alertname, namespace]
           group_wait: 0s
           repeat_interval: 12h
+        - matchers: ['alertname =~ "KubeCPUOvercommit|KubeMemoryOvercommit"']
+          receiver: 'null'
         - matchers: ['severity = warning']
           receiver: warning-email
           group_by: [severity]
@@ -174,6 +176,15 @@ if [[ -n "${REAL_HELM}" ]]; then
   [[ -n "${image}" ]] || fail "the chart names no Alertmanager image"
   amtool() { docker run --rm -i --network none --entrypoint amtool "${image}" "$@"; }
   amtool check-config <<< "${config}" > "${TMP}/check" 2>&1 || fail "amtool refuses the configuration: $(cat "${TMP}/check")"
+  # routes_to <receiver> <label>...: the alert reaches only this receiver.
+  routes_to() {
+    amtool config routes test --config.file=/dev/stdin --verify.receivers="$1" "${@:2}" <<< "${config}" > "${TMP}/route" 2>&1 ||
+      fail "the alert ${*:2} does not reach $1: $(cat "${TMP}/route")"
+  }
+  routes_to null alertname=KubeCPUOvercommit severity=warning
+  routes_to null alertname=KubeMemoryOvercommit severity=warning
+  routes_to warning-email alertname=KubePodCrashLooping severity=warning
+  routes_to critical-email alertname=KubeAPIDown severity=critical
   [[ "$(grep -c '^  - html: ""$' <<< "${config}")" == 2 ]] || fail "not both receivers have an empty html field: ${config}"
   # text_of <number of the email receiver>: its template without the YAML indentation.
   text_of() {

@@ -179,6 +179,7 @@ If the namespace does not exist, create it first: ${kubectl} create namespace ${
               {{ end }}'
   # repeat_interval of the warnings: Alertmanager compares it with the time after the last delivery, so 24h would skip
   # every second day. All other alerts keep the root route of the chart, which goes to the receiver 'null'.
+  # The two overcommit alerts are normal on a small cluster with CI runners, so they send no email.
   chart_values+="
 alertmanager:
   alertmanagerSpec:
@@ -197,6 +198,8 @@ alertmanager:
           group_by: [alertname, namespace]
           group_wait: 0s
           repeat_interval: 12h
+        - matchers: ['alertname =~ \"KubeCPUOvercommit|KubeMemoryOvercommit\"']
+          receiver: 'null'
         - matchers: ['severity = warning']
           receiver: warning-email
           group_by: [severity]
