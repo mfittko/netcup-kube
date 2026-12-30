@@ -5,10 +5,13 @@ description: Operate a netcup-kube cluster with its CLI. Use for a task on a k3s
 
 # Operate a cluster with netcup-kube
 
-Find the task in the table and run its command. `netcup-kube --help` and `--help` after a command show the options. The [CLI contract](../../../docs/cli-contract.md) holds the full rules.
+Start each session with `netcup-kube overview --output json` and a [target selection](#select-the-target). It shows the nodes, the installed recipes, the pods that are not ready and the CronJobs. Each finding has a stable `code`, and most findings have a `next` command that reads more or fixes the problem.
+
+Then find the task in the table and run its command. `netcup-kube --help` and `--help` after a command show the options. The [CLI contract](../../../docs/cli-contract.md) holds the full rules.
 
 | Task | Command | Approval |
 |---|---|---|
+| Show the state of the whole cluster | `netcup-kube overview` | no |
 | Show the selected cluster and its fingerprint | `netcup-kube target inspect` | no |
 | Confirm that the target is still the same | `netcup-kube target verify --fingerprint <value>` | no |
 | Check the configuration values | `netcup-kube validate` | no |
@@ -39,7 +42,7 @@ The recipes call `netcup-kube recipe-internal` themselves. Do not run `netcup-ku
 
 ## Select the target
 
-- `netcup-kube target` and `netcup-kube app` accept `--env-file`, `--kubeconfig` and `--context`. An env file must set `KUBECONFIG`, unless you also pass `--kubeconfig`. Always pass a selection, because a call without one uses defaults.
+- `netcup-kube target`, `netcup-kube app` and `netcup-kube overview` accept `--env-file`, `--kubeconfig` and `--context`. An env file must set `KUBECONFIG`, unless you also pass `--kubeconfig`. Always pass a selection, because a call without one uses defaults.
 - `install` accepts only `--env-file`.
 - For `netcup-kube app`, `--namespace <name>` selects another copy of a recipe.
 - `netcup-kube remote` selects the server with `--config <deployment.env>` or `--host <host>`.
@@ -57,4 +60,4 @@ The recipes call `netcup-kube recipe-internal` themselves. Do not run `netcup-ku
 
 ## Use raw kubectl
 
-Use raw `kubectl` only for a task without a command in the table. Name the missing command to the operator, for example "`netcup-kube` has no command for logs". Pass `--kubeconfig` and `--context` explicitly. The approval rules above apply.
+Use raw `kubectl` only for the `next` command of a finding, or for a task without a command in the table. For such a task, name the missing command to the operator, for example "`netcup-kube` has no command for logs". Pass `--kubeconfig` and `--context` explicitly. The approval rules above apply.

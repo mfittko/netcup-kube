@@ -68,7 +68,7 @@ netcup-kube install kube-prometheus-stack --namespace my-monitoring
 
 ## Operate an Installed Recipe
 
-`cloudroom`, `g-way` and `market-signals` have a data file `app.conf`. It declares the default namespace, the Deployments, the shell container and the passwords of the recipe. The `app` commands use it:
+`cloudroom`, `g-way` and `market-signals` have a data file `app.conf`. It declares the default namespace, the Deployments, the shell container and the passwords of the recipe. The optional field `version` names the key in `recipes.conf` that holds the pinned version, and `netcup-kube overview` reads it. The `app` commands use the file:
 
 ```bash
 netcup-kube app status g-way
@@ -89,7 +89,7 @@ recipe-name/
 ├── install.sh        # Main installation script
 ├── values.yaml       # Helm values (optional)
 ├── *.yaml            # Additional manifests (optional)
-├── app.conf          # Data for the app commands (optional)
+├── app.conf          # Data for the app and overview commands (optional)
 └── README.md         # Recipe-specific docs (optional)
 ```
 

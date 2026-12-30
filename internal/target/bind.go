@@ -37,21 +37,23 @@ func WithoutTarget(environ []string) []string {
 // context or cluster entry from the first file that holds it, so the private file fixes the
 // context, the server and the CA until cleanup removes it. The sign-in data stays in the source file.
 // The caller must trap InterruptSignals before the call, so that an interrupt cannot skip cleanup.
+//
+// An error after the target is resolved also returns the target. A closed tunnel is a TunnelClosedError.
 func (r Resolver) Bind(sel Selection, environ []string) (t *Target, env []string, cleanup func(), err error) {
 	if t, err = r.Resolve(sel, false); err != nil {
 		return nil, nil, nil, err
 	}
 	if t.Transport == "ssh" {
-		return nil, nil, nil, fmt.Errorf("KUBE_TRANSPORT=ssh is not supported until exact tunnel verification exists; "+
+		return t, nil, nil, fmt.Errorf("KUBE_TRANSPORT=ssh is not supported until exact tunnel verification exists; "+
 			"start the tunnel yourself (%s) and set KUBE_TRANSPORT=direct", t.tunnelStart())
 	}
 	if err := t.reachable(); err != nil {
-		return nil, nil, nil, err
+		return t, nil, nil, err
 	}
 
 	private, err := t.writePrivate()
 	if err != nil {
-		return nil, nil, nil, err
+		return t, nil, nil, err
 	}
 
 	r.Environ = WithoutTarget(environ)
@@ -60,7 +62,7 @@ func (r Resolver) Bind(sel Selection, environ []string) (t *Target, env []string
 	stop()
 	if err != nil {
 		_ = os.Remove(private)
-		return nil, nil, nil, err
+		return t, nil, nil, err
 	}
 	source := ""
 	if t.ConfigSource != nil {
@@ -123,12 +125,22 @@ func (r Resolver) Run(sel Selection, cmd *exec.Cmd) error {
 	}
 }
 
-// tunnelStart is the command that starts the tunnel of the selected deployment.
+// TunnelClosedError means that the API server on a loopback address does not answer.
+type TunnelClosedError struct {
+	error
+	Start string // the command that starts the tunnel, empty when no env file selected the target
+}
+
+// ShellQuote returns s as one word of a POSIX shell command.
+func ShellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// tunnelStart is the command that starts the tunnel of the selected deployment. Without an env file
+// it holds a placeholder, because the bare command can start the tunnel of another deployment.
 func (t *Target) tunnelStart() string {
 	if t.ConfigSource == nil {
-		return "netcup-kube ssh tunnel start"
+		return "netcup-kube ssh tunnel start --env-file <deployment.env>"
 	}
-	return fmt.Sprintf("netcup-kube ssh tunnel start --env-file %q", *t.ConfigSource)
+	return "netcup-kube ssh tunnel start --env-file " + ShellQuote(*t.ConfigSource)
 }
 
 // reachable dials an API server on a loopback address, where a closed SSH tunnel is the usual
@@ -144,7 +156,12 @@ func (t *Target) reachable() error {
 	}
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, firstNonEmpty(u.Port(), "443")), 3*time.Second)
 	if err != nil {
-		return fmt.Errorf("API server %s of context %q is not reachable (%w); start the SSH tunnel: %s", t.Server, t.Context, err, t.tunnelStart())
+		closed := TunnelClosedError{error: fmt.Errorf("API server %s of context %q is not reachable (%w); start the SSH tunnel: %s",
+			t.Server, t.Context, err, t.tunnelStart())}
+		if t.ConfigSource != nil {
+			closed.Start = t.tunnelStart()
+		}
+		return closed
 	}
 	return conn.Close()
 }

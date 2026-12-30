@@ -25,6 +25,7 @@ if [ "$1" = config ]; then
   exec cat "$2"
 fi
 { sed 's/.*"current-context":"\([^"]*\)".*/\1/' "${KUBECONFIG%%:*}" | tr -d '\n'; printf ' %s' "$@"; echo; } >> "$CALLS"
+[ "$1" = -n ] || set -- -n "" "$@" # "get nodes -A" reads the file "nodes"
 state="$STATE/${4##*/}"
 case "$3" in
 get) [ -z "$INTERRUPT" ] || { kill -TERM $PPID; exec sleep 30; }; [ -f "$state" ] || { echo "Error from server (NotFound): $4" >&2; exit 1; }; cat "$state" ;;
@@ -73,10 +74,15 @@ func (f appFixture) app(t *testing.T, env []string, args ...string) (cliResult, 
 
 func (f appFixture) appTo(t *testing.T, stdout io.Writer, env []string, args ...string) (cliResult, string) {
 	t.Helper()
+	return f.runTo(t, stdout, env, append([]string{"app"}, args...)...)
+}
+
+func (f appFixture) runTo(t *testing.T, stdout io.Writer, env []string, args ...string) (cliResult, string) {
+	t.Helper()
 	if err := os.RemoveAll(f.calls); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(os.Args[0], append([]string{"app"}, args...)...)
+	cmd := exec.Command(os.Args[0], args...)
 	cmd.Dir, cmd.Env = f.cwd, append(append(f.env, "NETCUP_KUBE_TEST_RUN_MAIN=1"), env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	var stderr bytes.Buffer
@@ -431,10 +437,10 @@ func TestAppConfMatchesRecipe(t *testing.T) {
 		t.Fatal(err)
 	}
 	defaults := readFile(t, "scripts/recipes/recipes.conf")
-	for recipe, want := range map[string]struct{ namespace, password string }{
-		"cloudroom":      {"NAMESPACE_CLOUDROOM", "token"},
-		"llm-proxy":      {"NAMESPACE_PLATFORM", "management-token"},
-		"market-signals": {"NAMESPACE_MARKET_SIGNALS", "login"},
+	for recipe, want := range map[string]struct{ namespace, password, version string }{
+		"cloudroom":      {"NAMESPACE_CLOUDROOM", "token", "IMAGE_CLOUDROOM"},
+		"llm-proxy":      {"NAMESPACE_PLATFORM", "management-token", "CHART_VERSION_LLM_PROXY"},
+		"market-signals": {"NAMESPACE_MARKET_SIGNALS", "login", "MARKET_SIGNALS_VERSION"},
 	} {
 		t.Run(recipe, func(t *testing.T) {
 			namespace := want.namespace
@@ -459,6 +465,11 @@ func TestAppConfMatchesRecipe(t *testing.T) {
 			}
 			contains(defaults, "\n"+namespace+"="+conf.Namespace+"\n")
 			contains(install, `NAMESPACE="${`+namespace+`}"`)
+			if conf.Version != want.version {
+				t.Errorf("app.conf names the version %q, want %q", conf.Version, want.version)
+			}
+			contains(defaults, "\n"+conf.Version+"=")
+			contains(install, "${"+conf.Version+"}")
 			contains(files, "/"+conf.Shell.Workload+" -c "+conf.Shell.Container+" ")
 			if recipe == "cloudroom" {
 				// The example commands in the README and install.sh satisfy the check above, so read the manifest itself.
