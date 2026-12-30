@@ -164,6 +164,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "${NAMESPACE}" ]] || die "Namespace is required"
+if [[ "${UNINSTALL}" != "true" && -n "${HOST}" && "${ENABLE_AUTH}" != "false" ]]; then
+  [[ -n "${AUTH_USER}" ]] || die "--auth-user is required when auth is enabled"
+fi
 
 REDIS_HOST="redis-master.${NAMESPACE}.svc.cluster.local"
 REDIS_ALIAS="redis-${NAMESPACE}"
@@ -209,8 +212,6 @@ if [[ -n "${HOST}" ]]; then
     ENABLE_AUTH="true"
   fi
   if [[ "${ENABLE_AUTH}" == "true" ]]; then
-    [[ -n "${AUTH_USER}" ]] || die "--auth-user is required when auth is enabled"
-
     if [[ -z "${AUTH_PASS}" ]]; then
       if command -v openssl > /dev/null 2>&1; then
         AUTH_PASS="$(openssl rand -base64 18 | tr -d '\n')"

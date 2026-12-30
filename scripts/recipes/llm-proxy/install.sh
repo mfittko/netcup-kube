@@ -374,6 +374,15 @@ if [[ "${UNINSTALL}" != "true" ]]; then
   require_form --chart-version "${CHART_VERSION}" '^[0-9]+\.[0-9]+\.[0-9]+$' "one version of the form X.Y.Z, for example 0.2.0"
   # Without a tag, the chart uses its appVersion, for example v0.2.0. No image has a tag with a "v".
   IMAGE_TAG="${IMAGE_TAG:-${CHART_VERSION}}"
+  if [[ -n "${DB_DRIVER}" ]]; then
+    DB_DRIVER="$(printf '%s' "${DB_DRIVER}" | tr '[:upper:]' '[:lower:]')"
+    case "${DB_DRIVER}" in
+      sqlite | postgres | mysql) ;;
+      *)
+        die "Invalid --db-driver/LLM_PROXY_DB_DRIVER value: '${DB_DRIVER}' (expected sqlite|postgres|mysql)"
+        ;;
+    esac
+  fi
 fi
 kubectl="$(recipe_kubectl_command)"
 
@@ -396,16 +405,6 @@ log "Temporary measure: forcing image.pullPolicy=Always (until automated patch r
 recipe_ensure_namespace "${NAMESPACE}"
 
 PLATFORM_NS="${NAMESPACE_PLATFORM}"
-
-if [[ -n "${DB_DRIVER}" ]]; then
-  DB_DRIVER="$(printf '%s' "${DB_DRIVER}" | tr '[:upper:]' '[:lower:]')"
-  case "${DB_DRIVER}" in
-    sqlite | postgres | mysql) ;;
-    *)
-      die "Invalid --db-driver/LLM_PROXY_DB_DRIVER value: '${DB_DRIVER}' (expected sqlite|postgres|mysql)"
-      ;;
-  esac
-fi
 
 # If MySQL is explicitly selected, do not auto-configure platform Postgres.
 if [[ "${DB_DRIVER}" == "mysql" ]]; then

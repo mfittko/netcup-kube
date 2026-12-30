@@ -382,6 +382,7 @@ CLOUDROOM_NODE=$'x"\ny' refuse "--node must be a lowercase node name" --
 [[ ! -s "${CALLS}" ]] || fail "a cluster call before the refusal of CLOUDROOM_NODE"
 refuse "--node must be" -- --node
 STUB_NAMESPACE=rooms-2 expect 0 "" -- --namespace=rooms-2 --storage=500Mi --node=node-a
+[[ "${OUT}" == *"  netcup-kube app secret cloudroom token ${target} --namespace rooms-2"$'\n'* ]] || fail "the app command does not name the namespace of the run"
 manifest_has 'namespace: "rooms-2"'
 manifest_has 'storage: "500Mi"'
 manifest_has_node node-a

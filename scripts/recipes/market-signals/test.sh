@@ -476,6 +476,7 @@ expect_dry_run --uninstall
 reset
 refuse "Node node-c does not exist" -- --node node-c
 STUB_SCHEDULED_NODE=node-b STUB_NAMESPACE=signals-2 expect 0 "" -- --node=node-b --namespace=signals-2
+out_has "  netcup-kube app secret market-signals login ${target} --namespace signals-2"
 file_has kustomization '"key": "metadata.name", "operator": "In", "values": ["node-b"]' 'namespace: "signals-2"' "${deadline_patch}"
 [[ "$(grep -c '^  namespace: "signals-2"$' "${STATE}/tailscale")" == 4 ]] || fail "a Tailscale part is not in the namespace"
 file_has tailscale 'value: "signals-2"'

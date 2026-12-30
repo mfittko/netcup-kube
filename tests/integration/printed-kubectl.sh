@@ -33,20 +33,21 @@ chmod +x "${fixture}/kubectl"
 cp "${fixture}/kubectl" "${fixture}/helm"
 cp "${fixture}/kubectl" "${fixture}/netcup-kube"
 
-# Without a controlling terminal, the uninstall cannot wait for input. macOS has no setsid.
+# Without a controlling terminal, a run cannot wait for input. macOS has no setsid.
 if command -v setsid > /dev/null; then
   NOTTY=(setsid -w)
 else
   NOTTY=(perl -MPOSIX -e 'POSIX::setsid() >= 0 or die "setsid: $!\n"; exec @ARGV or die "exec: $!\n"' --)
 fi
-# uninstall <recipe> [<option>...]: ${out}, ${rc} and ${CALLS} hold this run.
-uninstall() {
+# install <recipe> [<option>...]: ${out}, ${rc} and ${CALLS} hold this run.
+install() {
   local script="scripts/recipes/$1/install.sh"
   shift
   : > "${CALLS}"
   rc=0
-  out="$("${NOTTY[@]}" bash "${script}" --uninstall "$@" < /dev/null 2>&1)" || rc=$?
+  out="$("${NOTTY[@]}" bash "${script}" "$@" < /dev/null 2>&1)" || rc=$?
 }
+uninstall() { install "$@" --uninstall; }
 
 # shellcheck disable=SC2016
 printers="$(grep -lF '${kubectl}' scripts/recipes/*/install.sh)" || fail "found no recipe that prints a kubectl command"
@@ -60,6 +61,20 @@ for script in ${printers}; do
     fail "${recipe}: the uninstall does not stop without a context (exit ${rc}): ${out}"
   [[ "$(cat "${CALLS}")" == "kubectl config current-context" ]] ||
     fail "${recipe}: calls other than the read of the context: $(cat "${CALLS}")"
+done
+
+# An invalid option refuses before the read of the context.
+install llm-proxy --db-driver foo
+[[ "${rc}" == 1 && "${out}" == *"Invalid --db-driver/LLM_PROXY_DB_DRIVER value: 'foo'"* && ! -s "${CALLS}" ]] ||
+  fail "llm-proxy: --db-driver is not refused first (exit ${rc}): ${out}"
+install redisinsight --host redis.example.com --auth-user ""
+[[ "${rc}" == 1 && "${out}" == *"--auth-user is required when auth is enabled"* && ! -s "${CALLS}" ]] ||
+  fail "redisinsight: an empty --auth-user is not refused first (exit ${rc}): ${out}"
+# Only an install with --host and BasicAuth needs the user.
+for option in --host= --no-auth --uninstall; do
+  install redisinsight --host redis.example.com --auth-user "" "${option}"
+  [[ "${rc}" == 1 && "${out}" == *"Could not read the current context"* ]] ||
+    fail "redisinsight: ${option} needs no --auth-user (exit ${rc}): ${out}"
 done
 
 STUB_CONTEXT="my context"
