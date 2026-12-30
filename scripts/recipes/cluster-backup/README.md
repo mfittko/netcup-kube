@@ -218,7 +218,7 @@ Leave K3s on the backup node installed. `k3s-agent-uninstall.sh` deletes the cop
 
    If you had to replace this node too, its log can show `Node password rejected`. Run `k3s kubectl delete node <backup node>` on the server. This also deletes the Secret with the old node password, and the node joins by itself.
 
-7. Change the DNS records to the new address, and `MGMT_HOST` in your `<deployment.env>`. When the names resolve to the new address, run `systemctl restart caddy` on the new server. Caddy then loads the restored files and requests new certificates, because the archive holds none.
+7. Change the DNS records to the new address, and `MGMT_HOST` in your `<deployment.env>`. In the netcup control panel, set the reverse DNS entry of the new address and the firewall rules as for the old server. For Stalwart, its [prerequisites](../stalwart/README.md#prerequisites) list both. When the names resolve to the new address, run `systemctl restart caddy` on the new server. Caddy then loads the restored files and requests new certificates, because the archive holds none.
 8. Restore the data of the apps. Volumes on the backup node still have their data. The pods with a volume on the lost server wait, because its directory `does not exist`. List the directories on the new server:
 
    ```bash
