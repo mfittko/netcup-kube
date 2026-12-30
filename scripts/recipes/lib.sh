@@ -111,7 +111,7 @@ read_object() {
 }
 
 # recipe_kubectl_command: prints the start of a kubectl command that reaches the cluster of this run from any shell.
-# An uninstall calls it before the first deletion, because a failed read of the context stops the run.
+# An installer calls it once before the first cluster write, because a failed read of the context stops the run.
 recipe_kubectl_command() {
   # Only `netcup-kube install` sets the source. It puts a file that is private to this run first.
   local config="${KUBECONFIG}" files="" file rest kubectl context
@@ -126,7 +126,7 @@ recipe_kubectl_command() {
   printf -v kubectl 'kubectl --kubeconfig %q' "${files#:}"
   [[ "${config}" != *:* ]] || printf -v kubectl 'KUBECONFIG=%q kubectl' "${files#:}"
   context="$(k config current-context)" ||
-    die "Could not read the current context of ${config}. Nothing was changed. Set one with: ${kubectl} config use-context <context>. Then rerun the uninstall."
+    die "Could not read the current context of ${config}. Nothing was changed. Set one with: ${kubectl} config use-context <context>. Then rerun the recipe."
   printf '%s --context %q' "${kubectl}" "${context}"
 }
 

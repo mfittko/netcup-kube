@@ -78,6 +78,7 @@ done
 
 [[ -n "${NAMESPACE}" ]] || die "Namespace is required"
 [[ -n "${STORAGE}" ]] || die "Storage size is required"
+kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
   recipe_confirm_or_die "Uninstall PostgreSQL (Helm release 'postgres') from namespace ${NAMESPACE}"
@@ -160,13 +161,13 @@ echo
 
 if k get secret --namespace "${NAMESPACE}" postgres-postgresql > /dev/null 2>&1; then
   echo "To get the passwords (run as a privileged operator):"
-  echo "  App user:   kubectl get secret --namespace ${NAMESPACE} postgres-postgresql -o jsonpath='{.data.password}' | base64 -d"
-  echo "  Admin user: kubectl get secret --namespace ${NAMESPACE} postgres-postgresql -o jsonpath='{.data.postgres-password}' | base64 -d"
+  echo "  App user:   ${kubectl} get secret --namespace ${NAMESPACE} postgres-postgresql -o jsonpath='{.data.password}' | base64 -d"
+  echo "  Admin user: ${kubectl} get secret --namespace ${NAMESPACE} postgres-postgresql -o jsonpath='{.data.postgres-password}' | base64 -d"
 else
   echo "The Secret 'postgres-postgresql' was not found in namespace '${NAMESPACE}'."
   echo "Once it exists, you can retrieve the passwords with:"
-  echo "  App user:   kubectl get secret --namespace ${NAMESPACE} postgres-postgresql -o jsonpath='{.data.password}' | base64 -d"
-  echo "  Admin user: kubectl get secret --namespace ${NAMESPACE} postgres-postgresql -o jsonpath='{.data.postgres-password}' | base64 -d"
+  echo "  App user:   ${kubectl} get secret --namespace ${NAMESPACE} postgres-postgresql -o jsonpath='{.data.password}' | base64 -d"
+  echo "  Admin user: ${kubectl} get secret --namespace ${NAMESPACE} postgres-postgresql -o jsonpath='{.data.postgres-password}' | base64 -d"
 fi
 echo
 echo "Connection string (for apps in cluster):"
@@ -175,5 +176,5 @@ echo
 echo "To connect from within the cluster:"
 echo "  psql -h postgres-postgresql.${NAMESPACE}.svc.cluster.local -U app -d app"
 echo
-echo "To connect from your laptop (via kubectl port-forward):"
-echo "  kubectl port-forward -n ${NAMESPACE} svc/postgres-postgresql 5432:5432"
+echo "To connect from your laptop (via a port-forward):"
+echo "  ${kubectl} port-forward -n ${NAMESPACE} svc/postgres-postgresql 5432:5432"
