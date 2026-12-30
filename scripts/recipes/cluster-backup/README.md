@@ -82,7 +82,7 @@ If the cluster has the [kube-prometheus-stack](../kube-prometheus-stack/README.m
 Create a new pair and rerun the install with the new certificate. The next snapshot uses it. Keep the old private key as long as you keep an archive that needs it. The field `key` in the `manifest.json` of an archive holds the SHA-256 fingerprint of its certificate:
 
 ```bash
-openssl x509 -in cluster-backup.cert.pem -noout -fingerprint -sha256
+openssl x509 -in cluster-backup.cert.pem -noout -fingerprint -sha256 | sed 's/.*=//; s/://g'
 ```
 
 The jobs do not check the end date of the certificate. The install does, so a rerun after 10 years needs a new pair.
