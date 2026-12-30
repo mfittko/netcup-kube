@@ -539,6 +539,7 @@ func TestRecipesLeaveEdgeAlone(t *testing.T) {
 	f, _ := newEdgeFixture(t)
 	bin := filepath.Join(filepath.Dir(f.cwd), "bin")
 	writeFile(t, filepath.Join(bin, "kubectl"), stubTool+secretStub+forwardStub, 0755)
+	writeFile(t, filepath.Join(bin, "helm"), stubTool+"[ \"$1\" != list ] || echo '[]'\n", 0755)
 	writeFile(t, filepath.Join(bin, "curl"), curlStub, 0755)
 	writeFile(t, filepath.Join(bin, "sleep"), "#!/bin/sh\n[ \"$FORWARD\" = silent ] || exec /bin/sleep 0.01\n", 0755)
 	const health, imports = "http://127.0.0.1:41234/api/health\n", "http://127.0.0.1:41234/api/dashboards/import\n"
@@ -722,6 +723,126 @@ func TestLLMProxyHostLists(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// monitoringStub stands in for kubectl and helm. It records all arguments in one line, and the values
+// that helm reads from stdin. FAIL names the start of the call that fails.
+const monitoringStub = `#!/bin/sh
+printf '%s %s\n' "${0##*/}" "$*" >> "$CALLS"
+case "${0##*/} $*" in "${FAIL:-none}"*) echo "fixture failure" >&2; exit 1 ;; esac
+case "${0##*/} $*" in
+  "helm list "*) printf '%s\n' "$RELEASE" ;;
+  "helm show crds "*) echo "kind: CustomResourceDefinition" ;;
+  "helm upgrade "*) cat > "$CALLS.values" ;;
+  "kubectl create namespace "*) echo "kind: Namespace" ;;
+  "kubectl get secret "*" -o name --ignore-not-found") printf '%s' "$SECRET" ;;
+  "kubectl apply --server-side "* | "kubectl wait "*) grep -qx "kind: CustomResourceDefinition" || exit 1 ;;
+  "kubectl port-forward "*) exit 1 ;;
+esac
+`
+
+func TestKubePrometheusStackUpdate(t *testing.T) {
+	f, _ := newEdgeFixture(t)
+	bin := filepath.Join(filepath.Dir(f.cwd), "bin")
+	for _, name := range []string{"kubectl", "helm"} {
+		writeFile(t, filepath.Join(bin, name), monitoringStub, 0755)
+	}
+	recipe := filepath.Join(f.cwd, "scripts", "recipes", "kube-prometheus-stack")
+	conf := filepath.Join(f.cwd, "scripts", "recipes", "recipes.conf")
+	// The last assignment wins, so an update of the real pin does not change this test.
+	writeFile(t, conf, readFile(t, conf)+"\nCHART_VERSION_KUBE_PROMETHEUS_STACK=96.13.1\n", 0644)
+	release := func(version, status string) string {
+		return "- app_version: v0.1.0\n  chart: kube-prometheus-stack-" + version + "\n  name: kube-prometheus-stack\n  namespace: monitoring\n  revision: \"2\"\n  status: " + status + "\n  updated: 2026-01-01 00:00:00 +0000 UTC"
+	}
+	const (
+		list   = "helm list -n monitoring --filter ^kube-prometheus-stack$ --deployed --failed --pending --uninstalling -o yaml\n"
+		secret = "kubectl get secret kube-prometheus-stack-grafana -n monitoring -o name --ignore-not-found\n"
+		crds   = "helm show crds prometheus-community/kube-prometheus-stack --version 96.13.1\n"
+		apply  = "kubectl apply --server-side --force-conflicts -f -\n"
+		wait   = "kubectl wait --for=condition=Established --timeout=1m -f -\n"
+		dash   = "--password=-Aa1\\&$x: #{}"
+	)
+	upgrade := "helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack --namespace monitoring --version 96.13.1 --values " +
+		filepath.Join(recipe, "values.yaml") + " --values - --wait --timeout 10m\n"
+	const unreadable = "Could not read a usable state of the Helm release"
+	const control = "--password must not contain control characters."
+	const existing = "To keep the existing password, rerun without --password. To change it, first change the password in Grafana, then update the Secret kube-prometheus-stack-grafana."
+	deployed := release("80.6.0", "deployed")
+	for _, tc := range []struct {
+		name, release, secret, fail string
+		args                        []string
+		want                        string // of the output of a refusal, "" for a completed run
+		calls                       string // all calls of a refusal before any change; "" when changes are allowed
+		values                      string // that helm reads from stdin
+	}{
+		{name: "no release", release: "[]"},
+		{name: "equal version", release: release("96.13.1", "deployed")},
+		{name: "older version", release: deployed, secret: "secret/kube-prometheus-stack-grafana"},
+		{name: "failed release", release: release("80.6.0", "failed")},
+		{name: "newer version", release: release("100.0.0", "deployed"), want: "The installed chart 100.0.0 is newer than the chart 96.13.1", calls: list},
+		{name: "newer failed release", release: release("96.13.2", "failed"), want: "The installed chart 96.13.2 is newer", calls: list},
+		{name: "pending upgrade", release: release("80.6.0", "pending-upgrade"), want: "helm rollback kube-prometheus-stack <revision> --namespace monitoring", calls: list},
+		{name: "pending install", release: release("96.13.1", "pending-install"), want: "run the recipe with --uninstall instead", calls: list},
+		{name: "uninstalling", release: release("80.6.0", "uninstalling"), want: unreadable, calls: list},
+		{name: "no status", release: strings.Replace(deployed, "status:", "state:", 1), want: unreadable, calls: list},
+		{name: "failed read", release: "[]", fail: "helm list", want: unreadable, calls: list},
+		{name: "empty output", want: unreadable, calls: list},
+		{name: "no version", release: release("", "deployed"), want: unreadable, calls: list},
+		{name: "malformed version", release: release("80.6", "deployed"), want: unreadable, calls: list},
+		{name: "two releases", release: deployed + "\n" + deployed, want: unreadable, calls: list},
+
+		{name: "CRDs not loaded", release: deployed, fail: "helm show crds", want: "Could not load the CRDs"},
+		{name: "CRDs not applied", release: deployed, fail: "kubectl apply --server-side", want: "Could not apply the CRDs"},
+		{name: "CRDs not ready", release: deployed, fail: "kubectl wait", want: "The CRDs are not ready"},
+
+		{name: "password", release: "[]", args: []string{"--password", "s3cret"}, values: "grafana: {adminPassword: 's3cret'}"},
+		{name: "password of digits", release: "[]", args: []string{"--password", "0123456"}, values: "grafana: {adminPassword: '0123456'}"},
+		{name: "password with a comma, an equals sign and quotes", release: "[]", args: []string{"--password", `a,b=c'd"e`}, values: `grafana: {adminPassword: 'a,b=c''d"e'}`},
+		{name: "password with other special characters", release: "[]", args: []string{dash}, values: `grafana: {adminPassword: '-Aa1\&$x: #{}'}`},
+		{name: "password with a newline", release: "[]", args: []string{"--password", "s3cret\nx"}, want: control},
+		{name: "password with a carriage return", release: "[]", args: []string{"--password", "s3cret\rx"}, want: control},
+		{name: "password with a Secret", release: deployed, secret: "secret/kube-prometheus-stack-grafana", args: []string{"--password", "s3cret"}, want: existing, calls: list + secret},
+		{name: "password with an unreadable Secret", release: "[]", fail: "kubectl get secret", args: []string{"--password", "s3cret"}, want: "Could not read the cluster state. Nothing was changed.", calls: list + secret},
+	} {
+		// /bin/bash of macOS is version 3.2, which quotes differently.
+		for _, shell := range []string{"bash", "/bin/bash"} {
+			t.Run(tc.name+" "+shell, func(t *testing.T) {
+				for _, path := range []string{f.calls, f.calls + ".values"} {
+					if err := os.RemoveAll(path); err != nil {
+						t.Fatal(err)
+					}
+				}
+				cmd := exec.Command(shell, append([]string{filepath.Join(recipe, "install.sh")}, tc.args...)...)
+				cmd.Dir, cmd.Env = f.cwd, append(f.env, "KUBECONFIG="+f.bKubeconfig, "RELEASE="+tc.release, "SECRET="+tc.secret, "FAIL="+tc.fail)
+				output, err := cmd.CombinedOutput()
+				out, calls := string(output), readFile(t, f.calls)
+				if (err == nil) != (tc.want == "") || !strings.Contains(out, tc.want) {
+					t.Fatalf("%v, want %q: %s", err, tc.want, out)
+				}
+				for _, arg := range tc.args {
+					if value := strings.TrimPrefix(arg, "--password="); value != "--password" && strings.Contains(calls+out, value) {
+						t.Errorf("the password is in the arguments or in the output: %s%s", calls, out)
+					}
+				}
+				if tc.want != "" {
+					if strings.Contains(calls, "helm upgrade") {
+						t.Errorf("the chart was touched: %s", calls)
+					}
+					if before := tc.calls != "" || tc.want == control; before && calls != tc.calls {
+						t.Errorf("calls %q, want %q", calls, tc.calls)
+					}
+					return
+				}
+				if !strings.HasPrefix(calls, list) || !strings.Contains(calls, crds+apply+wait+upgrade) || strings.Count(calls, "helm upgrade") != 1 {
+					t.Errorf("calls:\n%s", calls)
+				}
+				if got := readFile(t, f.calls+".values"); got != tc.values+"\n" {
+					t.Errorf("values on stdin %q, want %q", got, tc.values)
+				}
+				f.assertClean(t)
+			})
 		}
 	}
 }
