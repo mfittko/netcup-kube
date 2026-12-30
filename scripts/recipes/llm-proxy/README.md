@@ -166,7 +166,9 @@ The old name keeps working while the clients move. Each run sets the complete li
 
 `CHART_VERSION_LLM_PROXY` in [recipes.conf](../recipes.conf) pins one g-way version for the chart and the image. A run of the recipe updates the installation to this version. These steps describe the update from 0.1.4 to 0.2.0, which has no database migration.
 
-The `kubectl` and `helm` commands use the current context of your shell. Make sure that it is the cluster that `netcup-kube install` selects. The commands use the default names. For other ones, replace the namespace `platform` and the release `llm-proxy`, also in `llm-proxy-mysql-0` and `llm-proxy-secrets`.
+The `kubectl` and `helm` commands use the current context of your shell. Make sure that it is the cluster that `netcup-kube install` selects. The commands use the default names.
+
+For other names, pass `--namespace` and `--release` in every recipe run: steps 5 and 7 and the way back. In the `kubectl` and `helm` commands, replace the namespace `platform` and the release `llm-proxy`, also in `llm-proxy-mysql-0` and `llm-proxy-secrets`. The container is always `llm-proxy`. The deployment has the release name if that name contains `llm-proxy`. Otherwise it is `<release>-llm-proxy`.
 
 Read [Changes for clients](#changes-for-clients) first.
 
@@ -192,6 +194,8 @@ Read [Changes for clients](#changes-for-clients) first.
    | `resources`, if they differ from [values.yaml](values.yaml) | the variables in [Resource sizing](#resource-sizing-persistent--configurable) |
 
    For an external database, also set `LLM_PROXY_DATABASE_URL` and pass `--create-secret` in every run. Without the URL, the recipe installs or selects another database.
+
+   For the platform Postgres, set `LLM_PROXY_POSTGRES_SSLMODE` again if your installation uses it. Step 7 rebuilds `DATABASE_URL`, and the default is `disable`.
 
 2. Count the log lines that can contain a key or a token. Do this before the update, because the update deletes the logs of the old pods.
 
@@ -219,11 +223,11 @@ Read [Changes for clients](#changes-for-clients) first.
 
    ```bash
    GWAY_BACKUP="$HOME/g-way-before-0.2.0.sql"
-   (umask 077; set -C; kubectl -n platform exec llm-proxy-mysql-0 -c mysql -- bash -c 'MYSQL_PWD="$(cat "$MYSQL_ROOT_PASSWORD_FILE")" exec /opt/bitnami/mysql/bin/mysqldump -uroot --single-transaction --no-tablespaces --set-gtid-purged=OFF llmproxy' > "$GWAY_BACKUP")
-   tail -n 1 "$GWAY_BACKUP"
+   (umask 077; set -C; kubectl -n platform exec llm-proxy-mysql-0 -c mysql -- bash -c 'MYSQL_PWD="$(cat "$MYSQL_ROOT_PASSWORD_FILE")" exec /opt/bitnami/mysql/bin/mysqldump -uroot --single-transaction --no-tablespaces --set-gtid-purged=OFF llmproxy' > "$GWAY_BACKUP") &&
+     tail -n 1 "$GWAY_BACKUP"
    ```
 
-   The backup is complete only if the last line starts with `-- Dump completed`. Otherwise delete the file and repeat this step. If the file already exists, the command refuses. Then use another file name.
+   The backup is complete only if the command prints a line that starts with `-- Dump completed`. If the file already exists, the command refuses and keeps it. Then use another file name. After any other failure, delete the new file and repeat this step.
 
 5. Run the recipe with all options from step 1, for example:
 
