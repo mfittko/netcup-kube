@@ -16,6 +16,7 @@ Then find the task in the table and run its command. `netcup-kube --help` and `-
 | Confirm that the target is still the same | `netcup-kube target verify --fingerprint <value>` | no |
 | Check the configuration values | `netcup-kube validate` | no |
 | Show the replicas of an installed recipe | `netcup-kube app status <recipe>` | no |
+| Find the problems of an installed recipe: pods, restarts, warning events and public addresses | `netcup-kube app check <recipe>` | no |
 | Scale a recipe to 0 and save its replicas | `netcup-kube app stop <recipe>` | yes |
 | Restore the saved replicas | `netcup-kube app start <recipe>` | yes |
 | Open a shell in a recipe | `netcup-kube app shell <recipe>` | for each change in the shell |

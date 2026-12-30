@@ -51,6 +51,7 @@ stop and start need a confirmation on a terminal, or CONFIRM=true without one.
 
 Examples:
   netcup-kube app status g-way --env-file deploy/b.env
+  netcup-kube app check g-way --env-file deploy/b.env --output json
   netcup-kube app stop cloudroom --dry-run
   netcup-kube app secret market-signals login`,
 	// Replaces the root hook: like the target commands, app reads only its own selection inputs.
@@ -67,9 +68,13 @@ func init() {
 	pf.Var(&targetContext, "context", "Kubeconfig context")
 	pf.Var(&appNamespace, "namespace", "Namespace of another copy (default: the namespace of the recipe)")
 	status := &cobra.Command{Use: "status <recipe>", Short: "Print the ready and the wanted number of replicas", Args: cobra.ExactArgs(1), RunE: appStatus}
-	status.Flags().VarP(&targetOutput, "output", "o", "Output format: text or json (default text)")
+	check := &cobra.Command{Use: "check <recipe>", Short: "Print the problems of the pods, the events and the public addresses", Args: cobra.ExactArgs(1), RunE: appCheck}
+	for _, reading := range []*cobra.Command{status, check} {
+		reading.Flags().VarP(&targetOutput, "output", "o", "Output format: text or json (default text)")
+	}
 	appCmd.AddCommand(
 		status,
+		check,
 		&cobra.Command{Use: "stop <recipe>", Short: "Save the number of replicas and scale to 0", Args: cobra.ExactArgs(1), RunE: appScale},
 		&cobra.Command{Use: "start <recipe>", Short: "Scale to the saved number of replicas, or to 1", Args: cobra.ExactArgs(1), RunE: appScale},
 		&cobra.Command{Use: "shell <recipe>", Short: "Open an interactive login shell", Args: cobra.ExactArgs(1), RunE: appShell},
@@ -84,7 +89,8 @@ type appConf struct {
 	Workloads []string // Deployments
 	Shell     struct{ Workload, Container string }
 	Secrets   map[string]struct{ Secret, Key string }
-	Version   string // optional: the key in recipes.conf that holds the pinned version
+	Version   string            // optional: the key in recipes.conf that holds the pinned version
+	Checks    map[string]string // optional: for the name of an Ingress, the path that must answer
 
 	recipe string // the name that the documentation uses
 	pinned string // set by loadPinnedApps; empty without Version
@@ -93,6 +99,11 @@ type appConf struct {
 func (c *appConf) complete() bool {
 	for _, s := range c.Secrets {
 		if s.Secret == "" || s.Key == "" {
+			return false
+		}
+	}
+	for ingress, path := range c.Checks {
+		if ingress == "" || !strings.HasPrefix(path, "/") {
 			return false
 		}
 	}
@@ -128,7 +139,7 @@ func loadAppConf(recipe string) (*appConf, error) {
 		return nil, fmt.Errorf("%s is malformed: %w", path, err)
 	}
 	if _, err := dec.Token(); err != io.EOF || !conf.complete() {
-		return nil, fmt.Errorf("%s is malformed: it must hold one JSON object with namespace, workloads, shell (one of the workloads and its container) and secrets (secret and key of each name)", path)
+		return nil, fmt.Errorf("%s is malformed: it must hold one JSON object with namespace, workloads, shell (one of the workloads and its container) and secrets (secret and key of each name); checks is optional and maps the name of an Ingress to a path that starts with /", path)
 	}
 	return conf, nil
 }
