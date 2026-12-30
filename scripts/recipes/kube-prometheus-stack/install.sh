@@ -18,7 +18,8 @@ Usage:
 Options:
   --namespace <name>   Namespace to install into (default: monitoring).
   --host <fqdn>        Create a Traefik Ingress for Grafana (entrypoint: web).
-  --password <pass>    Grafana admin password (default: auto-generated).
+  --password <pass>    Grafana admin password of a new installation (default: the chart generates one).
+                       Refused when the Grafana Secret exists, because Grafana would keep the old password.
   --uninstall          Uninstall kube-prometheus-stack (Helm release 'kube-prometheus-stack' in the namespace).
   -h, --help           Show this help.
 
@@ -29,8 +30,13 @@ Notes:
   - This installs kube-prometheus-stack from the prometheus-community Helm chart.
   - Includes: Grafana (dashboards), Prometheus (metrics), Alertmanager (alerts)
   - Pre-configured with dashboards for Kubernetes monitoring
-  - Grafana admin password: auto-generated (or specify with --password)
-  - If you pass --host, the domain will be auto-added to Caddy edge-http domains (if on server).
+  - A rerun updates an existing installation and keeps its data and its login.
+    Read scripts/recipes/kube-prometheus-stack/README.md before an update.
+  - The recipe stops before any change when the installed chart is newer than the pinned one,
+    when a Helm operation is pending, and when it cannot read the release.
+  - --host does not change Caddy. The recipe prints the command to run next:
+    netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <fqdn>
+    The dns command changes only the host list of Caddy. Read the printed notes first.
 EOF
 }
 
@@ -90,7 +96,37 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   exit 0
 fi
 
+[[ "${PASSWORD}" != *[[:cntrl:]]* ]] || die "--password must not contain control characters."
+
 log "Installing kube-prometheus-stack into namespace: ${NAMESPACE}"
+
+unreadable="Could not read a usable state of the Helm release kube-prometheus-stack in namespace ${NAMESPACE}. Nothing was changed. Check it with: helm history kube-prometheus-stack --namespace ${NAMESPACE}"
+release="$(helm list -n "${NAMESPACE}" --filter '^kube-prometheus-stack$' --deployed --failed --pending --uninstalling -o yaml)" || die "${unreadable}"
+if [[ "${release}" != "[]" ]]; then
+  installed="$(sed -n 's/^[- ] chart: kube-prometheus-stack-//p' <<< "${release}")"
+  status="$(sed -n 's/^[- ] status: //p' <<< "${release}")"
+  [[ "${installed}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "${unreadable}"
+  case "${status}" in
+    deployed | failed) ;;
+    pending-*)
+      die "The Helm release kube-prometheus-stack is in the state ${status}. Nothing was changed. Make sure that no other Helm run is active. Choose the last deployed revision of 'helm history kube-prometheus-stack --namespace ${NAMESPACE}' and run: helm rollback kube-prometheus-stack <revision> --namespace ${NAMESPACE}. After an interrupted first installation, run the recipe with --uninstall instead. After an interrupted update, read \"Way back\" in ${SCRIPT_DIR}/README.md first."
+      ;;
+    *) die "${unreadable}" ;;
+  esac
+  newest="$(printf '%s\n' "${installed}" "${CHART_VERSION_KUBE_PROMETHEUS_STACK}" | sort -V | tail -n 1)"
+  [[ "${newest}" == "${CHART_VERSION_KUBE_PROMETHEUS_STACK}" ]] ||
+    die "The installed chart ${installed} is newer than the chart ${CHART_VERSION_KUBE_PROMETHEUS_STACK} of this recipe. Nothing was changed. Update your checkout of netcup-kube."
+fi
+
+grafana_values=""
+if [[ -n "${PASSWORD}" ]]; then
+  secret="$(read_object get secret kube-prometheus-stack-grafana -n "${NAMESPACE}" -o name)"
+  [[ -z "${secret}" ]] ||
+    die "--password works only for a new installation, because Grafana keeps the login in its database. Nothing was changed. To keep the existing password, rerun without --password. To change it, first change the password in Grafana, then update the Secret kube-prometheus-stack-grafana. The commands are in ${SCRIPT_DIR}/README.md."
+  # Single-quoted YAML scalar with doubled quotes. Bash 3.2 would keep the backslashes of \'\' in the replacement.
+  quote="'"
+  grafana_values="grafana: {adminPassword: '${PASSWORD//${quote}/${quote}${quote}}'}"
+fi
 
 # Ensure namespace exists
 recipe_ensure_namespace "${NAMESPACE}"
@@ -99,68 +135,24 @@ recipe_ensure_namespace "${NAMESPACE}"
 log "Adding prometheus-community Helm repository"
 recipe_helm_repo_add "prometheus-community" "https://prometheus-community.github.io/helm-charts"
 
-# Generate secure password if not provided
-if [[ -z "${PASSWORD}" ]]; then
-  log "Generating secure Grafana admin password"
-  if command -v openssl > /dev/null 2>&1; then
-    PASSWORD=$(openssl rand -base64 12 | tr -dc 'A-Za-z0-9' | head -c 16)
-  elif [[ -r /dev/urandom ]]; then
-    PASSWORD=$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 16 2> /dev/null)
-  else
-    die "Cannot generate secure password: openssl and /dev/urandom unavailable. Please provide PASSWORD env var."
-  fi
-  [[ -n "${PASSWORD}" ]] || die "Failed to generate password"
-fi
+# Helm does not update the CRDs of a chart. It also does not wait for CRDs that exist already.
+log "Applying the CRDs of the chart ${CHART_VERSION_KUBE_PROMETHEUS_STACK}"
+crds="$(helm show crds prometheus-community/kube-prometheus-stack --version "${CHART_VERSION_KUBE_PROMETHEUS_STACK}")" ||
+  die "Could not load the CRDs of the chart. The installation was not changed. Rerun the recipe."
+k apply --server-side --force-conflicts -f - <<< "${crds}" ||
+  die "Could not apply the CRDs. The chart was not changed. Rerun the recipe."
+k wait --for=condition=Established --timeout=1m -f - <<< "${crds}" ||
+  die "The CRDs are not ready. The chart was not changed. Rerun the recipe."
 
-# Prepare Helm values
-VALUES_FILE="${SCRIPT_DIR}/values.yaml"
-if [[ ! -f "${VALUES_FILE}" ]]; then
-  log "Creating default values.yaml"
-  cat > "${VALUES_FILE}" << 'EOF'
-# kube-prometheus-stack configuration
-
-# Grafana settings
-grafana:
-  enabled: true
-  # adminPassword will be set via --set
-  persistence:
-    enabled: true
-    size: 10Gi
-
-# Prometheus settings
-prometheus:
-  prometheusSpec:
-    retention: 30d
-    storageSpec:
-      volumeClaimTemplate:
-        spec:
-          accessModes: ["ReadWriteOnce"]
-          resources:
-            requests:
-              storage: 50Gi
-
-# Alertmanager settings
-alertmanager:
-  alertmanagerSpec:
-    storage:
-      volumeClaimTemplate:
-        spec:
-          accessModes: ["ReadWriteOnce"]
-          resources:
-            requests:
-              storage: 10Gi
-EOF
-fi
-
-# Install/Upgrade kube-prometheus-stack
+# Install/Upgrade kube-prometheus-stack. A password travels on stdin, because other users can read arguments with ps.
 log "Installing/Upgrading kube-prometheus-stack via Helm (this may take a few minutes)"
 helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
   --namespace "${NAMESPACE}" \
   --version "${CHART_VERSION_KUBE_PROMETHEUS_STACK}" \
-  --values "${VALUES_FILE}" \
-  --set grafana.adminPassword="${PASSWORD}" \
+  --values "${SCRIPT_DIR}/values.yaml" \
+  --values - \
   --wait \
-  --timeout 10m
+  --timeout 10m <<< "${grafana_values}"
 
 log "kube-prometheus-stack installed successfully!"
 echo
@@ -222,20 +214,12 @@ echo
 echo "Importing community dashboards..."
 IMPORT_SCRIPT="${SCRIPT_DIR}/import-dashboards.sh"
 if [[ -x "${IMPORT_SCRIPT}" ]]; then
-  if [[ -n "${HOST}" ]]; then
-    if ! "${IMPORT_SCRIPT}" --namespace "${NAMESPACE}" --grafana-host "${HOST}"; then
-      echo ""
-      echo "⚠ WARNING: Dashboard import encountered errors, but kube-prometheus-stack is installed."
-      echo "  You can retry dashboard import later with:"
-      echo "    ${IMPORT_SCRIPT} --namespace ${NAMESPACE} --grafana-host ${HOST}"
-    fi
-  else
-    if ! "${IMPORT_SCRIPT}" --namespace "${NAMESPACE}"; then
-      echo ""
-      echo "⚠ WARNING: Dashboard import encountered errors, but kube-prometheus-stack is installed."
-      echo "  You can retry dashboard import later with:"
-      echo "    ${IMPORT_SCRIPT} --namespace ${NAMESPACE}"
-    fi
+  # Always use the port-forward: Caddy may not serve ${HOST} yet.
+  if ! "${IMPORT_SCRIPT}" --namespace "${NAMESPACE}"; then
+    echo ""
+    echo "⚠ WARNING: Dashboard import encountered errors, but kube-prometheus-stack is installed."
+    echo "  You can retry dashboard import later with:"
+    echo "    ${IMPORT_SCRIPT} --namespace ${NAMESPACE}"
   fi
 else
   log "⚠ Dashboard import script not found at ${IMPORT_SCRIPT}"

@@ -58,6 +58,9 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: '1.23'
+      # Loads the pinned base files from GitHub and contacts no cluster.
+      - name: Check the market-signals recipe with the real base files
+        run: REAL_BASE=true scripts/recipes/market-signals/test.sh
       - name: Build netcup-kube binary for integration tests
         run: |
           make build-go

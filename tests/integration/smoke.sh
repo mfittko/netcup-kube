@@ -34,6 +34,8 @@ echo "  ✓ netcup-kube ssh --help"
 ./bin/netcup-kube install --help > /dev/null
 echo "  ✓ netcup-kube install --help"
 bash tests/integration/llm-proxy-secret.sh
+bash tests/integration/recipe-kubeconfig.sh
+bash tests/integration/caddy-add-domains.sh
 
 # metoro --client-service is interpolated into OTTL/YAML; unsafe values must be refused
 # before any kubectl/helm call (the guard runs right after argument parsing).
@@ -102,6 +104,9 @@ echo "  ✓ metoro render (token on stdin, default traces [batch])"
 # gha-runners input validation, ownership guard and token handling (stub helm/kubectl, DRY_RUN).
 # Its FAIL lines go to stdout, so the output stays visible.
 bash scripts/recipes/gha-runners/test.sh
+
+# market-signals access boundary, secret handling, updates, recovery and refusals (stub kubectl, git and curl).
+bash scripts/recipes/market-signals/test.sh
 
 # cloudroom manifests, secret handling, recovery and refusals (stub kubectl).
 bash scripts/recipes/cloudroom/test.sh

@@ -8,7 +8,9 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -17,8 +19,11 @@ import (
 const preferenceAPIVersion = "kubectl.config.k8s.io/v1beta1"
 
 // interruptSignals are trapped while kubectl runs. kubectl runs in its own process group, so a
-// terminal hangup or quit never reaches it directly; the trap kills the group instead.
-var interruptSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT}
+// terminal hangup or quit never reaches it directly; the trap kills the group instead. A signal that
+// this process ignores is left out, because a trap would enable it again and break nohup.
+func interruptSignals() []os.Signal {
+	return slices.DeleteFunc([]os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT}, signal.Ignored)
+}
 
 // kubectlEnv returns the environment for core kubectl calls. Kubectl preferences are either off
 // or a temporary projection that keeps only the credential-plugin policy of the user's effective

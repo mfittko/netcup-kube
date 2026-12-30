@@ -29,26 +29,24 @@ All config values can be overridden via environment variables:
 # Use custom storage size
 STORAGE=20Gi netcup-kube install redis
 
-# Use custom namespace
-NAMESPACE=my-monitoring netcup-kube install kube-prometheus-stack
-
 # Combine overrides
 NAMESPACE=prod-db STORAGE=50Gi netcup-kube install postgres
 ```
 
 ## Available Recipes
 
-- **kube-prometheus-stack**: Grafana + Prometheus + Alertmanager monitoring stack
+- **kube-prometheus-stack**: Grafana + Prometheus + Alertmanager monitoring stack (update and way back: [kube-prometheus-stack/README.md](kube-prometheus-stack/README.md))
 - **redis**: Redis with Prometheus metrics
 - **postgres**: PostgreSQL with Prometheus metrics
 - **argo-cd**: GitOps continuous delivery
 - **sealed-secrets**: Encrypted secrets management
 - **dashboard**: Kubernetes Dashboard
 - **redisinsight**: Redis GUI for development
-- **llm-proxy**: Install llm-proxy from its Helm chart (Secret-backed config)
+- **g-way** (alias: `llm-proxy`): Install g-way from its Helm chart (Secret-backed config; see [llm-proxy/README.md](llm-proxy/README.md))
+- **market-signals**: Market Signals with a database and daily backups (access through a separate Tailscale pod, no `--host`; see [market-signals/README.md](market-signals/README.md))
 - **metoro**: Metoro eBPF monitoring (exporter + node-agent) and in-cluster OTLP collector
 - **openclaw**: OpenClaw agent with mandatory kernel-level network monitoring
-- **gha-runners**: Self-hosted GitHub Actions runners for one repository (Actions Runner Controller in scale set mode, image pre-pull, token from `--token-file` or `GITHUB_PAT`; fixed namespaces `arc-systems` and `arc-runners`, no `--namespace` or `--host`)
+- **gha-runners**: Self-hosted GitHub Actions runners for one repository (Actions Runner Controller in scale set mode, optional kubernetes container mode where the workflow picks the job image, image pre-pull, optional `--block-private-egress`, which blocks private networks, the nodes and the Kubernetes API for job containers, token from `--token-file` or `GITHUB_PAT`; fixed namespaces `arc-systems` and `arc-runners`, no `--namespace` or `--host`)
 - **cloudroom**: Self-hosted Cloudroom Core with Claude Code for one trusted user (access through a Tailscale sidecar, no `--host`; see [cloudroom/README.md](cloudroom/README.md))
 - **stalwart**: Stalwart server for mail, calendars and contacts (`--node` and `--host` are required, or set `STALWART_NODE` and `STALWART_HOST`; opens the ports 25, 465 and 993 on the node; see [stalwart/README.md](stalwart/README.md))
 
@@ -61,11 +59,11 @@ Install recipes using the dispatcher:
 netcup-kube install kube-prometheus-stack
 
 # Install remotely
-netcup-kube install --host mfittko.com kube-prometheus-stack
+netcup-kube remote --host kube.example.com install kube-prometheus-stack
 
 # With custom options
 STORAGE=20Gi netcup-kube install redis
-PASSWORD=mysecret netcup-kube install kube-prometheus-stack
+netcup-kube install kube-prometheus-stack --namespace my-monitoring
 ```
 
 ## Recipe Structure
@@ -83,6 +81,6 @@ recipe-name/
 All recipes:
 - Source `scripts/lib/common.sh` for shared functions
 - Source `scripts/recipes/recipes.conf` for configuration management
-- Follow consistent argument parsing (`--namespace`, `--host`, etc.; exceptions: `gha-runners` uses fixed namespaces and rejects `--namespace` and `--host`, `cloudroom` rejects `--host`)
+- Follow consistent argument parsing (`--namespace`, `--host`, etc.; exceptions: `gha-runners` uses fixed namespaces and rejects `--namespace` and `--host`, `cloudroom` and `market-signals` reject `--host`)
 - Provide clear output with connection instructions
 

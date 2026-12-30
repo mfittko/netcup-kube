@@ -1,6 +1,7 @@
-# llm-proxy recipe
+# g-way recipe
 
-Installs `llm-proxy` using the official OCI Helm chart from GitHub Container Registry (ghcr.io).
+Installs `g-way` (formerly `llm-proxy`) using the official OCI Helm chart from GitHub Container Registry (ghcr.io).
+`netcup-kube install llm-proxy` is an alias. The release, the Secret and the `LLM_PROXY_*` variables keep the old name.
 
 ## Quick start
 
@@ -32,7 +33,7 @@ EOF
 Install using the pre-created Secret:
 
 ```bash
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 If you prefer the recipe to manage the Secret, use `--create-secret`.
@@ -44,7 +45,7 @@ are validated and the Secret is never written. Supplied credentials require
 `--create-secret`.
 
 ```bash
-netcup-kube install llm-proxy --create-secret
+netcup-kube install g-way --create-secret
 ```
 
 The CLI uses its running executable for Secret reconciliation. Before invoking
@@ -58,19 +59,24 @@ Secret, reports intent, and performs no Secret writes or credential generation.
 This recipe does not create DNS records. If you want an Ingress, pass hostnames at install time:
 
 ```bash
-netcup-kube install llm-proxy \
+netcup-kube install g-way \
   --namespace platform \
   --release llm-proxy \
   --host llm-proxy.mfittko.com \
   --admin-host llm-proxy-admin.mfittko.com
 ```
 
+`--host` and `--admin-host` (or `LLM_PROXY_HOST` and `LLM_PROXY_ADMIN_HOST`) accept a comma-separated list of lowercase DNS names without ports or spaces. Every name of a list serves the same service. An empty value creates no Ingress.
+
+The recipe does not change Caddy for `--host` and `--admin-host`. It prints one command to run next, with all names of the run.
+To replace a name, see [Change a name](#change-a-name). For the paths that a name serves, see [Public paths](#public-paths).
+
 Use an external Postgres:
 
 ```bash
 CONFIRM=true \
 LLM_PROXY_DATABASE_URL="postgres://user:pass@host:5432/db?sslmode=require" \
-netcup-kube install llm-proxy --create-secret
+netcup-kube install g-way --create-secret
 
 ```
 
@@ -83,7 +89,7 @@ This recipe pulls from `public.ecr.aws/bitnami/mysql` instead and sets `global.s
 ```bash
 CONFIRM=true \
 LLM_PROXY_CREATE_SECRET=true \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 To force upgrading the dedicated MySQL release:
@@ -91,7 +97,7 @@ To force upgrading the dedicated MySQL release:
 ```bash
 CONFIRM=true \
 LLM_PROXY_FORCE_MYSQL_UPGRADE=true \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 Platform Postgres auto-detection (Bitnami `svc/postgres-postgresql`, only with `--db-driver postgres`):
@@ -106,7 +112,7 @@ Enable Prometheus metrics with kube-prometheus-stack:
 ```bash
 CONFIRM=true \
 LLM_PROXY_ENABLE_METRICS=true \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 Enable the Redis metrics Grafana dashboard (chart-provided):
@@ -114,7 +120,7 @@ Enable the Redis metrics Grafana dashboard (chart-provided):
 ```bash
 CONFIRM=true \
 LLM_PROXY_ENABLE_REDIS_DASHBOARD=true \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 Disable metrics (if you don’t want Prometheus scraping):
@@ -122,8 +128,39 @@ Disable metrics (if you don’t want Prometheus scraping):
 ```bash
 CONFIRM=true \
 LLM_PROXY_ENABLE_METRICS=false \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
+
+## Public paths
+
+Each `--host` name serves only the paths `/v1` and `/health`. Other paths, such as `/manage`, `/metrics`, `/ready` and `/live`, answer 404 there. Each `--admin-host` name serves the admin page at `/`. The admin page is public and accepts the management token.
+
+To call the management API directly, start a port-forward. With another release name, find the service with `kubectl get svc -n <namespace>`.
+
+```bash
+kubectl port-forward -n platform svc/llm-proxy 8080:8080
+```
+
+Then send the requests to `http://localhost:8080/manage/...` with the management token.
+
+Grafana shows the metrics after a login when `kube-prometheus-stack` was installed before the recipe runs with `--enable-metrics`.
+
+## Change a name
+
+The old name keeps working while the clients move. Each run sets the complete list of names. Pass the other options of your installation in both runs too.
+
+1. Create the DNS record of the new name.
+2. Run the recipe with the new and the old name:
+
+   ```bash
+   netcup-kube install g-way \
+     --host g-way.example.com,llm-proxy.example.com \
+     --admin-host g-way-admin.example.com,llm-proxy-admin.example.com
+   ```
+
+3. Add the new name to Caddy: read the notes that the recipe prints, then run the printed command. Until then, the new name fails in the TLS handshake.
+4. Move the clients to the new name.
+5. Run the recipe with the new name only. The old name stays in the host list of Caddy. To remove it, edit `/etc/caddy/Caddyfile` on the server by hand and reload Caddy.
 
 ## Resource sizing (persistent + configurable)
 
@@ -141,7 +178,7 @@ LLM_PROXY_CPU_REQUEST=100m \
 LLM_PROXY_CPU_LIMIT=1000m \
 LLM_PROXY_MEMORY_REQUEST=128Mi \
 LLM_PROXY_MEMORY_LIMIT=512Mi \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 ## Dependencies
@@ -177,7 +214,7 @@ This recipe can also use cluster-scoped dependencies installed via other recipes
   - Redis-backed HTTP cache (`env.HTTP_CACHE_BACKEND=redis`)
 - **Prometheus**: If `kube-prometheus-stack` is installed and `LLM_PROXY_ENABLE_METRICS=true`, the recipe enables:
 
-  - Prometheus metrics at `/metrics/prometheus`
+  - Prometheus metrics at `/metrics/prometheus` on the service inside the cluster
   - ServiceMonitor for automatic scraping (when Prometheus Operator is available)
   - Service annotations for vanilla Prometheus scraping
 
@@ -190,7 +227,7 @@ Control platform auto-usage:
 LLM_PROXY_USE_PLATFORM_POSTGRES=false \
 LLM_PROXY_USE_PLATFORM_REDIS=false \
 LLM_PROXY_ENABLE_METRICS=false \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 ## Chart source
@@ -206,7 +243,7 @@ You can override the chart version:
 ```bash
 CONFIRM=true \
 LLM_PROXY_CHART_VERSION="0.1.0" \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 ### Testing a specific llm-proxy branch (e.g. a PR)
@@ -218,7 +255,7 @@ For development/testing, you can use a local chart directory or clone from a spe
 CONFIRM=true \
 LLM_PROXY_USE_OCI=false \
 LLM_PROXY_GIT_REF="feature/new-feature" \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```
 
 ```bash
@@ -226,5 +263,5 @@ netcup-kube install llm-proxy
 CONFIRM=true \
 LLM_PROXY_USE_OCI=false \
 LLM_PROXY_CHART_DIR="$HOME/src/llm-proxy/deploy/helm/llm-proxy" \
-netcup-kube install llm-proxy
+netcup-kube install g-way
 ```

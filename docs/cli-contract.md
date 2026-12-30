@@ -59,7 +59,7 @@ netcup-kube <command> [options]
 
 **Requirements:**
 - Commands that modify the cluster (`bootstrap`, `join`, `dns`, `pair`) must run as root (via `sudo` or as root user)
-- Commands that interact with the cluster (`install`) require KUBECONFIG or SSH access to fetch it
+- Commands that interact with the cluster (`install`) require `kubectl` on `PATH`, an existing kubeconfig and a reachable API server
 - Requires Debian-based system (tested on Debian 13)
 
 ---
@@ -77,7 +77,7 @@ netcup-kube install <recipe> [recipe-options]
 - `argo-cd` — Install Argo CD (GitOps continuous delivery tool)
 - `postgres` — Install PostgreSQL (Bitnami Helm chart)
 - `redis` — Install Redis (Bitnami Helm chart)
-- `llm-proxy` — Install llm-proxy (Helm chart; Secret-backed config)
+- `g-way` (alias: `llm-proxy`) — Install g-way (Helm chart; Secret-backed config)
   - Application Secret reconciliation runs inside the current CLI executable.
     Direct scripts require `bin/netcup-kube` (or `NETCUP_KUBE_BIN`); help remains binary-free.
   - `--create-secret` reuses stored nonempty credentials, generates missing values,
@@ -87,8 +87,12 @@ netcup-kube install <recipe> [recipe-options]
   - Dry-run still reads the application Secret, with no credential generation or Secret writes.
 - `sealed-secrets` — Install Sealed Secrets (encrypt secrets for Git)
 - `redisinsight` — Install RedisInsight (Redis GUI)
-- `kube-prometheus-stack` — Install Grafana + Prometheus + Alertmanager
+- `kube-prometheus-stack` — Install or update Grafana + Prometheus + Alertmanager
+  - The recipe stops before any change when the installed chart is newer than the pinned one, when a Helm operation is pending, and when it cannot read the release.
+  - `--password <pass>` sets the Grafana password of a new installation. Without it, the chart generates one, and a rerun keeps the existing one. The option is refused when the Grafana Secret exists.
+  - Update and way back: [scripts/recipes/kube-prometheus-stack/README.md](../scripts/recipes/kube-prometheus-stack/README.md).
 - `dashboard` — Install Kubernetes Dashboard (official web UI)
+- `market-signals` — Install or update a copy of Market Signals (access through a separate Tailscale pod, options below)
 - `metoro` — Install Metoro eBPF monitoring + in-cluster OTLP collector (`METORO_BEARER_TOKEN`; `--client-service` for trace attribution)
 - `openclaw` — Install OpenClaw with mandatory kernel-level network monitoring
 - `gha-runners` — Install self-hosted GitHub Actions runners for one repo (Actions Runner Controller, runner scale set; fixed namespaces, options below)
@@ -103,18 +107,65 @@ netcup-kube install <recipe> [recipe-options]
 - `--upgrade` — Force rollout restart of deployment `openclaw` after Helm succeeds.
 - `OPENCLAW_HOST` — Env default alternative to `--host`.
 
+`market-signals` recipe options:
+- `--version <commit>` — One full commit, 40 lowercase hexadecimal characters, for the base files and the image (default: `MARKET_SIGNALS_VERSION` in `recipes.conf`). Required when the PVC `market-signals-db` exists without the deployment, for example after `--uninstall`. Such a run checks no order of versions and makes no backup.
+- `--namespace <name>` — Namespace to install into, and the machine name in the tailnet (default: `market-signals`).
+- `--node <name>` — Node for the pod of the copy (default: the scheduler chooses). The install refuses an unknown node, and a node that differs from the node of the existing database PVC. Repeat the option on each run.
+- `--ts-authkey-file <path>` — File with the Tailscale auth key (env alternative: `TS_AUTHKEY`). Required when no Tailscale Secret exists. On a rerun, a supplied key replaces the stored key and restarts the Tailscale pod.
+- `--uninstall` — Remove the workload. The PVCs, the Secrets and the namespace stay. The output names the deployed version. The printed commands that delete the data hold the kubeconfig and the context of the run. The uninstall refuses without a change when it cannot read the context. Requires confirmation (`CONFIRM=true` without a TTY).
+- `--host` is not accepted, because the recipe creates no Ingress.
+- An install needs `git`, `curl` and `openssl`, and access to GitHub and `ghcr.io`. A missing command, base files that do not load, and an image that the registry does not confirm are refused before the first change.
+- An update to another version is refused when the running version is unknown or is not an ancestor of the wanted one. Otherwise, the install makes a backup before the first change. A failed backup stops it.
+- Values with an unaccepted form are refused before any cluster call. A failed read stops the install.
+- A rerun never writes to the Secret `market-signals`. The login, the tokens and the auth key travel on stdin, never in command arguments or output.
+- Dry-run performs the live reads, loads the base files, checks the image and the order of the versions, and writes nothing to the cluster.
+- Prerequisites, update, way back and removal: [scripts/recipes/market-signals/README.md](../scripts/recipes/market-signals/README.md).
+
 `gha-runners` recipe options:
 - Namespaces are fixed: the controller runs in `arc-systems`, the runners in `arc-runners`. The common `--namespace` and `--host` options are not accepted.
 - `--repo <owner/name>` — GitHub repository the runners serve (required).
 - `--name <name>` — Scale set name and `runs-on` label (default: the repo name). It must be a lowercase DNS label (letters, digits, `-`) of at most 45 characters. Names YAML reads as numbers (including all digits, `0x` and exponent forms), dates, booleans (`yes/no`, `true/false`, `on/off`) or null are refused. A repo whose name does not fit needs an explicit `--name`. Two repos with the same name under different owners need distinct names.
 - `--token-file <path>` — File with the GitHub token for ARC. `GITHUB_PAT` is the env alternative. Without either, the existing Secret is reused when the scale set release exists or the Secret was written for the same `--repo`.
-- `--uninstall` — Remove the repo's scale set, Secret and image pre-pull (the shared controller stays).
+- `--container-mode <runner|kubernetes>` — `runner` (default) runs jobs in the runner pod on `--image`. `kubernetes` runs each job that sets `container: <image>` in its own pod on that image; a job without it runs in the small runner pod (100m CPU and 256Mi memory request, 1Gi memory limit), which suits only light jobs. The resource options then size the job pod through ConfigMap `gha-<name>-hook`, and the scale set keeps at most one runner per node. An install in runner mode deletes a leftover ConfigMap of that name. Warning: in `kubernetes` mode, a job without a container runs with the runner's service account, which can read every Secret in `arc-runners`, including the GitHub tokens of other repositories, and can execute commands in other runner pods. Use `kubernetes` mode only when everyone who can run a workflow in any repository served from `arc-runners` is trusted with all of those tokens.
+- `--prepull-image <ref>` — Extra image to pre-pull on every node (repeatable), for example the job images of the kubernetes mode. Duplicates are dropped.
+- `--block-private-egress` — Block private networks, the nodes, the API server addresses and all ingress for every pod in `arc-runners` (default: off). Details, limits and removal follow this list.
+- `--uninstall` — Remove the repo's scale set, Secret, job pod template (ConfigMap `gha-<name>-hook`) and image pre-pull. The shared controller stays. The policies and the label of `--block-private-egress` stay too, because other scale sets can use the namespace. The output shows the commands that remove them.
 - Runner lifecycle operations require the existing `netcup-kube` binary. The CLI supplies its own executable; direct scripts use `bin/netcup-kube` or `NETCUP_KUBE_BIN`. Help remains available without a binary.
 - Ownership checks read structured Helm/Kubernetes JSON and refuse unreadable or mismatched identities before writes. An owned release permits tokenless Secret reuse even without a matching annotation; without a release, tokenless install requires matching `gha-runners.netcup-kube/repo` provenance. Explicit credentials may replace the intended Secret and record that provenance.
-- Release presence uses status-independent Kubernetes storage reads, including Helm `unknown` releases. This requires list permission on Secrets (default `HELM_DRIVER`, `secret`/`secrets`) or ConfigMaps (`configmap`/`configmaps`) in the runner namespace. Other drivers and nonempty `HELM_KUBE*` connection overrides are refused; select the shared Kubernetes target through `KUBECONFIG`.
-- Uninstall requires confirmation (`CONFIRM=true` without a TTY). The confirmation prompt, or the `CONFIRM=true` check without a TTY, comes first; the live ownership and provenance reads run after confirmation, and a refusal after confirmation mutates nothing. Without a release, missing or unannotated Secrets are accepted, but conflicting provenance is refused. The Secret is retained if Helm fails/times out or the exact AutoscalingRunnerSet remains or cannot be read. Cleanup deletes the image pre-pull before the Secret.
-- Dry-run performs live ownership reads and no mutations. Installed-release uninstall previews Helm and cleanup without requiring the still-live RunnerSet to disappear; absent-release uninstall still requires live RunnerSet absence. Tokens travel through environment/file input and Secret stdin, never command arguments or preview output.
+- Release presence uses status-independent Kubernetes storage reads, including Helm `unknown` releases. This requires list permission on Secrets (default `HELM_DRIVER`, `secret`/`secrets`) or ConfigMaps (`configmap`/`configmaps`) in the runner namespace. Other drivers are refused. The recipe script ignores `HELM_KUBE*` connection overrides, and the internal ownership check refuses nonempty ones; select the shared Kubernetes target through `KUBECONFIG`.
+- Uninstall requires confirmation (`CONFIRM=true` without a TTY). It first reads the current context of the kubeconfig, and refuses without a change when the read fails or no context is set. The confirmation prompt, or the `CONFIRM=true` check without a TTY, comes next; the live ownership and provenance reads run after confirmation, and a refusal after confirmation mutates nothing. Without a release, missing or unannotated Secrets are accepted, but conflicting provenance is refused. The Secret is retained if Helm fails/times out or the exact AutoscalingRunnerSet remains or cannot be read. Cleanup deletes the image pre-pull, then ConfigMap `gha-<name>-hook`, then the Secret.
+- Dry-run performs live ownership reads, with `--block-private-egress` also the address reads, and no mutations. Installed-release uninstall previews Helm and cleanup without requiring the still-live RunnerSet to disappear; absent-release uninstall still requires live RunnerSet absence. Tokens travel through environment/file input and Secret stdin, never command arguments or preview output.
 - See `--help` for image, runner count and resource options.
+
+`gha-runners --block-private-egress` applies the same objects in each container mode. They cover all scale sets in `arc-runners`, including those of other repositories:
+- NetworkPolicy `gha-runners` selects all pods. It denies all ingress. It allows egress to the cluster DNS on port 53, and to all IPv4 addresses except private, link-local and CGNAT ranges, the InternalIP and ExternalIP addresses of all nodes, and the API server addresses (the `kubernetes` service and its IPv4 endpoints). IPv6 egress is denied.
+- NetworkPolicy `gha-runners-api` selects the runner pods. It allows egress to the address and port of the `kubernetes` service and of its IPv4 endpoints.
+- The namespace label `pod-security.kubernetes.io/enforce=baseline` makes Kubernetes refuse new pods on the host network, privileged pods and host path volumes.
+- The install reads the addresses before its first write. It refuses when a read fails, when the cluster has no nodes, when a node has no IPv4 address, or when the `kubernetes` service has no IPv4 address, port, IPv4 endpoint or endpoint port.
+- Rerun the install with the option after you add a node, or after a node or API server address changes. A rerun without the option changes neither the policies nor the label.
+
+Limits of `--block-private-egress`:
+- A repository whose CI needs a service in the cluster, a private registry or a privileged container cannot use the option.
+- There is no filter for internet targets. CI code can still send data to any other public IPv4 address.
+- Public host names that point to a node or to the API server of the cluster are blocked too.
+- A step without a job container runs in the runner pod. It can reach the API server with the rights of the runner's service account. In `runner` mode, this account has no rights.
+- The recipe knows only the addresses that a node reports. If a node uses a private interface (`PRIVATE_IFACE`), set its public address as `NODE_EXTERNAL_IP` when you run `bootstrap` or `join` on that node. Otherwise the public address stays reachable.
+- If `CLUSTER_CIDR` or `SERVICE_CIDR` is outside the private and CGNAT ranges, pods or services of the cluster can stay reachable. The default ranges are blocked.
+- The network controller applies the rules shortly after a pod starts. A service container or a `docker://` step starts at once and can open a connection in this short time. A connection that is already open survives.
+- Host processes on ports 30000 to 32767 of the node of the pod stay reachable.
+
+Remove the block for all scale sets in `arc-runners`. `--kubeconfig` and `--context` must select the cluster of the install, because the current ones of the shell can select another cluster. The output of `--uninstall` holds both values. If you start the recipe script directly with a `KUBECONFIG` path list, the output holds `KUBECONFIG=<list> kubectl --context <context>` with the whole list. In all other cases, the commands have this form:
+
+```bash
+kubectl --kubeconfig <file> --context <context> -n arc-runners delete networkpolicy gha-runners gha-runners-api --ignore-not-found
+kubectl --kubeconfig <file> --context <context> label namespace arc-runners pod-security.kubernetes.io/enforce-
+```
+
+Restore the block with a rerun of the install. Pass the same other options as in the last install (for example `--name`, `--container-mode` and `--prepull-image`), because a rerun uses the default of each omitted option:
+
+```bash
+netcup-kube install gha-runners --repo <owner/name> --block-private-egress
+```
 
 `cloudroom` recipe options:
 - `--namespace <name>` — Namespace to install into (default: `cloudroom`).
@@ -141,19 +192,44 @@ netcup-kube install <recipe> [recipe-options]
 
 **Common Options:**
 - `--help`, `-h` — Show recipe-specific help
-- `--host <fqdn>` — Create Traefik Ingress for this host (auto-adds to Caddy domains; not accepted by `gha-runners` and `cloudroom`)
+- `--host <fqdn>` — Create Traefik Ingress for this host (prints the `dns` command that adds the host to Caddy; not accepted by `gha-runners`, `cloudroom` and `market-signals`)
 - `--namespace <name>` — Namespace to install into (recipe-specific default; not accepted by `gha-runners`)
 
 **Environment:**
-- `KUBECONFIG` — Kubeconfig to use (auto-fetched from remote if not set and not on server)
+- `KUBECONFIG`, `NETCUP_KUBE_CONTEXT` — Selection without `--env-file`
 
 **Behavior:**
-- If `KUBECONFIG` is not set and not on the server (`/etc/rancher/k3s/k3s.yaml` doesn't exist):
-  - Fetches kubeconfig from `MGMT_HOST` via `scp` using `MGMT_USER` from `config/netcup-kube.env`
-  - Saves to `config/k3s.yaml`
-  - Starts SSH tunnel if needed (checks `netcup-kube-tunnel` status, starts if not running)
-- If `--host` is specified and recipe succeeds:
-  - Auto-adds domain to Caddy edge-http domains (when running locally, not on server)
+- `--env-file <file>` selects the deployment. It is accepted before `install`, before the recipe name and after it. Conflicting values refuse.
+- `install` resolves the target once, with the rules of `netcup-kube target` below. A failed resolution, `KUBE_TRANSPORT=ssh` and an unreachable API server on a loopback address refuse before the recipe starts.
+- `install` never copies a kubeconfig and never starts a tunnel. Run `scp <user>@<host>:/etc/rancher/k3s/k3s.yaml <file>` and `netcup-kube ssh tunnel start --env-file <file>` yourself.
+- The recipe gets `KUBECONFIG=<private file>:<source kubeconfig>`. The private file (mode 0600) fixes the context, the namespace, the server and the CA for the whole run. It holds no user entry, and a `proxy-url` with userinfo refuses. It is removed after success, failure and `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGQUIT`; these signals are forwarded to the recipe. After a forwarded signal, `install` prints a message, waits without a time limit until every remaining process of the recipe has ended, and then removes the file.
+- The variables of "Ambient isolation" below are removed from the recipe environment, also when the env file sets them. This includes `EDGE_*` and `CADDY_*`, with and without `--env-file`. `KUBERC` is controlled as described under "Kubectl calls".
+- The exit code of the recipe is kept. A recipe that a signal ends gives 128 plus the signal number.
+- A recipe script that is started directly uses `KUBECONFIG`, else `/etc/rancher/k3s/k3s.yaml`, for `kubectl` and `helm`. It ignores `HELM_KUBE*` and `HELM_NAMESPACE`.
+- `install` and the recipe scripts never change Caddy, on a client and on the server. `--host`, `--admin-host` of `g-way` and a host from the recipe environment, for example `OPENCLAW_HOST`, only configure the workload. They are accepted with and without `--env-file`.
+- `--host` and `--admin-host` of `g-way` accept a comma-separated list of lowercase DNS names without a port. Each name gets one Ingress rule. Any other nonempty value refuses before the first cluster change. To change a name, pass the new and the old name until the clients have moved: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#change-a-name).
+- For each host, the recipe prints one command for the operator to run. `g-way` prints one command with all names of the run as `<host>`. `<bin>` is the running `netcup-kube`. For a script that is started directly, it is `NETCUP_KUBE_BIN`, else `bin/netcup-kube` of the checkout:
+
+  | Case | Printed command |
+  |---|---|
+  | Env file known, selected or default | `<bin> remote --config <absolute file> run -- dns --type edge-http --add-domains <host>` |
+  | No env file known | the same command with the literal placeholder `<deployment.env>` |
+  | No explicit env file, and `/etc/caddy/Caddyfile` exists | `sudo <bin> dns --type edge-http --add-domains <host>` |
+
+  - Without `--env-file`, the `/etc/caddy/Caddyfile` row applies when that file exists, also when a default env file exists.
+  - `install` passes the absolute path of the env file to the recipe as `NETCUP_KUBE_CONFIG_SOURCE`. The default env file is `config/netcup-kube.env` of the working directory, else of the checkout. Without `--env-file`, no env file is known when `KUBECONFIG` or `NETCUP_KUBE_CONTEXT` is set in the environment, or when no default env file exists. A script that is started directly knows none either.
+  - The command changes only the host list of the first site in the Caddyfile and reloads Caddy. The checkout on the server must contain this behavior: see the migration entry of [`netcup-kube dns`](#netcup-kube-dns).
+  - No step is needed when a wildcard certificate already covers the host. The command refuses in that mode.
+  - `remote --config` selects the server. `run --env-file` uploads a file with settings for the command and selects no server. Without a TTY, use `remote --config <file> run --no-tty --env-file <file with CONFIRM=true> -- dns ...`. A local `CONFIRM=true` does not reach the server.
+  - The `dns` command keeps its own checks for root and confirmation. A failure of the command gives a nonzero exit code. A successful recipe does not mean that Caddy serves the host.
+
+**Migration: the automatic Caddy step is removed**
+- Earlier versions added the host to Caddy after a successful `install --host` or `install --admin-host`. Automation that relied on this step still exits with 0, but the host is not served until the explicit command above runs.
+- `remote install` runs the checkout of the server. A server with an older checkout keeps the automatic step until `netcup-kube remote --config <file> git --branch <name> --pull` and `netcup-kube remote --config <file> build` update it.
+
+**Migration: `g-way` publishes only `/v1` and `/health`**
+- Earlier versions published every path of each `--host` name. After the next run of the recipe, `/manage`, `/metrics`, `/ready` and `/live` answer 404 on these names. The `--admin-host` names keep the path `/`.
+- Use a port-forward for `/manage`: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#public-paths).
 
 ---
 
@@ -178,7 +254,8 @@ netcup-kube remote [--host <host-or-ip>] [--user <name>] [--pubkey <path>] [--re
 - `--user <name>` — SSH user (default: `cubeadmin`, or `MGMT_USER` from config)
 - `--pubkey <path>` — SSH public key to use (default: `~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub`)
 - `--repo <url>` — Git repository URL (default: `https://github.com/mfittko/netcup-kube.git` - this is the upstream repository)
-- `--config <path>` — Config file path (default: `config/netcup-kube.env`)
+- `--config <path>` — Config file path (default: `config/netcup-kube.env`). In a file given with `--config`, a `${VAR}` reference to a variable of "Ambient isolation" below must be assigned earlier in the same file, otherwise the command refuses before any SSH call. Other references expand from the environment.
+- `--env-file <path>` does not select the server. Every `remote` command refuses it without `--config` or `--host`.
 
 **Command: `provision`**
 - Pushes SSH key to root@host (uses `sshpass` if available, prompts for password otherwise)
@@ -213,7 +290,10 @@ netcup-kube remote run [--no-tty] [--env-file <path>] [--branch <name>] [--ref <
 netcup-kube remote install [--no-tty] [--env-file <path>] [--branch <name>] [--ref <ref>] [--pull|--no-pull] <recipe> [recipe-options]
 ```
 - Runs the `netcup-kube install` command on the remote management node
-- Same options as `run` command
+- Same options as `run` command. `--host`, `--user` and `--config` before the recipe name select the server; `--host` after the recipe name is a recipe option.
+- `--dry-run` and `--dry-run-write-files` before the recipe name are passed on to the remote `install`. Any other flag there refuses.
+- `--env-file` after the recipe name is a path on the server. `--env-file` and `--config` after the recipe name refuse without `--config` or `--host` before it.
+- An uploaded env file that sets `KUBECONFIG` selects a kubeconfig path on the server. Use a file without `KUBECONFIG` for the upload.
 - Supports all recipe names and options
 
 **Environment:**
@@ -231,7 +311,7 @@ netcup-kube target inspect [selection flags] [-o|--output text|json] [--check]
 netcup-kube target verify  [selection flags] --fingerprint sha256:<64 lowercase hex>
 ```
 
-**Selection flags** (`--flag value` and `--flag=value`; in this release `--kubeconfig` and `--context` are accepted only by the `target` commands):
+**Selection flags** (`--flag value` and `--flag=value`; `--kubeconfig` and `--context` are accepted only by the `target` commands):
 - `--env-file <file>` — The sole deployment configuration. Every command accepts the root `--env-file` flag; on `target` it applies the stricter selection rules below (one value only, no flag-like value). It must exist and be readable. It must set `KUBECONFIG` (relative to the file's directory), or the caller passes `--kubeconfig`. There is no fallback to `/etc/rancher/k3s/k3s.yaml` or `config/k3s.yaml`.
 - `--kubeconfig <file>` — One kubeconfig file. Relative paths resolve from the invocation directory.
 - `--context <name>` — Context in that file.
@@ -241,10 +321,10 @@ netcup-kube target verify  [selection flags] --fingerprint sha256:<64 lowercase 
 - Explicit mode applies when `--env-file`, `--kubeconfig`, `--context`, `KUBECONFIG` or `NETCUP_KUBE_CONTEXT` is present.
   - With `--env-file`: kubeconfig is `--kubeconfig`, else the file's `KUBECONFIG`. Context is `--context`, else the file's `NETCUP_KUBE_CONTEXT`, else the kubeconfig's `current-context`.
   - Without `--env-file`: no default env file is loaded. Kubeconfig is `--kubeconfig`, else `KUBECONFIG`. Context is `--context`, else `NETCUP_KUBE_CONTEXT`, else `current-context`. Ambient `NETCUP_KUBE_CONTEXT` applies only when the kubeconfig also comes from ambient `KUBECONFIG`; it never selects a context in a `--kubeconfig` file. `--context` with ambient `KUBECONFIG` is allowed. A context without a kubeconfig refuses.
-- Until slice target-launch ships, `install` and direct scripts ignore `NETCUP_KUBE_CONTEXT` from an env file; only the `target` commands read it. `install` uses the process `KUBECONFIG`, else its existing defaults, and the kubeconfig's `current-context`. `KUBECONFIG` in the shared default file is not isolated: when the kubeconfig file is missing, `scripts/recipes/lib.sh` sources `config/netcup-kube.env`, then uses and fetches (scp) into that file's `KUBECONFIG`, resolved against the caller's working directory. Set `KUBECONFIG` there only with that effect in mind, or keep it in a separate `--env-file` deployment file.
+- `install` uses the same resolution. Direct recipe scripts read no env file and follow `KUBECONFIG` only.
 - A `KUBECONFIG` path list refuses; select one file. The selected context must exist exactly once, with its cluster and user entries.
 - Ambient isolation: for an env file, `KUBECONFIG`, `NETCUP_KUBE_CONTEXT`, `KUBE_TRANSPORT`, `DEFAULT_USER`, `MGMT_*`, `TUNNEL_*`, `EDGE_*`, `CADDY_*`, `HELM_KUBE*` and `HELM_NAMESPACE` are removed from the process environment before `${VAR}` interpolation. A reference to one of them must be assigned earlier in the same file, otherwise the command refuses. A reference to any other unset variable expands to the empty string. For example, `TUNNEL_HOST=${MGMT_HOST}` never picks up an ambient `MGMT_HOST`.
-- Legacy mode (no selector): at most one of `./config/netcup-kube.env`, then the checkout's `config/netcup-kube.env` (no merge). Kubeconfig is its `KUBECONFIG`, else an existing `/etc/rancher/k3s/k3s.yaml`, else the checkout's `config/k3s.yaml`. An unreadable selected candidate refuses and never falls through to the next one. A missing kubeconfig prints a copy instruction. The `target` commands never fetch a kubeconfig over SSH; `install` keeps its existing fetch in this release.
+- Legacy mode (no selector): at most one of `./config/netcup-kube.env`, then the checkout's `config/netcup-kube.env` (no merge). Kubeconfig is its `KUBECONFIG`, else an existing `/etc/rancher/k3s/k3s.yaml`, else the checkout's `config/k3s.yaml`. An unreadable selected candidate refuses and never falls through to the next one. A missing kubeconfig prints a copy instruction. No command fetches a kubeconfig over SSH.
 - Transport is `direct` unless the selected env file sets `KUBE_TRANSPORT=ssh`. The tunnel tuple comes from that file only: host `TUNNEL_HOST`, `MGMT_HOST`, `MGMT_IP`; user `TUNNEL_USER`, `MGMT_USER`, `DEFAULT_USER`, `ops`; local `127.0.0.1:${TUNNEL_LOCAL_PORT:-6443}`; remote `${TUNNEL_REMOTE_HOST:-127.0.0.1}:${TUNNEL_REMOTE_PORT:-6443}`. Ports must be decimal integers from 1 to 65535 without leading zeros; the ssh user, ssh host and remote host must be non-empty, contain no whitespace and not start with `-`. Otherwise the command refuses. The `target` commands never start a tunnel.
 
 **Identity:**
@@ -358,7 +438,7 @@ netcup-kube dns [options]
 **Options:**
 - `--type <wildcard|edge-http>` — Certificate mode (default: `wildcard`)
 - `--domains "host1,host2,host3"` — Comma-separated hostnames (required for `edge-http`; also accepts pipe `|` as separator)
-- `--add-domains "host1,host2,host3"` — Append to existing domains (only for `edge-http`; also accepts pipe `|` as separator)
+- `--add-domains "host1,host2,host3"` — Add names to the host list of the first site (only for `edge-http`; also accepts pipe `|` as separator, with spaces around it). Refuses `--domains`, `--base-domain` and `--dash-host`
 - `--base-domain <domain>` — Base domain (required for `wildcard`; optional for `edge-http`)
 - `--dash-host <host>` — Dashboard host (optional)
 - `--show` — Print currently configured domains and exit
@@ -366,7 +446,7 @@ netcup-kube dns [options]
 - `-h`, `--help` — Show help
 
 **Behavior:**
-- **Dangerous operation:** Overwrites `/etc/caddy/Caddyfile` and restarts Caddy
+- **Dangerous operation:** Overwrites `/etc/caddy/Caddyfile` and restarts Caddy (`--add-domains` changes only the host list and reloads Caddy)
 - Requires TTY confirmation or `CONFIRM=true` environment variable
 - **DNS-01 wildcard mode:**
   - Configures Caddy for `example.com, *.example.com`
@@ -378,8 +458,14 @@ netcup-kube dns [options]
   - Multiple unrelated domains supported
 - **`--add-domains` behavior:**
   - Only works with `edge-http` type
-  - Reads current domains from existing Caddyfile
-  - Merges with new domains (deduplicates)
+  - Adds each name that is not in the host list of the first site yet. Every other byte of `/etc/caddy/Caddyfile`, the mode and the owner stay
+  - Accepts only lowercase DNS names without a port. An empty entry refuses
+  - Skips comments and the global options. The next line must be a site label on one line with plain host names, for example `a.example.com, b.example.com {`. Any other form refuses and names the line. A file that is a symbolic link refuses too
+  - Checks the new file with `caddy validate` and the variables of `/etc/caddy/netcup.env`. If the check fails, the live file is unchanged
+  - Keeps the previous file as `/etc/caddy/Caddyfile.bak` and reloads Caddy. If the reload fails, the previous file is put back. If the live file changed during the failed reload, both files stay and the error names the backup. A reload needs a running Caddy
+  - Changes no file when all names are in the list, and reloads Caddy
+  - Ignores `EDGE_UPSTREAM`, `ACME_EMAIL`, `DASH_*`, `CADDY_*` and the other environment settings of the edge proxy
+  - With `DRY_RUN=true`, writes nothing in `/etc/caddy`, also with `DRY_RUN_WRITE_FILES=true`, and does not reload Caddy
   - Fails if Caddyfile is in wildcard mode
 - **`--show` behavior:**
   - Parses `/etc/caddy/Caddyfile` to extract configured domains
@@ -393,6 +479,8 @@ netcup-kube dns [options]
 2. Dashboard host (if `DASH_ENABLE=true` and not specified)
 3. Install Kubernetes Dashboard? (default: `false`)
 4. Confirmation: "This will overwrite /etc/caddy/Caddyfile and restart Caddy" (requires typing `yes`)
+
+`--add-domains` shows only the confirmation "This will change the host list in /etc/caddy/Caddyfile and reload Caddy".
 
 **Non-Interactive Behavior:**
 - Requires `CONFIRM=true` to proceed (else exits with error)
@@ -416,6 +504,11 @@ sudo netcup-kube dns --show --format csv
 # Non-interactive
 sudo CONFIRM=true BASE_DOMAIN=example.com netcup-kube dns
 ```
+
+**Migration: `--add-domains` changes only the host list**
+- Earlier versions wrote the whole Caddyfile again. The dashboard sign-in, the ACME address, `EDGE_UPSTREAM` and sites added by hand were lost when they were not passed again.
+- `remote run` runs the checkout of the server. Update an older checkout with `netcup-kube remote --config <file> git --branch <name> --pull` and `netcup-kube remote --config <file> build` before you use `--add-domains`.
+- `--base-domain`, `--dash-host`, empty entries, invalid names and unusual site labels now refuse. To set the dashboard host, use `--domains` or edit the file by hand.
 
 ---
 
@@ -649,7 +742,7 @@ Certain operations are considered **dangerous** and require explicit confirmatio
 
 ### Dangerous Operations
 
-1. **`dns` command:** Overwrites `/etc/caddy/Caddyfile` and restarts Caddy
+1. **`dns` command:** Overwrites `/etc/caddy/Caddyfile` and restarts Caddy. With `--add-domains`, it changes only the host list and reloads Caddy
 2. **`pair --allow-from`:** Opens UFW firewall port 6443
 
 ### Confirmation Mechanism
@@ -761,14 +854,14 @@ These elements define the public CLI contract and **must not change** without a 
    - `/etc/caddy/Caddyfile` for Caddy config
    - `/var/lib/rancher/k3s/server/node-token` for join token
    - `config/netcup-kube.env` for local config (relative to repo root)
-   - `config/k3s.yaml` for fetched kubeconfig (relative to repo root)
+   - `config/k3s.yaml` for the default local kubeconfig (relative to repo root)
 
 9. **Behavior Contracts**
    - TTY detection mechanism (stdin/stdout or `/dev/tty`)
    - Non-TTY mode returns defaults without prompting
    - `DRY_RUN=true` logs commands without executing
    - `netcup-kube remote run` forces TTY by default (unless `--no-tty`)
-   - `netcup-kube install` auto-fetches kubeconfig and starts tunnel if needed
+   - `netcup-kube install` fixes one cluster target per run and refuses when it cannot resolve it
 
 ### May Change (Non-Breaking Enhancements)
 

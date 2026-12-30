@@ -97,6 +97,7 @@ type cluster struct {
 	CAFile     string `json:"certificate-authority,omitempty"`
 	Insecure   bool   `json:"insecure-skip-tls-verify,omitempty"`
 	ServerName string `json:"tls-server-name,omitempty"`
+	ProxyURL   string `json:"proxy-url,omitempty"`
 }
 
 type kc struct {

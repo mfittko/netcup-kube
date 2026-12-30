@@ -3,10 +3,25 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mfittko/netcup-kube/internal/tunnel"
 )
+
+// ssh does not expand ${VAR}, so the example must hold no reference that ssh reads.
+func TestSSHWithExampleEnvFile(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "ssh"), "#!/bin/sh\necho \"ssh $*\"\n", 0755)
+	example, err := filepath.Abs("../../config/netcup-kube.env.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := runCLI(t, root, []string{"PATH=" + root, "HOME=" + root}, "ssh", "--env-file", example)
+	if res.code != 0 || !strings.Contains(res.stdout, "\nssh ops@") || strings.Contains(res.stdout, "$") {
+		t.Fatalf("exit %d stdout %q stderr %q", res.code, res.stdout, res.stderr)
+	}
+}
 
 func TestLoadSSHEnv(t *testing.T) {
 	tests := []struct {
