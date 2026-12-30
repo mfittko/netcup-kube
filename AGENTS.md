@@ -86,6 +86,7 @@ When someone asks to "add an install recipe", the expected change is:
 1) Add the recipe folder + installer
 - Create `scripts/recipes/<recipe-name>/install.sh` (executable)
 - Optional: `scripts/recipes/<recipe-name>/values.yaml` and/or `README.md`
+- A new version or image in `scripts/recipes/recipes.conf` needs a source comment or an exception comment directly above it: [docs/dependency-updates.md](docs/dependency-updates.md#add-a-version-to-recipesconf)
 - Script conventions:
   - Start with `#!/usr/bin/env bash` + `set -euo pipefail`
   - Source helpers:
