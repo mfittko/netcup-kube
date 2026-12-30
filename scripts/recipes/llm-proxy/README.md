@@ -280,6 +280,8 @@ Version 0.2.0 changes these answers:
 - A request body above 10 MB gets 413.
 - A request of an inactive project gets 403.
 - These endpoints are blocked by default and get 404: legacy completions, edits, fine-tuning, files, images, audio, threads, messages and runs.
+- A POST request for a model outside this list gets 400 with the code `param_not_allowed`: `gpt-4o`, `gpt-4o-*`, `gpt-4.1`, `gpt-4.1-*`, `gpt-5`, `gpt-5-*`, `o4-mini`, `omni-moderation-*` and `text-embedding-3-small`. For example, `gpt-5.1` and `text-embedding-3-large` are not in the list. Version 0.1.4 accepted every model.
+- A DELETE request gets 405.
 - A streamed chat completion ends with one more chunk, which has empty `choices`.
 
 Two settings need care in 0.2.0:
@@ -294,7 +296,7 @@ Two settings need care in 0.2.0:
 | The new pods do not start | The old pods keep running. Read the log of a new pod. Check the encryption key first, then use the [way back](#way-back). |
 | The recipe stops before the Helm step of g-way | g-way still runs the old version. The Secrets or MySQL can already be changed. Correct the cause and run the recipe again. |
 | Helm was interrupted, and the release is in `pending-upgrade` | Find the last revision with the status `deployed` in `helm -n platform history llm-proxy`. Run `helm -n platform rollback llm-proxy <revision>`, then run the recipe again. |
-| An app gets 413, 403 or 404 after the update | Compare the request with [Changes for clients](#changes-for-clients). |
+| An app gets 400, 403, 404, 405 or 413 after the update | Compare the request with [Changes for clients](#changes-for-clients). |
 | The new management token is lost before it is saved | Repeat step 7 with another token. |
 
 ### Way back
