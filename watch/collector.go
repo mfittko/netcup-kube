@@ -112,10 +112,17 @@ type connKey struct {
 }
 
 type conn struct {
-	clientBytes, serverBytes uint64  // values of the last read
-	client, server           *series // nil when this side is no pod of this node
+	clientBytes, serverBytes uint64 // values of the last read
+	client, server           side
 	unanswered               bool
+	beforeStart              bool
 	reads                    uint8 // reads since the last one that showed the connection
+}
+
+// side is one end of a connection. Nothing of the connection counts for it until it has a flow.
+type side struct {
+	workload string // empty when no pod of this node has the address
+	flow     *series
 }
 
 type pod struct {
@@ -257,8 +264,7 @@ func (c *collector) readTable(r io.Reader) error {
 		known.reads++
 		// The kernel can leave a line out when the table changes during a read, so one read without it is no end.
 		if known.reads > 2 {
-			known.end()
-			delete(c.conns, key)
+			c.end(key, known)
 		} else {
 			c.conns[key] = known
 		}
@@ -274,46 +280,56 @@ func (c *collector) readConnection(line []byte) error {
 	}
 	last, known := c.conns[key]
 	if known && last.reusedBy(read) {
-		last.end()
-		delete(c.conns, key)
+		c.end(key, last)
 		last, known = conn{}, false
 	}
 	if known {
-		read.client, read.server = last.client, last.server
-	} else {
-		client, server := c.pods[key.source], c.pods[key.server]
-		if client.local {
-			read.client = c.flow(client.workload, "outgoing", key.server, key.serverPort)
-		}
-		if server.local {
-			read.server = c.flow(server.workload, "incoming", key.source, key.serverPort)
-		}
-		if read.client == nil && read.server == nil {
-			// Not stored, so that a pod that is missing in the list still counts with the next read.
-			return nil
-		}
-		if !c.started {
-			last = read // Only the bytes after this read count.
-		}
+		read.client, read.server, read.beforeStart = last.client, last.server, last.beforeStart
+	} else if !c.started {
+		read.beforeStart = true
+		last = read // Only the bytes after this read count.
 	}
-	for _, side := range []struct {
-		flow           *series
-		sent, received uint64
-	}{
-		{read.client, read.clientBytes - last.clientBytes, read.serverBytes - last.serverBytes},
-		{read.server, read.serverBytes - last.serverBytes, read.clientBytes - last.clientBytes},
-	} {
-		if side.flow == nil {
-			continue
-		}
-		if !known && c.started {
-			side.flow.values[connections]++
-		}
-		side.flow.values[sentBytes] += side.sent
-		side.flow.values[receivedBytes] += side.received
+	c.count(key, last, &read, !known)
+	if read.client.workload == "" && read.server.workload == "" && !read.beforeStart {
+		// Not stored, so that a pod that is missing in the list still counts with the next read.
+		return nil
 	}
 	c.conns[key] = read
 	return nil
+}
+
+// count adds what is new since the last read. A side without a flow gets one as soon as its pod is in the list. A new
+// connection to an unknown address waits for one read, because the pod list can be older than the peer.
+func (c *collector) count(key connKey, last conn, read *conn, isNew bool) {
+	for _, end := range []struct {
+		*side
+		direction                              string
+		own, peer                              ipKey
+		sent, lastSent, received, lastReceived uint64
+	}{
+		{&read.client, "outgoing", key.source, key.server, read.clientBytes, last.clientBytes, read.serverBytes, last.serverBytes},
+		{&read.server, "incoming", key.server, key.source, read.serverBytes, last.serverBytes, read.clientBytes, last.clientBytes},
+	} {
+		if end.flow == nil {
+			if own := c.pods[end.own]; end.workload == "" && own.local {
+				end.workload = own.workload
+			}
+			if end.workload == "" {
+				continue
+			}
+			target := c.target(end.peer)
+			if isNew && target == "internal" {
+				continue
+			}
+			end.flow = c.flow(end.workload, end.direction, target, key.serverPort)
+			if !read.beforeStart {
+				end.flow.values[connections]++
+				end.lastSent, end.lastReceived = 0, 0
+			}
+		}
+		end.flow.values[sentBytes] += end.sent - end.lastSent
+		end.flow.values[receivedBytes] += end.received - end.lastReceived
+	}
 }
 
 // reusedBy tells whether a new connection took the tuple. A connection without byte counters never gets them later.
@@ -323,12 +339,15 @@ func (last conn) reusedBy(read conn) bool {
 		last.clientBytes == 0 && read.clientBytes > 0
 }
 
-func (last conn) end() {
-	for _, flow := range []*series{last.client, last.server} {
+// end forgets a connection. A side that still waits counts now.
+func (c *collector) end(key connKey, last conn) {
+	c.count(key, last, &last, false)
+	for _, flow := range []*series{last.client.flow, last.server.flow} {
 		if flow != nil && last.unanswered {
 			flow.values[unanswered]++
 		}
 	}
+	delete(c.conns, key)
 }
 
 // parseConnection reads one line of /proc/net/nf_conntrack. The first tuple is the original direction, the second one
@@ -400,10 +419,10 @@ func parsePort(value []byte) (uint16, error) {
 	return uint16(port), err
 }
 
-func (c *collector) flow(workload, direction string, target ipKey, port uint16) *series {
+func (c *collector) flow(workload, direction, target string, port uint16) *series {
 	return c.flows.get(
 		fmt.Sprintf(`workload="%s",direction="%s"`, workload, direction),
-		fmt.Sprintf(`target="%s",port="%d"`, c.target(target), port),
+		fmt.Sprintf(`target="%s",port="%d"`, target, port),
 		`target="other",port="other"`, c.now)
 }
 
@@ -482,6 +501,10 @@ func (p *podItem) workload() string {
 			name = owner.Kind
 		}
 	}
+	// The creator of a pod chooses the text of the owner, and Kubernetes accepts each character in it.
+	if !plainName.MatchString(name) {
+		name = "other"
+	}
 	return p.Metadata.Namespace + "/" + name
 }
 
@@ -499,13 +522,15 @@ func (c *collector) readPods() error {
 	var dnsPods []string
 	next := ""
 	for {
-		// The decoder holds one page in memory, so the pages are small.
-		body, err := c.api.get("/api/v1/pods", url.Values{"limit": {"50"}, "continue": {next}})
+		// The decoder holds one page in memory, and one pod can be large.
+		body, err := c.api.get("/api/v1/pods", url.Values{"limit": {"10"}, "continue": {next}})
 		if err != nil {
 			return err
 		}
 		var page podList
 		err = json.NewDecoder(body).Decode(&page)
+		// The client uses the connection again only after a read to the end.
+		_, _ = io.Copy(io.Discard, body)
 		_ = body.Close()
 		if err != nil {
 			return fmt.Errorf("decode the pod list: %w", err)

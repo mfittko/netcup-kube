@@ -19,6 +19,12 @@ The recipe installs two DaemonSets:
 - `cluster-watch-collector` reads the connection table of its node every 30 seconds.
 - `cluster-watch-byte-counters` switches the byte counters of the kernel on at each start of the node.
 
+While the image tag in `recipes.conf` is `latest`, a rerun of the recipe does not update the pods. This command starts them again with the newest image:
+
+```bash
+kubectl -n cluster-watch rollout restart daemonset
+```
+
 ## Metrics
 
 | Metric | Labels | Meaning |
@@ -29,7 +35,7 @@ The recipe installs two DaemonSets:
 | `watch_received_bytes_total` | same | Bytes that the workload received |
 | `watch_dns_queries_total` | `workload`, `domain` | DNS queries |
 
-- `workload` is `<namespace>/<name>`. The name is that of the Deployment, StatefulSet, DaemonSet, CronJob or Job. A pod with another kind of owner has this kind as its name, and a pod without an owner has its own name.
+- `workload` is `<namespace>/<name>`. The name is that of the Deployment, StatefulSet, DaemonSet, CronJob or Job. A pod with another kind of owner has this kind as its name, and a pod without an owner has its own name. An owner name or kind with characters other than letters, digits, `.`, `-` and `_` counts as `other`.
 - `direction` is `outgoing` when the workload opened the connection, and `incoming` when the target opened it.
 - `target` is a workload, an address on the internet, `node` for a node of the cluster, or `internal` for any other private address, for example that of a deleted pod.
 - `port` is the port of the side that accepts the connection. For a Service, it is the port of the pod behind it.
@@ -49,7 +55,8 @@ Each counter also has its time of creation (`_created`). The Prometheus of `kube
 - Connections that exist when the collector starts do not count as new, and only their later bytes count.
 - Byte counters cover only connections that started after the switch. Restart a workload to count the bytes of its old connections.
 - Pods that use the network of the host, and programs on the host, do not count as workloads.
-- A part of the refused connections is missing, because the kernel can remove them from the table before the next read.
+- Most refused TCP connections are missing. When the only answer is a reset, the kernel deletes the entry at once. So `watch_unanswered_connections_total` mainly shows dropped packets.
+- DNS queries between the last read and a rotation of the log or a restart of CoreDNS do not count.
 - The kernel keeps a closed TCP connection for up to 2 minutes, so short connections count. The last bytes of a UDP connection can be missing.
 - Addresses and domains are two separate lists, because the connection table holds no names.
 - The memory limit of the collector is 64 MB for each node.

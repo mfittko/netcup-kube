@@ -7,12 +7,14 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -278,6 +280,16 @@ func TestWorkloadNames(t *testing.T) {
 		"Job/migrate":           "shop/migrate",
 		"EphemeralRunner/r-x7k": "shop/EphemeralRunner",
 		"":                      "shop/the-pod",
+		// The creator of a pod chooses these texts.
+		"Evil\"} 1/x":       "shop/other",
+		"Evil\\/x":          "shop/other",
+		"Evil\nx/x":         "shop/other",
+		"StatefulSet/a\"b":  "shop/other",
+		"DaemonSet/a\\":     "shop/other",
+		"Job/a\nb":          "shop/other",
+		"ReplicaSet/a\n":    "shop/other",
+		"StatefulSet/":      "shop/other",
+		"StatefulSet/a.b_c": "shop/a.b_c",
 	} {
 		var item podItem
 		if err := json.Unmarshal([]byte(podJSON("shop", "the-pod", owner, "node-a", "Running")), &item); err != nil {
@@ -327,6 +339,120 @@ func TestPodMissingInTheListCountsLater(t *testing.T) {
 	cycle(t, c, fmt.Sprintf(internetLine, 900, 8000))
 	if got := page(t, c); !strings.Contains(got, `connections_total{workload="shop/web",direction="outgoing",target="203.0.113.9",port="443"} 1`) {
 		t.Errorf("the connection is missing:\n%s", got)
+	}
+}
+
+func TestPodThatIsListedAfterItsConnection(t *testing.T) {
+	all := testPods()
+	web, db, cache := all[0], all[1], all[2]
+	line := func(sent, received int) string { return fmt.Sprintf(serviceLine, sent, received) }
+	sameNode := func(sent, received int) string {
+		return strings.Replace(strings.Replace(sameNodeLine, "bytes=10", fmt.Sprintf("bytes=%d", sent), 1),
+			"bytes=20", fmt.Sprintf("bytes=%d", received), 1)
+	}
+	type read struct {
+		pods []string
+		line string
+	}
+	outgoing := func(name, target, port string, value int) string {
+		return fmt.Sprintf(`%s_total{workload="shop/web",direction="outgoing",target="%s",port="%s"} %d`, name, target, port, value)
+	}
+	incoming := func(name string, value int) string {
+		return fmt.Sprintf(`%s_total{workload="shop/cache",direction="incoming",target="shop/web",port="6379"} %d`, name, value)
+	}
+	for name, test := range map[string]struct {
+		reads []read // The first one is the start of the collector.
+		want  []string
+	}{
+		"the own pod is late": {
+			[]read{{[]string{web}, ""}, {[]string{web}, sameNode(10, 20)}, {[]string{web}, sameNode(11, 22)},
+				{[]string{web, cache}, sameNode(12, 24)}, {[]string{web, cache}, sameNode(13, 26)}},
+			[]string{outgoing("connections", "internal", "6379", 1), incoming("connections", 1),
+				outgoing("sent_bytes", "internal", "6379", 13), incoming("sent_bytes", 26),
+				outgoing("received_bytes", "internal", "6379", 26), incoming("received_bytes", 13)},
+		},
+		"the own pod is late for a connection from before the start": {
+			[]read{{[]string{web}, sameNode(10, 20)}, {[]string{web}, sameNode(11, 22)},
+				{[]string{web, cache}, sameNode(13, 25)}, {[]string{web, cache}, sameNode(14, 27)}},
+			[]string{outgoing("sent_bytes", "internal", "6379", 4), incoming("sent_bytes", 5),
+				outgoing("received_bytes", "internal", "6379", 7), incoming("received_bytes", 3)},
+		},
+		"both pods are late for a connection from before the start": {
+			[]read{{[]string{db}, sameNode(10, 20)}, {[]string{web, cache}, sameNode(13, 25)}},
+			[]string{outgoing("sent_bytes", "shop/cache", "6379", 3), incoming("sent_bytes", 5),
+				outgoing("received_bytes", "shop/cache", "6379", 5), incoming("received_bytes", 3)},
+		},
+		"the peer waits for one read": {
+			[]read{{[]string{web}, ""}, {[]string{web}, line(100, 200)}},
+			nil,
+		},
+		"the peer is listed in the next read": {
+			[]read{{[]string{web}, ""}, {[]string{web}, line(100, 200)}, {[]string{web, db}, line(150, 1200)}},
+			[]string{outgoing("connections", "shop/db", "5432", 1), outgoing("sent_bytes", "shop/db", "5432", 150),
+				outgoing("received_bytes", "shop/db", "5432", 1200)},
+		},
+		"the peer of a connection from before the start is listed in the next read": {
+			[]read{{[]string{web}, line(100, 200)}, {[]string{web, db}, line(150, 1200)}},
+			[]string{outgoing("sent_bytes", "shop/db", "5432", 50), outgoing("received_bytes", "shop/db", "5432", 1000)},
+		},
+		"the peer stays unknown": {
+			[]read{{[]string{web}, ""}, {[]string{web}, line(100, 200)}, {[]string{web}, line(150, 1200)}, {[]string{web, db}, line(151, 1201)}},
+			[]string{outgoing("connections", "internal", "5432", 1), outgoing("sent_bytes", "internal", "5432", 151),
+				outgoing("received_bytes", "internal", "5432", 1201)},
+		},
+		"the connection and its pod disappear during the wait": {
+			[]read{{[]string{web}, ""}, {[]string{web}, line(100, 200)}, {[]string{cache}, ""}, {[]string{cache}, ""}, {[]string{cache}, ""}},
+			[]string{outgoing("connections", "internal", "5432", 1), outgoing("sent_bytes", "internal", "5432", 100),
+				outgoing("received_bytes", "internal", "5432", 200)},
+		},
+		"an unanswered connection disappears during the wait": {
+			[]read{{[]string{web}, ""}, {[]string{web}, strings.Replace(line(60, 0), "src=10.42.1.7", "[UNREPLIED] src=10.42.1.7", 1)},
+				{[]string{web}, ""}, {[]string{web}, ""}},
+			[]string{outgoing("connections", "internal", "5432", 1), outgoing("unanswered_connections", "internal", "5432", 1),
+				outgoing("sent_bytes", "internal", "5432", 60)},
+		},
+		"a new connection takes the tuple during the wait": {
+			[]read{{[]string{web}, ""}, {[]string{web}, line(100, 200)}, {[]string{web, db}, line(5, 7)}},
+			[]string{outgoing("connections", "shop/db", "5432", 2), outgoing("sent_bytes", "shop/db", "5432", 105),
+				outgoing("received_bytes", "shop/db", "5432", 207)},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, cluster := testCollector(t, "node-a")
+			for _, read := range test.reads {
+				cluster.pods = read.pods
+				cycle(t, c, read.line)
+			}
+			want(t, c, test.want...)
+		})
+	}
+}
+
+func TestPodPagesUseOneConnection(t *testing.T) {
+	var opened, requests atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1); r.URL.Query().Get("limit") != "10" {
+			t.Errorf("unexpected request: %s", r.URL)
+		}
+		next := map[string]string{"": "1", "1": "2"}[r.URL.Query().Get("continue")]
+		_, _ = fmt.Fprintf(w, `{"metadata":{"continue":"%s"},"items":[]}`, next)
+		w.(http.Flusher).Flush()
+		_, _ = io.WriteString(w, strings.Repeat("\n", 64<<10)) // The decoder stops before this rest.
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			opened.Add(1)
+		}
+	}
+	server.Start()
+	t.Cleanup(server.Close)
+	c, _ := testCollector(t, "node-a")
+	c.api.url, c.api.client = server.URL, server.Client()
+	if err := c.readPods(); err != nil {
+		t.Fatal(err)
+	}
+	if requests.Load() != 3 || opened.Load() != 1 {
+		t.Errorf("%d connections for %d requests", opened.Load(), requests.Load())
 	}
 }
 
