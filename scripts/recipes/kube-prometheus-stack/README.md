@@ -103,7 +103,12 @@ Limits:
 
 ### Overcommit alerts
 
-`KubeCPUOvercommit` and `KubeMemoryOvercommit` send no email. They fire when the requests of all pods are larger than the cluster without its largest node. On a small cluster with CI runners, this is a normal state, because a few running CI jobs are enough to cause it. The recipes keep data on the disk of one node, so most workloads cannot move to another node in any case.
+`KubeCPUOvercommit` and `KubeMemoryOvercommit` send no email. The condition depends on the number of nodes:
+
+- On a cluster with several nodes, they fire when the requests of all pods are larger than the cluster without its largest node.
+- On a cluster with one node, they fire when the requests of all pods are larger than that node.
+
+On a small cluster with several nodes and CI runners, the first condition is a normal state, because a few running CI jobs are enough to cause it. The recipes keep data on the disk of one node, so most workloads there cannot move to another node in any case.
 
 Prometheus, Alertmanager and Grafana still show both alerts.
 
