@@ -1,13 +1,15 @@
 #!/bin/sh
 # Copies new backups from the source node, deletes old copies and fails when the newest copy is too old or in the future.
 # A CronJob runs it on the backup node.
-# Usage: pull.sh <rclone remote with colon> <copy directory> [<maximum age of the newest copy in hours, default 30>]
+# Usage: pull.sh <rclone remote with colon> <copy directory> [<maximum age of the newest copy in hours, default 30>
+#   [<number of copies to keep, default 14>]]
 set -eu
 # shellcheck disable=SC1091
 . "$(dirname "$0")/lib.sh"
 remote="$1"
 copies="$2"
 max_hours="${3:-30}"
+keep="${4:-14}"
 partial="${copies}/.partial"
 
 # encrypted: reads a manifest. The network between the nodes is not encrypted, so a backup without a key must not pass.
@@ -85,7 +87,7 @@ if later "${newest}" "${now_name}"; then
   echo "FAILED: the newest copy is in the future: ${newest}. Check the clocks of both nodes."
   failed=1
 else
-  prune "${copies}" 14 || failed=1
+  prune "${copies}" "${keep}" || failed=1
 fi
 limit="$(utc_name "$((now - max_hours * 3600))")"
 if later "${limit}" "${newest}"; then
