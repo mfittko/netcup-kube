@@ -72,7 +72,7 @@ Alertmanager can send alerts through a mail server, for example the [Stalwart re
 | Severity | Email |
 |---|---|
 | `critical` | At once, again every 12 hours while the alert fires, and when it is resolved. A further alert with the same name in the same namespace is reported within 5 minutes. |
-| `warning` | One email a day for all warnings. The first one comes 5 minutes after the first warning. |
+| `warning` | One email a day for all warnings except the [overcommit alerts](#overcommit-alerts). The first one comes 5 minutes after the first warning. |
 | Others | None |
 
 A rerun without the variables removes the email setup. The Secret stays. To change the password, repeat step 1. Alertmanager needs no restart, but Kubernetes can take about a minute to update the mounted Secret.
@@ -100,6 +100,12 @@ Limits:
 - A mail server in the same cluster cannot report its own failure or the failure of its node.
 - A warning that starts and ends between two daily emails is not reported.
 - After a start or a changed configuration of Alertmanager, the first warning email can come at once and hold only some of the warnings. The others follow a day later. The 24 hours also start again, so the time between two warning emails can be almost two days.
+
+### Overcommit alerts
+
+`KubeCPUOvercommit` and `KubeMemoryOvercommit` send no email. They fire when the requests of all pods are larger than the cluster without its largest node. On a small cluster with CI runners, this is a normal state, because a few running CI jobs are enough to cause it. The recipes keep data on the disk of one node, so most workloads cannot move to another node in any case.
+
+Prometheus, Alertmanager and Grafana still show both alerts.
 
 ## Update
 
