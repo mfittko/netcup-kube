@@ -118,6 +118,9 @@ bash scripts/recipes/stalwart/test.sh
 # kube-prometheus-stack alert email: values, secret handling, refusals and the printed test command (stub kubectl and helm).
 bash scripts/recipes/kube-prometheus-stack/test.sh
 
+# watch manifests, rights, CoreDNS key, uninstall and refusals (stub kubectl).
+bash scripts/recipes/watch/test.sh
+
 # cloudroom image pins: version selection, refusals and the pull request (stub gh, git, curl and docker).
 bash tests/integration/cloudroom-pins.sh
 bash tests/integration/dependency-pins.sh

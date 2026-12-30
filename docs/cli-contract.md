@@ -105,6 +105,11 @@ netcup-kube install <recipe> [recipe-options]
 - `gha-runners` — Install self-hosted GitHub Actions runners for one repo (Actions Runner Controller, runner scale set; fixed namespaces, options below)
 - `cloudroom` — Install a self-hosted Cloudroom Core with Claude Code (access through a Tailscale sidecar, options below)
 - `stalwart` — Install a Stalwart mail, calendar and contacts server (options below)
+- `watch` — Install cluster-watch, which counts the traffic and the DNS queries of each workload for Prometheus
+  - Options: `--namespace <name>` (default: `cluster-watch`) and `--uninstall`, which requires confirmation (`CONFIRM=true` without a TTY). `--host` is not accepted.
+  - The recipe changes only the key `cluster-watch.override` of the ConfigMap `coredns-custom` in `kube-system`. It creates the ConfigMap when it is missing and never deletes it.
+  - The PodMonitor is installed only if the cluster has its CRD. Dry-run performs the live reads and no writes.
+  - Metrics, limits, rights and removal: [scripts/recipes/watch/README.md](../scripts/recipes/watch/README.md).
 
 `openclaw` recipe config management:
 - `--config-file <path>` — Supply an OpenClaw JSON/JSON5 template from repo or local path.
@@ -201,7 +206,7 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 
 **Common Options:**
 - `--help`, `-h` — Show recipe-specific help
-- `--host <fqdn>` — Create Traefik Ingress for this host (prints the `dns` command that adds the host to Caddy; not accepted by `gha-runners`, `cloudroom` and `market-signals`)
+- `--host <fqdn>` — Create Traefik Ingress for this host (prints the `dns` command that adds the host to Caddy; not accepted by `gha-runners`, `cloudroom`, `market-signals` and `watch`)
 - `--namespace <name>` — Namespace to install into (recipe-specific default; not accepted by `gha-runners`)
 
 **Environment:**

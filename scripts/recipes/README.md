@@ -49,6 +49,7 @@ NAMESPACE=prod-db STORAGE=50Gi netcup-kube install postgres
 - **gha-runners**: Self-hosted GitHub Actions runners for one repository (Actions Runner Controller in scale set mode, optional kubernetes container mode where the workflow picks the job image, image pre-pull, optional `--block-private-egress`, which blocks private networks, the nodes and the Kubernetes API for job containers, token from `--token-file` or `GITHUB_PAT`; fixed namespaces `arc-systems` and `arc-runners`, no `--namespace` or `--host`)
 - **cloudroom**: Self-hosted Cloudroom Core with Claude Code for one trusted user (access through a Tailscale sidecar, no `--host`; see [cloudroom/README.md](cloudroom/README.md))
 - **stalwart**: Stalwart server for mail, calendars and contacts (`--node`, `--backup-node` and `--host` are required, or set `STALWART_NODE`, `STALWART_BACKUP_NODE` and `STALWART_HOST`; opens the ports 25, 465 and 993 on the node; copies encrypted backups to the backup node; see [stalwart/README.md](stalwart/README.md))
+- **watch**: cluster-watch, which counts for Prometheus which workload talks to which target, and the DNS queries (no `--host`; see [watch/README.md](watch/README.md))
 
 ## Usage
 
@@ -97,6 +98,6 @@ recipe-name/
 All recipes:
 - Source `scripts/lib/common.sh` for shared functions
 - Source `scripts/recipes/recipes.conf` for configuration management
-- Follow consistent argument parsing (`--namespace`, `--host`, etc.; exceptions: `gha-runners` uses fixed namespaces and rejects `--namespace` and `--host`, `cloudroom` and `market-signals` reject `--host`)
+- Follow consistent argument parsing (`--namespace`, `--host`, etc.; exceptions: `gha-runners` uses fixed namespaces and rejects `--namespace` and `--host`, `cloudroom`, `market-signals` and `watch` reject `--host`)
 - Provide clear output with connection instructions
 
