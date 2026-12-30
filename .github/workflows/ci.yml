@@ -61,6 +61,9 @@ jobs:
       # Loads the pinned base files from GitHub and contacts no cluster.
       - name: Check the market-signals recipe with the real base files
         run: REAL_BASE=true scripts/recipes/market-signals/test.sh
+      # Loads the pinned chart from its Helm repository and contacts no cluster.
+      - name: Check the kube-prometheus-stack recipe with the real chart
+        run: REAL_CHART=true scripts/recipes/kube-prometheus-stack/test.sh
       - name: Build netcup-kube binary for integration tests
         run: |
           make build-go

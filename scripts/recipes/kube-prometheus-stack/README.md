@@ -12,6 +12,9 @@ A rerun updates an existing installation to the pinned version. It keeps the met
 - A Helm operation is pending. The message names the `helm rollback` command.
 - The recipe cannot read the state of the release.
 - `--password` is set and the Grafana Secret exists.
+- The settings for the [alert email](#alert-email) are incomplete or malformed, or their Secret is not usable.
+
+K3s runs the controller manager, the scheduler and the network proxy inside its own process. The recipe therefore switches off their rules, scrape targets and dashboards.
 
 The `kubectl` and `helm` commands in this README use the current context of your shell. Make sure that it is the cluster that `netcup-kube install` selects. The commands use the default namespace. For another one, replace `monitoring`.
 
@@ -36,6 +39,49 @@ Grafana keeps the login in its database. To change the password later, do all th
    ```bash
    kubectl -n monitoring rollout restart deployment kube-prometheus-stack-grafana
    ```
+
+## Alert email
+
+Alertmanager can send alerts through a mail server, for example the [Stalwart recipe](../stalwart/README.md). You need a mail account that may send from the sender address.
+
+1. Store the password of the mail account in a Secret in the namespace of the recipe. If the namespace does not exist, first run `kubectl create namespace monitoring`. Run the `read` line alone and enter the password, which stays hidden. Then run the other lines. If you paste all lines together, some shells take the second line as the password.
+
+   ```bash
+   read -rs ALERT_PASSWORD
+   printf '%s' "$ALERT_PASSWORD" |
+     kubectl -n monitoring create secret generic alert-mail --from-file=password=/dev/stdin --dry-run=client -o yaml |
+     kubectl -n monitoring apply --server-side -f -
+   unset ALERT_PASSWORD
+   ```
+
+2. Set all six variables in your env file or in the environment:
+
+   | Variable | Value |
+   |---|---|
+   | `ALERT_SMTP_HOST` | Host name of the mail server, for example `mail.example.com`. Its certificate must be valid for this name. |
+   | `ALERT_SMTP_PORT` | `465` for implicit TLS. On every other port, for example `587`, Alertmanager requires STARTTLS. |
+   | `ALERT_SMTP_FROM` | Sender, one plain address, for example `alerts@example.com`. |
+   | `ALERT_SMTP_TO` | Recipient, one plain address, for example `ops@example.com`. |
+   | `ALERT_SMTP_USER` | User name of the mail account. |
+   | `ALERT_SMTP_PASSWORD_SECRET` | Name of the Secret, for example `alert-mail`. The password is in its key `password`. |
+
+3. Run the recipe. Before you update an existing installation, read [Update](#update).
+
+4. Check the delivery. The recipe prints a command that waits for Alertmanager and a command that adds a critical test alert. After a change of existing mail settings, also wait about two minutes before the test, because Alertmanager loads them without a restart. The first email arrives at once. The alert ends after 5 minutes, and a second email then reports it as resolved.
+
+| Severity | Email |
+|---|---|
+| `critical` | At once, again every 12 hours while the alert fires, and when it is resolved. A further alert with the same name in the same namespace is reported within 5 minutes. |
+| `warning` | One email a day for all warnings. The first one comes 5 minutes after the first warning. |
+| Others | None |
+
+A rerun without the variables removes the email setup. The Secret stays. To change the password, repeat step 1. Alertmanager needs no restart, but Kubernetes can take about a minute to update the mounted Secret.
+
+Limits:
+
+- A mail server in the same cluster cannot report its own failure or the failure of its node.
+- A warning that starts and ends between two daily emails is not reported.
+- After a start or a changed configuration of Alertmanager, the first warning email can come at once and hold only some of the warnings. The others follow a day later. The 24 hours also start again, so the time between two warning emails can be almost two days.
 
 ## Update
 
@@ -84,7 +130,7 @@ Prometheus and Grafana restart during the update, so the metrics have a gap. An 
    kubectl -n monitoring scale deployment kube-prometheus-stack-grafana --replicas=1
    ```
 
-8. Run the recipe with the same `--namespace` and `--host` as before. It updates the CRDs first and then the chart.
+8. Run the recipe with the same `--namespace` and `--host` as before. If you use alert email, also set the same `ALERT_SMTP_*` variables as before, because a run without them removes the email setup. The recipe updates the CRDs first and then the chart.
 
    ```bash
    netcup-kube install kube-prometheus-stack
