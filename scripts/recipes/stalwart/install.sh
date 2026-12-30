@@ -191,7 +191,7 @@ manifests="$(
     "${SCRIPT_DIR}/manifests.yaml" "${SCRIPT_DIR}/backup.yaml"
 )"
 [[ -n "${rule_crd}" ]] || manifests="${manifests%%$'\n---\n# install.sh removes everything'*}"
-backup_scripts="$(k -n "${NAMESPACE}" create configmap stalwart-backup --from-file="${SCRIPT_DIR}/backup" --dry-run=client -o yaml)"
+backup_scripts="$(k -n "${NAMESPACE}" create configmap stalwart-backup --from-file="${SCRIPTS_DIR}/recipes/backup-lib" --dry-run=client -o yaml)"
 run k apply -f - <<< "${backup_scripts}"
 run k apply -f - <<< "${manifests}"
 
