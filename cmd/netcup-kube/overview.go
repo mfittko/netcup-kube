@@ -132,6 +132,11 @@ func (r *result) add(severity, code, kind, namespace, name, message string) {
 	case "cronjob-failed":
 		next = "get jobs"
 	}
+	r.addNext(severity, code, kind, namespace, name, message, next)
+}
+
+// addNext adds a finding whose next command is kubectl with the arguments next. The caller quotes the values in next.
+func (r *result) addNext(severity, code, kind, namespace, name, message, next string) {
 	r.OK = r.OK && severity != "error"
 	r.Findings = append(r.Findings, finding{severity, code, path.Join(kind, namespace, name), message, r.kubectl(namespace, next)})
 }
@@ -185,12 +190,14 @@ type cronJobState struct {
 	LastSuccess  *time.Time `json:"lastSuccess"`
 }
 
-// The types below hold only the fields that overview needs. No type reads a message, because it can hold log lines.
+// The types below hold only the fields that overview and app check need. No type reads a message, because it can hold log lines.
+
+type owner struct{ Kind, Name string }
 
 type objectMeta struct {
 	Namespace, Name   string
 	CreationTimestamp time.Time
-	OwnerReferences   []struct{ Kind string }
+	OwnerReferences   []owner
 }
 
 type condition struct {
@@ -218,8 +225,11 @@ type podContainer struct {
 }
 
 type containerStatus struct {
-	Ready bool
-	State struct{ Waiting, Terminated struct{ Reason string } }
+	Name         string
+	Ready        bool
+	RestartCount int
+	State        struct{ Waiting, Terminated struct{ Reason string } }
+	LastState    struct{ Terminated *containerExit }
 }
 
 type pod struct {
@@ -258,6 +268,8 @@ func (p pod) reason() string {
 	}
 	return p.Status.Phase
 }
+
+func (p pod) notReady() bool { return p.Status.Phase != "Succeeded" && !p.Status.Conditions.ready() }
 
 // stuck reports whether a pod that is not ready gives a finding: a container waits with a reason of a failure, or 5 minutes passed.
 func (p pod) stuck() bool {
@@ -356,9 +368,13 @@ func loadPinnedApps() ([]*appConf, error) {
 	return apps, nil
 }
 
-// list reads all objects of one kind in all namespaces.
+// list reads all objects of one kind in the namespace of a, or in all namespaces when a has none.
 func list[T any](a appRun, kind string) ([]T, error) {
-	out, err := a.kubectl("get", kind, "-A", "-o", "json")
+	args := []string{"get", kind, "-o", "json"}
+	if a.namespace == "" {
+		args = slices.Insert(args, 2, "-A")
+	}
+	out, err := a.kubectl(args...)
 	var answer struct{ Items []T }
 	if err == nil && (json.Unmarshal(out, &answer) != nil || answer.Items == nil) {
 		err = errors.New("kubectl gave no valid answer") // The JSON error could quote a part of a value.
@@ -467,20 +483,23 @@ func (data *overviewData) addRecipes(r *result, apps []*appConf, deployments []d
 
 func (data *overviewData) addPods(r *result, pods []pod) {
 	for _, p := range pods {
-		if p.Status.Phase == "Succeeded" || p.Status.Conditions.ready() {
-			continue
+		if p.notReady() {
+			data.PodsNotReady = append(data.PodsNotReady, podState{p.Metadata.Namespace, p.Metadata.Name, p.reason()})
+			r.stuckPod(p)
 		}
-		state := podState{p.Metadata.Namespace, p.Metadata.Name, p.reason()}
-		data.PodsNotReady = append(data.PodsNotReady, state)
-		if !p.stuck() {
-			continue
-		}
-		severity := "error"
-		if slices.Contains(p.Metadata.OwnerReferences, struct{ Kind string }{"Job"}) {
-			severity = "warning"
-		}
-		r.add(severity, "pod-not-ready", "pod", state.Namespace, state.Name, "the pod is not ready: "+state.Reason)
 	}
+}
+
+// stuckPod adds the finding for a pod that is not ready, if the pod is stuck.
+func (r *result) stuckPod(p pod) {
+	if !p.stuck() {
+		return
+	}
+	severity := "error"
+	if slices.ContainsFunc(p.Metadata.OwnerReferences, func(o owner) bool { return o.Kind == "Job" }) {
+		severity = "warning"
+	}
+	r.add(severity, "pod-not-ready", "pod", p.Metadata.Namespace, p.Metadata.Name, "the pod is not ready: "+p.reason())
 }
 
 func (data *overviewData) addCronJobs(r *result, cronJobs []cronJob) {
@@ -493,15 +512,31 @@ func (data *overviewData) addCronJobs(r *result, cronJobs []cronJob) {
 	}
 }
 
-func (data *overviewData) text(r *result) string {
-	var b strings.Builder
-	line := func(format string, args ...any) { b.WriteString(printable(fmt.Sprintf(format, args...)) + "\n") }
-	section := func(title string, entries int) {
-		line("%s:", title)
-		if entries == 0 {
-			line("  none")
-		}
+// textReport is the text output of a reading command.
+type textReport struct{ strings.Builder }
+
+func (b *textReport) line(format string, args ...any) {
+	b.WriteString(printable(fmt.Sprintf(format, args...)) + "\n")
+}
+
+func (b *textReport) section(title string, entries int) {
+	b.line("%s:", title)
+	if entries == 0 {
+		b.line("  none")
 	}
+}
+
+func (b *textReport) findings(r *result) {
+	b.section("findings", len(r.Findings))
+	for _, f := range r.Findings {
+		b.line("  %s %s %s: %s", f.Severity, f.Code, f.Object, f.Message)
+		b.line("    next: %s", f.Next)
+	}
+}
+
+func (data *overviewData) text(r *result) string {
+	var b textReport
+	line, section := b.line, b.section
 	const gi = 1 << 30
 	line("target: context %s, server %s", r.Target.Context, r.Target.Server)
 	section("nodes", len(data.Nodes))
@@ -541,10 +576,6 @@ func (data *overviewData) text(r *result) string {
 	for _, c := range data.CronJobs {
 		line("  %s/%s: last run %s, last success %s", c.Namespace, c.Name, when(c.LastSchedule), when(c.LastSuccess))
 	}
-	section("findings", len(r.Findings))
-	for _, f := range r.Findings {
-		line("  %s %s %s: %s", f.Severity, f.Code, f.Object, f.Message)
-		line("    next: %s", f.Next)
-	}
+	b.findings(r)
 	return b.String()
 }

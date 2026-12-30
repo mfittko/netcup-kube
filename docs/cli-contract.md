@@ -57,7 +57,7 @@ netcup-kube <command> [options]
 - `validate` — Validate configuration
 - `remote` — Execute commands on remote hosts
 - `target` — Inspect or verify the selected cluster target (read-only)
-- `app` — Stop, start, inspect or enter an installed recipe, or copy one of its passwords
+- `app` — Stop, start, inspect, check or enter an installed recipe, or copy one of its passwords
 - `overview` — Show the state of the cluster and the next command for each problem (read-only)
 - `help`, `-h`, `--help` — Show usage information
 
@@ -356,21 +356,23 @@ netcup-kube target verify  [selection flags] --fingerprint sha256:<64 lowercase 
 
 ### 5. `netcup-kube app`
 
-**Purpose:** Stop, start, inspect and enter an installed recipe, or copy one of its passwords. Supported recipes: `cloudroom`, `g-way` (alias: `llm-proxy`) and `market-signals`.
+**Purpose:** Stop, start, inspect, check and enter an installed recipe, or copy one of its passwords. Supported recipes: `cloudroom`, `g-way` (alias: `llm-proxy`) and `market-signals`.
 
 **Usage:**
 ```bash
 netcup-kube app status <recipe> [flags] [-o|--output text|json]
+netcup-kube app check  <recipe> [flags] [-o|--output text|json]
 netcup-kube app stop   <recipe> [flags] [--dry-run]
 netcup-kube app start  <recipe> [flags] [--dry-run]
 netcup-kube app shell  <recipe> [flags]
 netcup-kube app secret <recipe> <name> [flags]
 ```
 
-**Flags:** `--env-file`, `--kubeconfig` and `--context` select the target with the rules of [`netcup-kube target`](#4-netcup-kube-target). `--namespace <name>` selects another copy of the recipe. `app` refuses `KUBE_TRANSPORT=ssh` and an unreachable tunnel, as `install` does. One command uses one target for all its `kubectl` calls. `status`, `shell` and `secret` ignore `--dry-run` and `DRY_RUN`.
+**Flags:** `--env-file`, `--kubeconfig` and `--context` select the target with the rules of [`netcup-kube target`](#4-netcup-kube-target). `--namespace <name>` selects another copy of the recipe. `app` refuses `KUBE_TRANSPORT=ssh` and an unreachable tunnel, as `install` does. One command uses one target for all its `kubectl` calls. `status`, `check`, `shell` and `secret` ignore `--dry-run` and `DRY_RUN`.
 
 **Commands:**
 - `status` prints the namespace and, for each declared workload, the ready and the wanted number of replicas. With `--output json`, it prints the [result of the reading commands](#result-of-the-reading-commands). `data` then holds `recipe`, `namespace` and `workloads` (each with `name`, `ready` and `wanted`).
+- `check` prints the problems of one installed copy: replicas, pods, restarts, warning events of the last hour and public addresses. See [Rules of `check`](#rules-of-check).
 - `stop` saves the number of replicas of each declared workload in the annotation `netcup-kube/replicas` and scales the workload to 0, in one write per workload. It deletes nothing. A workload at 0 stays unchanged and keeps its saved number.
 - `start` scales each declared workload to the saved number, or to 1 without a saved number. A workload that runs stays unchanged.
 - `shell` opens an interactive login shell in the declared container: `bash`, or `sh` in an image without `bash`. It returns the exit code of the shell.
@@ -382,15 +384,35 @@ netcup-kube app secret <recipe> <name> [flags]
 - They read `DRY_RUN` and `CONFIRM` only from the process environment. The same settings in the env file have no effect.
 - If a workload changes between the read and the write, the write is refused. Run the same command again to finish.
 
-**Data file:** `scripts/recipes/<recipe>/app.conf` holds one JSON object. The CLI reads it as data and never executes it. An unknown recipe, a recipe without this file, and a file with an unknown or a missing field refuse before any cluster call. All fields except `version` are required:
+**Data file:** `scripts/recipes/<recipe>/app.conf` holds one JSON object. The CLI reads it as data and never executes it. An unknown recipe, a recipe without this file, and a file with an unknown or a missing field refuse before any cluster call. All fields except `version` and `checks` are required:
 
 | Field | Content |
 |-------|---------|
 | `namespace` | Default namespace |
-| `workloads` | Names of the Deployments that `status`, `stop` and `start` use |
+| `workloads` | Names of the Deployments that `status`, `check`, `stop` and `start` use |
 | `shell` | `workload` (one of `workloads`) and `container` for `shell` |
 | `secrets` | For each password name, the `secret` (name of the Secret) and the `key` |
 | `version` | Optional. The key in `scripts/recipes/recipes.conf` that holds the pinned version. `overview` compares it with the live version of the container in `shell`. |
+| `checks` | Optional. For the name of an Ingress, the path that must answer. The name must not be empty, and the path must start with `/`. `app check` sends a request to this path on each host of the Ingress. |
+
+#### Rules of `check`
+
+`check` only reads. It makes these `kubectl get` calls in the namespace of the copy: one for each declared Deployment, one for all pods, one for all events and, only with `checks` in `app.conf`, one for all Ingresses. Each call has a limit of 30 seconds. With `--output json`, it prints the [result of the reading commands](#result-of-the-reading-commands).
+
+| Field of `data` | Content |
+|-------|---------|
+| `recipe`, `namespace`, `workloads` | As in `status` |
+| `pods` | For each pod: `name`, `ready`, `reason`, `restarts` (sum over its containers) and `lastExit` |
+| `events` | For each object and reason: `object` (`<kind>/<name>`), `reason`, `count` and `lastSeen` |
+| `addresses` | For each host: `ingress`, `url`, `status` and `certificateNotAfter` |
+
+- `pods` holds the pods of the declared Deployments. The owner of such a pod is a ReplicaSet with the name of the Deployment and one more part. `reason` follows the rules of [`overview`](#6-netcup-kube-overview).
+- `lastExit` is the latest known exit of a container that restarted: `container`, `reason`, `exitCode` and `finishedAt` (null when unknown). It is null when no container restarted or no exit is known.
+- `events` holds the warning events of the declared Deployments, their ReplicaSets and the pods in `pods`. An event of a pod that no longer exists is left out. The age counts from the latest time in the event, and an event of 1 hour or more is left out. `count` is the number that Kubernetes reports, so it can include earlier occurrences.
+- The address check sends one HTTPS GET request without credentials to each distinct host of each Ingress in `checks`. It verifies the certificate, does not follow a redirect and ends after 10 seconds. The request comes from the machine that runs the command and uses its `HTTPS_PROXY` setting. A status below 500 passes, so a redirect or a 404 passes as well.
+- `check` skips an Ingress that does not exist, a rule without a host and a wildcard host. It gives no finding for them.
+- `status` is null when the host gave no valid answer or its certificate is not valid. `certificateNotAfter` is null when the host gave no valid answer, except when its certificate is not valid.
+- The output never holds the message of an event or of a container state, a response header or a response body, because they can hold private content of an app.
 
 ---
 
@@ -423,12 +445,12 @@ The selection flags follow the rules of [`netcup-kube target`](#4-netcup-kube-ta
 
 #### Result of the reading commands
 
-`overview` and `app status` accept `--output text|json` (default `text`). The JSON result is one object:
+`overview`, `app status` and `app check` accept `--output text|json` (default `text`). The JSON result is one object:
 
 | Field | Content |
 |-------|---------|
 | `schemaVersion` | `1` |
-| `command` | `overview` or `app status` |
+| `command` | `overview`, `app status` or `app check` |
 | `target` | The object that `netcup-kube target inspect --output json` prints. Null when the command refuses before it resolves the target. |
 | `ok` | False when a finding has the severity `error` |
 | `findings` | A list of objects with `severity` (`error` or `warning`), `code`, `object`, `message` and `next` |
@@ -439,11 +461,16 @@ The selection flags follow the rules of [`netcup-kube target`](#4-netcup-kube-ta
 | Code | Severity | Condition |
 |------|----------|-----------|
 | `node-not-ready` | error | The condition `Ready` of a node is not `True`. |
-| `workload-missing` | error, or warning for a copy outside the `namespace` of `app.conf` | Only `overview`: an installed recipe does not have one of its declared workloads. `app status` refuses with `read-failed`. |
+| `workload-missing` | error, or warning for a copy outside the `namespace` of `app.conf` | Only `overview`: an installed recipe does not have one of its declared workloads. `app status` and `app check` refuse with `read-failed`. |
 | `replicas-not-ready` | error | A workload has fewer ready than wanted replicas. A stopped workload wants 0 and gives no finding. |
 | `version-differs` | warning | The live version is not the pinned version. |
 | `pod-not-ready` | error, or warning for a pod of a Job | A pod has not been ready for 5 minutes or more, or a container waits with one of the reasons in the rules of [`overview`](#6-netcup-kube-overview). |
 | `cronjob-failed` | error | The last run started after the last success, or there is a last run and no success. No job is active. |
+| `container-restarted` | warning | Only `app check`: a container or init container restarted. The message holds the count and the reason, the code and the time of the last exit. `next` shows the last 50 log lines before the restart. |
+| `warning-event` | warning | Only `app check`: a warning event of the last hour, one finding for each object and reason. |
+| `address-failed` | error | Only `app check`: a host gave no valid answer, or it answered with a status of 500 or more. |
+| `certificate-invalid` | error | Only `app check`: the certificate of a host is expired, has another name or has an unknown issuer. |
+| `certificate-expires` | warning | Only `app check`: the certificate of a host ends within 14 days. |
 | `target-invalid` | error | Refusal: the target could not be resolved or bound. |
 | `tunnel-closed` | error | Refusal: the API server on a loopback address does not answer. `next` starts the tunnel. It is absent when no env file selected the target. |
 | `recipe-invalid` | error | Refusal: the recipe is unknown, or its `app.conf` is missing or malformed. For `overview`, also a `version` that `recipes.conf` does not set. |
@@ -454,7 +481,7 @@ The selection flags follow the rules of [`netcup-kube target`](#4-netcup-kube-ta
 - With `--output json`, a refusal prints the result with one finding. As text, it prints only a message to standard error. An error in the command line, such as an unknown flag, prints only a message to standard error in both formats.
 - Standard output holds only the result. Messages of `kubectl` go to standard error.
 - The output never holds the value of a Secret, an environment variable or a log line.
-- The text output of `overview` shows the same data and findings. A line that holds a non-printable character is printed as a quoted Go string literal. The text output of `app status` shows no findings.
+- The text output of `overview` and `app check` shows the same data and findings. A line that holds a non-printable character is printed as a quoted Go string literal. The text output of `app status` shows no findings.
 
 ---
 
