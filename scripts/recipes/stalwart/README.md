@@ -157,7 +157,9 @@ You create the records by hand at your DNS provider. With the DNS management `Ma
 
 1. Create an account or an alias `postmaster` in the mail domain. It receives the DMARC and TLS reports.
 2. Under Management, Domains, Domains, open the menu of the domain and select View Zone File. It lists the [records](https://stalw.art/docs/server/dns/records/) that Stalwart expects.
-3. Create these records. Copy the DKIM records from the zone file. If the provider limits the length of a string, split the RSA record into several strings.
+3. If the A record of `mail.example.com` comes from a wildcard, first create an explicit A record for this name. A name with its own record, for example the SPF record of type TXT, no longer matches the wildcard.
+
+   Then create these records. Copy the DKIM records from the zone file. If the provider limits the length of a string, split the RSA record into several strings.
 
    | Name | Type | Value |
    |---|---|---|
@@ -181,6 +183,8 @@ You create the records by hand at your DNS provider. With the DNS management `Ma
    dig +short @1.1.1.1 TXT '<selector>._domainkey.test.example.com'
    dig +short -x '<public IPv4 address>'
    ```
+
+   Some providers, for example Gmail, report the Ed25519 signature as `neutral (no key)`. This is harmless when the RSA signature passes.
 
 Leave out the other records of the zone file:
 
@@ -244,6 +248,8 @@ Users sign in with their full address. Mail and calendar programs cannot send a 
 | CalDAV and CardDAV | `https://mail.example.com` |
 | JMAP | `https://mail.example.com/.well-known/jmap` |
 
+Apple Mail can choose port 25 without a sign-in for outgoing mail. The server then answers `Relay not allowed`. Set the outgoing server by hand: port 465, TLS, password sign-in, and the full address as the user name.
+
 ### App password for an agent
 
 Give an agent an app password of one account, never the administrator password. Mail content is untrusted input for an agent. A message can contain instructions that the agent must not follow.
@@ -264,6 +270,7 @@ The IP restriction of an app password works for IMAP and SMTP. For JMAP, CalDAV 
 - An attacker who controls the mail node cannot write to the copies, but can offer invented backups that are newer than the real ones. The job copies them, and they push out the real copies.
 - An alert reaches a person only if Alertmanager has a receiver.
 - With DNS records created by hand, Stalwart never rotates the DKIM keys.
+- Public DNS blocklists can refuse lookups that arrive through a public DNS resolver, so the spam filter is weaker. A fix is not part of this recipe.
 - Mail delivery stops while the node is down. Sending servers normally retry for some days.
 - A cluster administrator can read all mailboxes.
 - The administration interface is reachable from the internet. Use a strong password and two-factor authentication for the permanent administrator.
