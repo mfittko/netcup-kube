@@ -79,7 +79,7 @@ If the cluster has the [kube-prometheus-stack](../kube-prometheus-stack/README.m
 
 ## Test a restore
 
-Test the restore after the install and after each change of the key pair. You need SSH to the backup node, the private key, OpenSSL 3 (see the [prerequisites](#prerequisites)) and Docker. Run the commands on your own computer. The `ssh` commands in this file need a user that can run `sudo` without a password.
+Test the restore after the install and after each change of the key pair. You need SSH to the backup node, the private key, OpenSSL 3 (see the [prerequisites](#prerequisites)) and Docker. Run the commands on your own computer, outside a Git repository. The `ssh` commands in this file need a user that can run `sudo` without a password.
 
 1. List the copies. The newest one has the latest time in its name:
 
@@ -144,12 +144,12 @@ Leave K3s on the backup node installed. `k3s-agent-uninstall.sh` deletes the cop
    netcup-kube remote --host <new server> --user <user> build
    ```
 
-   Then set the name and send the files from the directory `cluster-restore`. The second command stops cloud-init from changing the name at a reboot:
+   Then set the name and send the files. `<path>` is the directory that contains `cluster-restore`. The second command stops cloud-init from changing the name at a reboot:
 
    ```bash
    ssh <user>@<new server> 'sudo hostnamectl set-hostname <server node>'
    ssh <user>@<new server> 'sudo sh -c "mkdir -p /etc/cloud/cloud.cfg.d; echo preserve_hostname: true > /etc/cloud/cloud.cfg.d/99-hostname.cfg"'
-   ssh <user>@<new server> 'sudo sh -c "umask 077; mkdir /root/restore; tar -C /root/restore -xf -"' < cluster.tar
+   ssh <user>@<new server> 'sudo sh -c "umask 077; mkdir /root/restore; tar -C /root/restore -xf -"' < <path>/cluster-restore/cluster.tar
    ```
 
 3. On the new server, open a root shell with `sudo -i`. In `/root/restore/etc/rancher/k3s/config.yaml`, replace every address of the old server (`node-ip`, `node-external-ip`, `tls-san`), and check `flannel-iface`. Then install K3s without a start and restore the snapshot. Only this restore needs the old token:
