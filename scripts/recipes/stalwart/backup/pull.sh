@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copies new backups from the mail node, deletes old copies and fails when the newest copy is too old.
+# Copies new backups from the mail node, deletes old copies and fails when the newest copy is too old or in the future.
 # The CronJob runs it on the backup node. Usage: pull.sh <rclone remote with colon> <copy directory>
 set -eu
 # shellcheck disable=SC1091
@@ -11,9 +11,19 @@ partial="${copies}/.partial"
 # encrypted: reads a manifest. The network between the nodes is not encrypted, so a backup without a key must not pass.
 encrypted() { tr -d ' \t\r\n' | grep -Eq '"key":\{[^{}]*"fingerprint":"[0-9a-fA-F]+"'; }
 
+# utc_name <time in seconds>: the name of a backup that started at this time.
+utc_name() { date -u -d "@$1" +backup-%Y%m%dT%H%M%SZ; }
+
+# later <name> <name>: the first one is later. An empty name is the earliest.
+later() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort | tail -n 1)" = "$1" ]; }
+
 # copy <name>: the folder gets its final name last, so a copy with a final name and a manifest is complete.
 # "set -e" has no effect in here, because the caller handles the failure.
 copy() {
+  ! later "$1" "${now_name}" || {
+    echo "$1: refused, the name is in the future. Check the clocks of both nodes."
+    return 1
+  }
   [ ! -f "${copies}/$1/manifest.json" ] || return 0
   # "mv" would move the new copy into this folder.
   [ ! -e "${copies}/$1" ] || {
@@ -59,6 +69,9 @@ flock 9
 
 failed=0
 names="$(rclone lsf --dirs-only "${remote}")"
+# After the listing, so that a backup that starts during it is not in the future.
+now="$(date +%s)"
+now_name="$(utc_name "${now}")"
 # Newest first: it matters most when time or space runs out.
 for backup in $(echo "${names}" | tr -d / | only_backups | sort -r); do
   copy "${backup}" || {
@@ -66,11 +79,17 @@ for backup in $(echo "${names}" | tr -d / | only_backups | sort -r); do
     failed=1
   }
 done
-prune "${copies}" 14 || failed=1
 
 newest="$(backups "${copies}" | complete "${copies}" | tail -n 1)"
-limit="backup-$(date -u -d "@$(($(date +%s) - 30 * 3600))" +%Y%m%dT%H%M%SZ)"
-if [ "$(printf '%s\n' "${limit}" "${newest}" | sort | tail -n 1)" != "${newest}" ]; then
+if later "${newest}" "${now_name}"; then
+  # It would take the place of a real copy, so this run deletes nothing.
+  echo "FAILED: the newest copy is in the future: ${newest}. Check the clocks of both nodes."
+  failed=1
+else
+  prune "${copies}" 14 || failed=1
+fi
+limit="$(utc_name "$((now - 30 * 3600))")"
+if later "${limit}" "${newest}"; then
   echo "FAILED: the newest copy is older than 30 hours: ${newest:-no copy}"
   failed=1
 fi

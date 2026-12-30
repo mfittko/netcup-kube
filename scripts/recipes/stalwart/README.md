@@ -19,7 +19,7 @@ Node:
 
 - The node has its own public IPv4 address, sends outbound traffic from that address and runs the Caddy edge proxy. Only then can one host name serve mail and HTTPS and match the reverse DNS entry.
 - The ports 25, 465 and 993 are free on the node.
-- The cluster has a second node that stores the [copies of the backup](#backup). It needs free disk space for 14 compressed copies of the database, and 20 GB more. It opens no port to the internet for this recipe.
+- The cluster has a second node that stores the [copies of the backup](#backup). It needs free disk space for 15 compressed copies of the database, and 20 GB more. The job keeps 14 copies, and it copies a new backup before it deletes the oldest copy. It opens no port to the internet for this recipe.
 
 Firewall:
 
@@ -260,7 +260,8 @@ The IP restriction of an app password works for IMAP and SMTP. For JMAP, CalDAV 
 - All mail is on the disk of one node. The [copies of the backup](#backup) are on a second node of the same cluster and the same provider. They protect against the loss of the mail node or its disk. They do not protect against the loss of both nodes or of the provider account, or against a cluster administrator who deletes both.
 - Nothing takes over when the mail node is lost. You [rebuild the server](#rebuild-after-the-loss-of-the-mail-node) from the newest copy by hand, and mail since that copy is lost.
 - A restore needs the encryption key. The server keeps its own copy of the key inside the backed-up data, so store the key outside the cluster.
-- Each copy has the size of the compressed database. The `local-path` storage class does not enforce a PVC size, so 14 copies must fit on the backup node, and the database with 3 backups on the mail node.
+- Each copy has the size of the compressed database. The `local-path` storage class does not enforce a PVC size, so 15 copies and 20 GB of free space must fit on the backup node, and the database with 3 backups on the mail node. The 15th copy is the new one, because the job copies before it deletes.
+- An attacker who controls the mail node cannot write to the copies, but can offer invented backups that are newer than the real ones. The job copies them, and they push out the real copies.
 - An alert reaches a person only if Alertmanager has a receiver.
 - With DNS records created by hand, Stalwart never rotates the DKIM keys.
 - Mail delivery stops while the node is down. Sending servers normally retry for some days.
@@ -278,6 +279,7 @@ The database contains all mail, calendars, contacts, settings and keys. Stalwart
 - The CronJob `stalwart-backup-copy` runs on the backup node at 04:30, 10:30, 16:30 and 22:30 UTC. It takes only complete, encrypted backups, compares every byte with the source, and gives a copy its final name only after that. The mail node has no write access to the copies.
 - The mail node keeps the newest 2 complete backups, and the backup node keeps the newest 14. When new backups stop, both nodes keep what they have.
 - The job refuses a copy that would leave less than 20 GB free on the backup node.
+- The job refuses a backup with a start time [in the future](#delete-a-backup-from-the-future).
 
 Until you complete the next section, no backup exists and the job fails.
 
@@ -329,6 +331,25 @@ If the cluster has the [kube-prometheus-stack](../kube-prometheus-stack/README.m
 
 Check the free disk space of both nodes from time to time. The mail node holds up to 3 backups next to the database.
 
+### Delete a backup from the future
+
+If the clock of a node is wrong, the name of a backup can be in the future. Such a backup would hide that new backups are missing, and it would take the place of a real copy. The job therefore does not copy it, and it fails until you delete the folder. If such a copy already exists on the backup node, the job also deletes no old copies. The mail node still counts the folder as one of its newest 2 backups, so delete it soon.
+
+1. Run `timedatectl` on both nodes, and correct the clock that is wrong. If only the clock of the backup node was wrong, delete nothing and continue with step 4.
+2. Delete the folder on the mail node. The log of the job contains its name:
+
+   ```bash
+   kubectl -n stalwart exec deployment/stalwart-backup -c prune -- rm -r '/backup/<name of the backup>'
+   ```
+
+3. If the backup node has a copy with this name, delete it there:
+
+   ```bash
+   sudo sh -c 'rm -r /var/lib/rancher/k3s/storage/*_stalwart_stalwart-backup-copy/<name of the backup>'
+   ```
+
+4. Start one backup and one copy job by hand, as in the steps 5 to 7 of [Set up the backup](#set-up-the-backup).
+
 ### Change the backup node
 
 The claim `stalwart-backup-copy` ties the copies to one node. To use another node, delete the CronJob, the claim and its volume. The files stay on the old node. Then rerun the install with the new node:
@@ -341,7 +362,18 @@ kubectl delete pv "${volume}"
 netcup-kube install stalwart --node node-1 --backup-node node-3 --host mail.example.com
 ```
 
-The next job copies the backups that are still on the mail node. When the new node has a copy and the restore test passes, delete the files on the old node. The [uninstall](#uninstall) prints the command for that.
+The next job copies the backups that are still on the mail node. When the new node has a copy and the restore test passes, delete the files on the old node. Run both commands on the old node, and check the list before you delete:
+
+```bash
+sudo sh -c 'ls -d /var/lib/rancher/k3s/storage/*_stalwart_stalwart-backup-copy'
+sudo sh -c 'rm -r /var/lib/rancher/k3s/storage/*_stalwart_stalwart-backup-copy'
+```
+
+The pattern matches the directory of every claim with this name that was ever on that node. If the backup node moved away and back, it also matches the directory of the current claim, which holds the live copies. In that case, delete the old directories by their full path. The name of the live directory starts with the volume name that this command prints:
+
+```bash
+kubectl -n stalwart get pvc stalwart-backup-copy -o jsonpath='{.spec.volumeName}{"\n"}'
+```
 
 ### Test a restore
 
@@ -457,7 +489,7 @@ After an error, the server stays stopped. A failed restore leaves the old databa
 
 Nothing starts the mail server on another node. You rebuild it by hand from the newest copy, and mail that arrived after this copy is lost.
 
-1. Save the copies off the backup node before you change anything there. The scripts `k3s-uninstall.sh` and `k3s-agent-uninstall.sh` delete `/var/lib/rancher/k3s` with all copies. Follow the steps 1 to 4 of the [restore test](#test-a-restore), and keep `restore` and `stalwart-copy.tar` until the new server works.
+1. Save the copies off the backup node before you change anything there. The scripts `k3s-uninstall.sh` and `k3s-agent-uninstall.sh` delete `/var/lib/rancher/k3s` with all copies. Follow the steps 1 to 4 of the [restore test](#test-a-restore), and keep `restore` and `stalwart-copy.tar` until the new server works. These steps save only the newest copy. The older copies on the node are lost too, unless you also pack and fetch their folders, each into its own archive.
 2. Prepare the cluster:
 
    - If the control plane still works, remove the lost node, [uninstall](#uninstall) the recipe, and delete the old claims `stalwart` and `stalwart-backup` with the command that the uninstall prints. They are tied to the lost node, and the install refuses them on another one. Keep the claim `stalwart-backup-copy` if the backup node stays the same:

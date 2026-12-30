@@ -308,6 +308,9 @@ rclone="$(source "${SCRIPT_DIR}/../recipes.conf" && echo "${IMAGE_RCLONE}")"
 [[ "${rclone}" =~ ^docker\.io/rclone/rclone:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]] || fail "the rclone image has no version and digest: ${rclone}"
 backup_nodes="$(sed -En -e 's/^kind: (Deployment|CronJob)$/\1/p' -e 's/^ *affinity: .*key: metadata\.name, operator: In, values: \["(.*)"\].*/\1/p' "${STATE}/backup" | tr '\n' ' ')"
 [[ "${backup_nodes}" == "Deployment node-a CronJob node-b " ]] || fail "wrong backup nodes: ${backup_nodes}"
+script_volumes="$(sed 's/^[ -]*//' "${STATE}/backup" | tr '\n' ' ' | grep -Eo 'kind: (Deployment|CronJob)|name: scripts configMap: name: [^ ]+' | tr '\n' ' ')"
+[[ "${script_volumes}" == "kind: Deployment name: scripts configMap: name: stalwart-backup kind: CronJob name: scripts configMap: name: stalwart-backup " ]] ||
+  fail "wrong scripts volumes: ${script_volumes}"
 backup_has 3 "image: \"${rclone}\""
 backup_has 3 'securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}'
 backup_has 2 "securityContext: {runAsNonRoot: true, runAsUser: 2000, runAsGroup: 2000, fsGroup: 2000, seccompProfile: {type: RuntimeDefault}}"
@@ -608,8 +611,26 @@ NOW=$((NOW + 21 * 3600 + 1)) pull 1 "the newest copy is older than 30 hours: ${n
 expect_folders "${COPIES}" "${new}" "${kept[@]}" "${between}" keep-me
 STUB_FAIL="lsf --dirs-only" pull 1 ""
 expect_folders "${COPIES}" "${new}" "${kept[@]}" "${between}" keep-me
+# A copy from the future fails the job and displaces no real copy, although a new copy arrives. Without it, the next run
+# deletes old copies again.
+future="$(name -1)"
+add "${COPIES}" "${future}" "${manifest}"
+add "${SOURCE}" "${running}" "${manifest}"
+pull 1 "the newest copy is in the future: ${future}"
+expect_folders "${COPIES}" "${future}" "${running}" "${new}" "${kept[@]}" "${between}" keep-me
+command rm -f -r "${COPIES:?}/${future}"
+pull 0 "OK: the newest copy is ${running}"
+expect_folders "${COPIES}" "${running}" "${new}" "${kept[@]:0:12}" "${between}" keep-me
 empty_backups
 pull 1 "no copy"
+
+# A backup from the future is not copied and fails the job. The others are copied. The current second is not the future.
+add "${SOURCE}" "${new}" "${manifest}"
+add "${SOURCE}" "$(name 0)" "${manifest}"
+NOW=$((NOW - 1)) pull 1 "$(name 0): refused, the name is in the future"
+expect_folders "${COPIES}" "${new}"
+if grep -q "src:$(name 0)" "${CALLS}"; then fail "the job read a backup from the future"; fi
+pull 0 "OK: the newest copy is $(name 0)"
 
 # Retention on the mail node: the newest 2 complete backups, and everything that is newer than the older one.
 # prune_source <0|1>: runs the script as the Deployment does.
