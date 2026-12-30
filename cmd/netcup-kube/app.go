@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -65,8 +66,10 @@ func init() {
 	pf.Var(&targetKubeconfig, "kubeconfig", "Kubeconfig file (one file, no path list)")
 	pf.Var(&targetContext, "context", "Kubeconfig context")
 	pf.Var(&appNamespace, "namespace", "Namespace of another copy (default: the namespace of the recipe)")
+	status := &cobra.Command{Use: "status <recipe>", Short: "Print the ready and the wanted number of replicas", Args: cobra.ExactArgs(1), RunE: appStatus}
+	status.Flags().VarP(&targetOutput, "output", "o", "Output format: text or json (default text)")
 	appCmd.AddCommand(
-		&cobra.Command{Use: "status <recipe>", Short: "Print the ready and the wanted number of replicas", Args: cobra.ExactArgs(1), RunE: appStatus},
+		status,
 		&cobra.Command{Use: "stop <recipe>", Short: "Save the number of replicas and scale to 0", Args: cobra.ExactArgs(1), RunE: appScale},
 		&cobra.Command{Use: "start <recipe>", Short: "Scale to the saved number of replicas, or to 1", Args: cobra.ExactArgs(1), RunE: appScale},
 		&cobra.Command{Use: "shell <recipe>", Short: "Open an interactive login shell", Args: cobra.ExactArgs(1), RunE: appShell},
@@ -81,6 +84,10 @@ type appConf struct {
 	Workloads []string // Deployments
 	Shell     struct{ Workload, Container string }
 	Secrets   map[string]struct{ Secret, Key string }
+	Version   string // optional: the key in recipes.conf that holds the pinned version
+
+	recipe string // the name that the documentation uses
+	pinned string // set by loadPinnedApps; empty without Version
 }
 
 func (c *appConf) complete() bool {
@@ -98,9 +105,9 @@ func loadAppConf(recipe string) (*appConf, error) {
 	if err != nil {
 		return nil, err
 	}
-	folder := recipe
-	if recipe == "g-way" {
-		folder = "llm-proxy" // As in install, the folder keeps the old name.
+	folder, name := recipe, recipe
+	if recipe == "g-way" || recipe == "llm-proxy" {
+		folder, name = "llm-proxy", "g-way" // As in install, the folder keeps the old name.
 	}
 	dir := filepath.Join(root, "scripts", "recipes", folder)
 	if _, err := os.Stat(filepath.Join(dir, "install.sh")); err != nil || filepath.Base(folder) != folder {
@@ -114,7 +121,7 @@ func loadAppConf(recipe string) (*appConf, error) {
 	if err != nil {
 		return nil, err
 	}
-	conf := &appConf{}
+	conf := &appConf{recipe: name}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(conf); err != nil {
@@ -126,39 +133,45 @@ func loadAppConf(recipe string) (*appConf, error) {
 	return conf, nil
 }
 
-// appRun is one app command that is bound to one target and one namespace.
+// appRun is one command that is bound to one target and one namespace.
 type appRun struct {
 	ctx       context.Context // ends on an interrupt signal
 	target    *target.Target
 	env       []string
-	namespace string
+	namespace string // empty for a command that reads all namespaces
 }
 
-// run binds the selected target, calls do and removes the private files of the target.
 func (c *appConf) run(do func(appRun) error) error {
+	return runBound(cmp.Or(appNamespace.value, c.Namespace), do)
+}
+
+// runBound binds the selected target, calls do and removes the private files of the target.
+func runBound(namespace string, do func(appRun) error) error {
 	ctx, stop := signal.NotifyContext(context.Background(), target.InterruptSignals()...)
 	defer stop()
 	// Without this, a write to a closed stdout or stderr ends the process before the cleanup.
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	resolver, err := newTargetResolver()
 	if err != nil {
-		return err
+		return refusal{error: err, code: "target-invalid", object: "target"}
 	}
 	t, env, cleanup, err := resolver.Bind(target.Selection{
 		EnvFile: targetEnvFile.value, Kubeconfig: targetKubeconfig.value, Context: targetContext.value}, os.Environ())
+	if closed := (target.TunnelClosedError{}); errors.As(err, &closed) {
+		return refusal{err, "tunnel-closed", "target", closed.Start, t}
+	}
 	if err != nil {
-		return err
+		return refusal{error: err, code: "target-invalid", object: "target", target: t}
 	}
 	defer cleanup()
-	namespace := c.Namespace
-	if appNamespace.value != "" {
-		namespace = appNamespace.value
-	}
 	return do(appRun{ctx, t, env, namespace})
 }
 
 func (a appRun) command(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "kubectl", append([]string{"-n", a.namespace}, args...)...)
+	if a.namespace != "" {
+		args = append([]string{"-n", a.namespace}, args...)
+	}
+	cmd := exec.CommandContext(ctx, "kubectl", args...)
 	cmd.Env, cmd.Stderr = a.env, os.Stderr
 	// kubectl exec restores the terminal on SIGTERM.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
@@ -179,10 +192,18 @@ func (a appRun) kubectl(args ...string) ([]byte, error) {
 
 type deployment struct {
 	Metadata struct {
+		Namespace, Name string
 		Annotations     map[string]string
 		ResourceVersion string
 	}
-	Spec   struct{ Replicas int }
+	Spec struct {
+		Replicas int
+		Template struct {
+			Spec struct {
+				Containers []struct{ Name, Image string }
+			}
+		}
+	}
 	Status struct{ ReadyReplicas int }
 }
 
@@ -202,21 +223,33 @@ func (a appRun) deployments(names []string) ([]deployment, error) {
 }
 
 func appStatus(cmd *cobra.Command, args []string) error {
-	conf, err := loadAppConf(args[0])
-	if err != nil {
-		return err
-	}
-	return conf.run(func(a appRun) error {
-		all, err := a.deployments(conf.Workloads)
+	return report(cmd, func(r *result) (string, error) {
+		conf, err := loadAppConf(args[0])
 		if err != nil {
-			return err
+			return "", refusal{error: err, code: "recipe-invalid", object: "recipe"}
 		}
-		out := cmd.OutOrStdout()
-		_, _ = fmt.Fprintf(out, "namespace: %s\n", printable(a.namespace))
-		for i, d := range all {
-			_, _ = fmt.Fprintf(out, "deployment %s: %d ready, %d wanted\n", conf.Workloads[i], d.Status.ReadyReplicas, d.Spec.Replicas)
-		}
-		return nil
+		var text strings.Builder
+		err = conf.run(func(a appRun) error {
+			r.Target = a.target
+			all, err := a.deployments(conf.Workloads)
+			if err != nil {
+				return err
+			}
+			var workloads []workloadState
+			_, _ = fmt.Fprintf(&text, "namespace: %s\n", printable(a.namespace))
+			for i, d := range all {
+				w := r.workload(a.namespace, conf.Workloads[i], d)
+				_, _ = fmt.Fprintf(&text, "deployment %s: %d ready, %d wanted\n", w.Name, w.Ready, w.Wanted)
+				workloads = append(workloads, w)
+			}
+			r.Data = struct {
+				Recipe    string          `json:"recipe"`
+				Namespace string          `json:"namespace"`
+				Workloads []workloadState `json:"workloads"`
+			}{conf.recipe, a.namespace, workloads}
+			return nil
+		})
+		return text.String(), err
 	})
 }
 

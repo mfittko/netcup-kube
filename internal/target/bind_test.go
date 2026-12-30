@@ -127,7 +127,7 @@ func TestRunRefusesBeforeStart(t *testing.T) {
 		{name: "missing env file", envSel: "none.env", want: "env file is not readable"},
 		{name: "closed tunnel", change: setB(func(c *cluster) { c.Server = "https://127.0.0.1:1" }), want: "netcup-kube ssh tunnel start --env-file"},
 		{name: "proxy credentials", change: setB(func(c *cluster) { c.ProxyURL = "http://u:SECRET@proxy.example" }), want: "proxy-url"},
-		{name: "ssh transport", envSel: "ssh.env", want: `ssh.env") and set KUBE_TRANSPORT=direct`},
+		{name: "ssh transport", envSel: "ssh.env", want: `ssh.env') and set KUBE_TRANSPORT=direct`},
 		{name: "unreadable preferences", want: "kuberc", change: func(e *env, _ *kc) {
 			e.r.Environ = append(e.r.Environ, "KUBERC=prefs", "FAKE_KUBERC_FAIL=1")
 		}},
@@ -146,6 +146,15 @@ func TestRunRefusesBeforeStart(t *testing.T) {
 				t.Fatal("recipe ran")
 			}
 		})
+	}
+}
+
+func TestShellQuoteKeepsOneWord(t *testing.T) {
+	for _, value := range []string{"", "plain", "two words", `it's`, "$(echo x) `echo y` $HOME", "a\nb", `\"*;&|`, "-n"} {
+		out, err := exec.Command("/bin/sh", "-c", "printf '<%s>' "+ShellQuote(value)).Output()
+		if err != nil || string(out) != "<"+value+">" {
+			t.Errorf("%q became %q (%v)", value, out, err)
+		}
 	}
 }
 
