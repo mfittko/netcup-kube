@@ -20,14 +20,15 @@ This document specifies the current CLI contract for `netcup-kube` to ensure com
 
 ## Overview
 
-The `netcup-kube` project provides six primary CLI entrypoints:
+The `netcup-kube` project provides seven primary CLI entrypoints:
 
 1. **`netcup-kube`** — Main orchestrator for k3s cluster bootstrapping and configuration
 2. **`netcup-kube install`** — Recipe dispatcher for installing optional components
 3. **`netcup-kube remote`** — Remote bootstrap and command execution
 4. **`netcup-kube target`** — Read-only inspection and verification of the selected cluster target
 5. **`netcup-kube app`** — Daily operation of an installed recipe
-6. **`netcup-kube ssh`** — SSH shell and tunnel manager for local kubectl access
+6. **`netcup-kube overview`** — Read-only state of the whole cluster
+7. **`netcup-kube ssh`** — SSH shell and tunnel manager for local kubectl access
 
 All scripts follow bash `set -euo pipefail` semantics: they exit on any error, undefined variable access, or pipeline failure.
 
@@ -57,11 +58,12 @@ netcup-kube <command> [options]
 - `remote` — Execute commands on remote hosts
 - `target` — Inspect or verify the selected cluster target (read-only)
 - `app` — Stop, start, inspect or enter an installed recipe, or copy one of its passwords
+- `overview` — Show the state of the cluster and the next command for each problem (read-only)
 - `help`, `-h`, `--help` — Show usage information
 
 **Requirements:**
 - Commands that modify the cluster (`bootstrap`, `join`, `dns`, `pair`) must run as root (via `sudo` or as root user)
-- Commands that interact with the cluster (`install`, `app`) require `kubectl` on `PATH`, an existing kubeconfig and a reachable API server
+- Commands that interact with the cluster (`install`, `app`, `overview`) require `kubectl` on `PATH`, an existing kubeconfig and a reachable API server
 - Requires Debian-based system (tested on Debian 13)
 
 ---
@@ -316,7 +318,7 @@ netcup-kube target inspect [selection flags] [-o|--output text|json] [--check]
 netcup-kube target verify  [selection flags] --fingerprint sha256:<64 lowercase hex>
 ```
 
-**Selection flags** (`--flag value` and `--flag=value`; `--kubeconfig` and `--context` are accepted only by the `target` and `app` commands):
+**Selection flags** (`--flag value` and `--flag=value`; `--kubeconfig` and `--context` are accepted only by the `target`, `app` and `overview` commands):
 - `--env-file <file>` — The sole deployment configuration. Every command accepts the root `--env-file` flag; on `target` it applies the stricter selection rules below (one value only, no flag-like value). It must exist and be readable. It must set `KUBECONFIG` (relative to the file's directory), or the caller passes `--kubeconfig`. There is no fallback to `/etc/rancher/k3s/k3s.yaml` or `config/k3s.yaml`.
 - `--kubeconfig <file>` — One kubeconfig file. Relative paths resolve from the invocation directory.
 - `--context <name>` — Context in that file.
@@ -354,7 +356,7 @@ netcup-kube target verify  [selection flags] --fingerprint sha256:<64 lowercase 
 
 **Usage:**
 ```bash
-netcup-kube app status <recipe> [flags]
+netcup-kube app status <recipe> [flags] [-o|--output text|json]
 netcup-kube app stop   <recipe> [flags] [--dry-run]
 netcup-kube app start  <recipe> [flags] [--dry-run]
 netcup-kube app shell  <recipe> [flags]
@@ -364,7 +366,7 @@ netcup-kube app secret <recipe> <name> [flags]
 **Flags:** `--env-file`, `--kubeconfig` and `--context` select the target with the rules of [`netcup-kube target`](#4-netcup-kube-target). `--namespace <name>` selects another copy of the recipe. `app` refuses `KUBE_TRANSPORT=ssh` and an unreachable tunnel, as `install` does. One command uses one target for all its `kubectl` calls. `status`, `shell` and `secret` ignore `--dry-run` and `DRY_RUN`.
 
 **Commands:**
-- `status` prints the namespace and, for each declared workload, the ready and the wanted number of replicas.
+- `status` prints the namespace and, for each declared workload, the ready and the wanted number of replicas. With `--output json`, it prints the [result of the reading commands](#result-of-the-reading-commands). `data` then holds `recipe`, `namespace` and `workloads` (each with `name`, `ready` and `wanted`).
 - `stop` saves the number of replicas of each declared workload in the annotation `netcup-kube/replicas` and scales the workload to 0, in one write per workload. It deletes nothing. A workload at 0 stays unchanged and keeps its saved number.
 - `start` scales each declared workload to the saved number, or to 1 without a saved number. A workload that runs stays unchanged.
 - `shell` opens an interactive login shell in the declared container: `bash`, or `sh` in an image without `bash`. It returns the exit code of the shell.
@@ -376,7 +378,7 @@ netcup-kube app secret <recipe> <name> [flags]
 - They read `DRY_RUN` and `CONFIRM` only from the process environment. The same settings in the env file have no effect.
 - If a workload changes between the read and the write, the write is refused. Run the same command again to finish.
 
-**Data file:** `scripts/recipes/<recipe>/app.conf` holds one JSON object. The CLI reads it as data and never executes it. An unknown recipe, a recipe without this file, and a file with an unknown or a missing field refuse before any cluster call. All fields are required:
+**Data file:** `scripts/recipes/<recipe>/app.conf` holds one JSON object. The CLI reads it as data and never executes it. An unknown recipe, a recipe without this file, and a file with an unknown or a missing field refuse before any cluster call. All fields except `version` are required:
 
 | Field | Content |
 |-------|---------|
@@ -384,6 +386,70 @@ netcup-kube app secret <recipe> <name> [flags]
 | `workloads` | Names of the Deployments that `status`, `stop` and `start` use |
 | `shell` | `workload` (one of `workloads`) and `container` for `shell` |
 | `secrets` | For each password name, the `secret` (name of the Secret) and the `key` |
+| `version` | Optional. The key in `scripts/recipes/recipes.conf` that holds the pinned version. `overview` compares it with the live version of the container in `shell`. |
+
+---
+
+### 6. `netcup-kube overview`
+
+**Purpose:** Show the state of the whole cluster in one call, with the next command for each problem. The command only reads.
+
+**Usage:**
+```bash
+netcup-kube overview [--env-file <file>] [--kubeconfig <file>] [--context <name>] [-o|--output text|json]
+```
+
+The selection flags follow the rules of [`netcup-kube target`](#4-netcup-kube-target). `overview` refuses `KUBE_TRANSPORT=ssh` and an unreachable tunnel, as `install` does. It makes four `kubectl get` calls for all namespaces: nodes, pods, Deployments and CronJobs. Each call has a limit of 30 seconds.
+
+**Fields of `data`:**
+
+| Field | Content of each entry |
+|-------|-----------------------|
+| `nodes` | `name`, `ready`, `memoryRequestedBytes`, `memoryAllocatableBytes` |
+| `recipes` | `recipe`, `namespace`, `workloads` (each with `name`, `ready` and `wanted`), `version`, `pinnedVersion` |
+| `podsNotReady` | `namespace`, `name`, `reason` |
+| `cronJobs` | `namespace`, `name`, `lastSchedule`, `lastSuccess` (both null when absent) |
+
+**Rules:**
+- `recipes` covers the recipes that have an `app.conf`. A recipe is installed in each namespace that has its first declared workload, so each copy has its own entry. `workloads` holds only the workloads that exist.
+- A pinned value with a `/` is compared with the complete image, and any other value with the image tag. `version` is the complete image when the image has no tag, and null when the workload or the container does not exist. Without `version` in `app.conf`, `version` and `pinnedVersion` are null.
+- The requested memory of a node is the sum over its pods that are not `Succeeded` or `Failed`. A pod counts with the requests of its containers and its restartable init containers, or with its largest init container if that is higher.
+- A pod is not ready when its phase is not `Succeeded` and its condition `Ready` is not `True`. `reason` is the reason of a container state, or the phase.
+
+#### Result of the reading commands
+
+`overview` and `app status` accept `--output text|json` (default `text`). The JSON result is one object:
+
+| Field | Content |
+|-------|---------|
+| `schemaVersion` | `1` |
+| `command` | `overview` or `app status` |
+| `target` | The object that `netcup-kube target inspect --output json` prints. Null when the command refuses before it resolves the target. |
+| `ok` | False when a finding has the severity `error` |
+| `findings` | A list of objects with `severity` (`error` or `warning`), `code`, `object`, `message` and `next` |
+| `data` | The fields of the command. Null after a refusal. |
+
+`object` is `<kind>/<name>` or `<kind>/<namespace>/<name>`, for example `pod/platform/web-1`. For a refusal, it is `recipe`, `target` or `cluster`. `next` is one command that reads more or fixes the problem. It is absent when there is no such command. It never deletes something. Each value in it is quoted for a shell, and a `kubectl` command names the kubeconfig and the context of the target.
+
+| Code | Severity | Condition |
+|------|----------|-----------|
+| `node-not-ready` | error | The condition `Ready` of a node is not `True`. |
+| `workload-missing` | error | Only `overview`: an installed recipe does not have one of its declared workloads. `app status` refuses with `read-failed`. |
+| `replicas-not-ready` | error | A workload has fewer ready than wanted replicas. A stopped workload wants 0 and gives no finding. |
+| `version-differs` | warning | The live version is not the pinned version. |
+| `pod-not-ready` | error, or warning for a pod of a Job | A pod is in `podsNotReady`. |
+| `cronjob-failed` | error | The last run started after the last success, or there is a last run and no success. No job is active. |
+| `target-invalid` | error | Refusal: the target could not be resolved or bound. |
+| `tunnel-closed` | error | Refusal: the API server on a loopback address does not answer. `next` starts the tunnel. |
+| `recipe-invalid` | error | Refusal: the recipe is unknown, or its `app.conf` is missing or malformed. For `overview`, also a `version` that `recipes.conf` does not set. |
+| `read-failed` | error | Refusal: a call to the cluster failed or gave no valid answer. |
+
+**Output and exit codes:**
+- The exit code is 0 when the state was read, also with findings. It is 1 after a refusal.
+- With `--output json`, a refusal prints the result with one finding. As text, it prints only a message to standard error. An error in the command line, such as an unknown flag, prints only a message to standard error in both formats.
+- Standard output holds only the result. Messages of `kubectl` go to standard error.
+- The output never holds the value of a Secret, an environment variable or a log line.
+- The text output of `overview` shows the same data and findings. A line that holds a non-printable character is printed as a quoted Go string literal. The text output of `app status` shows no findings.
 
 ---
 
