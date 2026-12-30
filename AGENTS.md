@@ -7,6 +7,7 @@ Core principles
 - Prefer idempotent operations and dry-run modes.
 - Validate assumptions with checks (e.g., command existence, OS version).
 - Keep user prompts minimal; support non-interactive execution.
+- To operate a cluster, follow the [netcup-kube skill](.claude/skills/netcup-kube/SKILL.md): it maps each task to a command and says which commands need an approval.
 
 Agents
 
