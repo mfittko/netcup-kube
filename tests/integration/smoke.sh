@@ -115,6 +115,9 @@ bash scripts/recipes/cloudroom/test.sh
 # stalwart manifests, secret handling, printed Caddy command, refusals and backup scripts (stub kubectl, rclone and netcup-kube).
 bash scripts/recipes/stalwart/test.sh
 
+# kube-prometheus-stack alert email: values, secret handling, refusals and the printed test command (stub kubectl and helm).
+bash scripts/recipes/kube-prometheus-stack/test.sh
+
 # cloudroom image pins: version selection, refusals and the pull request (stub gh, git, curl and docker).
 bash tests/integration/cloudroom-pins.sh
 bash tests/integration/dependency-pins.sh
