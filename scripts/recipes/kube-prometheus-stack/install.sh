@@ -279,6 +279,7 @@ echo
 if [[ "${MAIL}" == "true" ]]; then
   echo "Alert email: wait until Alertmanager is ready:"
   echo "  ${kubectl} rollout status -n ${NAMESPACE} statefulset/alertmanager-kube-prometheus-stack-alertmanager"
+  echo "After a change of existing mail settings, also wait about two minutes, because Alertmanager loads them without a restart."
   echo "Then check the delivery. This adds a critical test alert, which sends an email now and another one after it ends in about 5 minutes:"
   echo "  ${kubectl} exec -n ${NAMESPACE} alertmanager-kube-prometheus-stack-alertmanager-0 -c alertmanager -- amtool --alertmanager.url=http://localhost:9093 alert add alertname=NetcupKubeTest severity=critical"
 else

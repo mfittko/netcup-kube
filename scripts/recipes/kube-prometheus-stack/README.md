@@ -67,7 +67,7 @@ Alertmanager can send alerts through a mail server, for example the [Stalwart re
 
 3. Run the recipe. Before you update an existing installation, read [Update](#update).
 
-4. Check the delivery. The recipe prints a command that waits for Alertmanager and a command that adds a critical test alert. The first email arrives at once. The alert ends after 5 minutes, and a second email then reports it as resolved.
+4. Check the delivery. The recipe prints a command that waits for Alertmanager and a command that adds a critical test alert. After a change of existing mail settings, also wait about two minutes before the test, because Alertmanager loads them without a restart. The first email arrives at once. The alert ends after 5 minutes, and a second email then reports it as resolved.
 
 | Severity | Email |
 |---|---|
@@ -130,7 +130,7 @@ Prometheus and Grafana restart during the update, so the metrics have a gap. An 
    kubectl -n monitoring scale deployment kube-prometheus-stack-grafana --replicas=1
    ```
 
-8. Run the recipe with the same `--namespace` and `--host` as before. It updates the CRDs first and then the chart.
+8. Run the recipe with the same `--namespace` and `--host` as before. If you use alert email, also set the same `ALERT_SMTP_*` variables as before, because a run without them removes the email setup. The recipe updates the CRDs first and then the chart.
 
    ```bash
    netcup-kube install kube-prometheus-stack
