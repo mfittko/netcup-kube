@@ -18,12 +18,13 @@ import (
 )
 
 // stubTool stands in for kubectl and helm. It records the first two arguments, every target
-// setting it can see and the private kubeconfig, and answers the reads of the resolver and gha-runners.
+// setting it can see and the private kubeconfig, and answers the reads of the resolver, of gha-runners
+// and of the current context.
 const stubTool = `#!/bin/sh
 tool=${0##*/}
 case "$HANGUP$1" in 1config | 1kuberc) kill -HUP $PPID; sleep 0.2 ;; esac
 if [ "$1" = kuberc ]; then echo '{"apiVersion":"kubectl.config.k8s.io/v1beta1","kind":"Preference"}'; exit; fi
-if [ "$tool $1" = "kubectl config" ]; then
+if [ "$tool $1 $2" = "kubectl config view" ]; then
   while [ "$1" != --kubeconfig ]; do shift; done
   exec cat "$2"
 fi
@@ -31,6 +32,7 @@ for a in "$@"; do if [ "$a" = - ]; then cat > /dev/null; fi; done
 leaked=$(env | grep -E '^(HELM_KUBE|HELM_NAMESPACE|NETCUP_KUBE_CONTEXT|KUBE_TRANSPORT|MGMT_|TUNNEL_)' | tr '\n' ' ')
 printf '%s\t%s\t%s\t%s\t%s\n' "$tool" "$1 $2" "$KUBECONFIG" "$KUBERC$leaked" "$(cat "${KUBECONFIG%%:*}")" >> "$CALLS"
 if [ "$1 $2" = "get secrets" ]; then echo '{"items":[]}'; fi
+if [ "$1 $2" = "config current-context" ]; then echo ctx-b; fi
 `
 
 type installFixture struct {
@@ -554,7 +556,7 @@ func TestRecipesLeaveEdgeAlone(t *testing.T) {
 	}{
 		{"argo-cd", "--host cd.example.com", nil, []string{"cd.example.com"}, 0, "", nil},
 		{"kube-prometheus-stack", "--host grafana.example.com", nil, []string{"grafana.example.com"}, 0, health + strings.Repeat(imports, 3),
-			[]string{"Dashboard import complete!", "kubectl port-forward -n monitoring svc/kube-prometheus-stack-grafana 3000:80"}},
+			[]string{"Dashboard import complete!", " --context ctx-b port-forward -n monitoring svc/kube-prometheus-stack-grafana 3000:80"}},
 		{"kube-prometheus-stack", "--host grafana.example.com", []string{"FORWARD=fail"}, []string{"grafana.example.com"}, 0, "",
 			[]string{"kubectl port-forward ended: error: fixture has no Grafana pod", warning}},
 		{"kube-prometheus-stack", "--host grafana.example.com", []string{"FORWARD=silent"}, []string{"grafana.example.com"}, 0, "",
@@ -826,7 +828,7 @@ func TestKubePrometheusStackUpdate(t *testing.T) {
 		return "- app_version: v0.1.0\n  chart: kube-prometheus-stack-" + version + "\n  name: kube-prometheus-stack\n  namespace: monitoring\n  revision: \"2\"\n  status: " + status + "\n  updated: 2026-01-01 00:00:00 +0000 UTC"
 	}
 	const (
-		list   = "helm list -n monitoring --filter ^kube-prometheus-stack$ --deployed --failed --pending --uninstalling -o yaml\n"
+		list   = "kubectl config current-context\nhelm list -n monitoring --filter ^kube-prometheus-stack$ --deployed --failed --pending --uninstalling -o yaml\n"
 		secret = "kubectl get secret kube-prometheus-stack-grafana -n monitoring -o name --ignore-not-found\n"
 		crds   = "helm show crds prometheus-community/kube-prometheus-stack --version 96.13.1\n"
 		apply  = "kubectl apply --server-side --force-conflicts -f -\n"
