@@ -18,10 +18,10 @@ import (
 
 const preferenceAPIVersion = "kubectl.config.k8s.io/v1beta1"
 
-// interruptSignals are trapped while kubectl runs. kubectl runs in its own process group, so a
-// terminal hangup or quit never reaches it directly; the trap kills the group instead. A signal that
-// this process ignores is left out, because a trap would enable it again and break nohup.
-func interruptSignals() []os.Signal {
+// InterruptSignals are trapped while kubectl runs. The kubectl calls of this package run in their own
+// process group, so a terminal hangup or quit never reaches them directly; the trap kills the group
+// instead. A signal that this process ignores is left out, because a trap would enable it again and break nohup.
+func InterruptSignals() []os.Signal {
 	return slices.DeleteFunc([]os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT}, signal.Ignored)
 }
 
