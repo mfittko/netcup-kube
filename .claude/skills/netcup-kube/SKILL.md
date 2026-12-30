@@ -24,8 +24,8 @@ Find the task in the table and run its command. `netcup-kube --help` and `--help
 | Stop the tunnel | `netcup-kube ssh tunnel stop` | no |
 | Install the k3s server on this host | `netcup-kube bootstrap` | yes |
 | Join this host as a worker | `netcup-kube join` | yes |
-| Print the join command, which contains the join token | `netcup-kube pair` | no |
-| Also open port 6443 in the firewall for a source | `netcup-kube pair --allow-from <ip-or-cidr>` | yes |
+| Print the join command, which contains the join token | `netcup-kube pair` | do not run it; the operator runs it in their own terminal |
+| Also open port 6443 in the firewall for a source | `netcup-kube pair --allow-from <ip-or-cidr>` | yes, and do not run it; the operator runs it in their own terminal |
 | Show the host list of the first Caddy site | `netcup-kube dns --show` | no |
 | Change the Caddy configuration | `netcup-kube dns` | yes |
 | Prepare a new server | `netcup-kube remote provision` | yes |
@@ -50,7 +50,7 @@ The recipes call `netcup-kube recipe-internal` themselves. Do not run `netcup-ku
 - Reading commands need no approval. Every change of the cluster, a server, Caddy or DNS needs an approval of the operator before you run it. Name the target and the effect when you ask.
 - `CONFIRM=true` only answers the prompt of a command. It is no approval. Set it only after the operator approved that command.
 - Many changing commands, for example `bootstrap` and `install`, start without a prompt.
-- `--dry-run` is a preview for `app stop`, `app start` and `pair --allow-from`. For `install`, it is a preview only for the recipes `cloudroom`, `g-way`, `gha-runners` and `market-signals`. Other recipes can change the cluster with it.
+- `--dry-run` is a preview for `app stop` and `app start`. For `install`, it is a preview only for the recipes `cloudroom`, `g-way`, `gha-runners` and `market-signals`. Other recipes can change the cluster with it.
 - `bootstrap`, `join` and `dns` can still change something with `--dry-run`, for example dashboard objects, the dashboard password file, or files when `DRY_RUN_WRITE_FILES=true`. That call needs an approval as well.
 - `remote run` passes `--dry-run` to the server only after `--`. The other `remote` commands ignore it, except `remote install`.
 - Do not repeat a join token or a password in an answer, a file or a commit.
