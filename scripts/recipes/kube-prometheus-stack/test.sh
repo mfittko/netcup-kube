@@ -179,7 +179,7 @@ if [[ -n "${REAL_HELM}" ]]; then
   text_of() {
     awk -v n="$1" '/^    text: \|$/ {i++; on = 1; next} !/^      / {on = 0} on && i == n {print substr($0, 7)}' <<< "${config}"
   }
-  # The substitution cuts the last line break, and amtool prints one after the text.
+  # The substitution cuts the last line break of the template, so a real email has one more at its end.
   text="$(text_of 1)"
   [[ "${text}" == *"{{ range .Alerts }}"* && "${text}" == "$(text_of 2)" ]] || fail "not both receivers have the template: ${config}"
   # renders <case> <alerts>: compares the full text with stdin.

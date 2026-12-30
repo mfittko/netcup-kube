@@ -85,14 +85,14 @@ Each email is plain text. It has these lines for each alert, and a line without 
 - The summary and the description.
 - The start time in UTC. A resolved alert also has the end time.
 
-The recipe adds no link to Alertmanager, Prometheus or a runbook, because spam filters reject links to internal names. If a summary or a description contains a link, the email shows it.
+The recipe adds no link to Alertmanager, Prometheus or a runbook, because spam filters reject links to internal names. If a label, a summary or a description contains a link, the email shows it.
 
 If an email arrives in the spam folder, open its source in the mail program. Some mail servers add their spam result as a header, for example `X-Spamd-Result`, `X-Rspamd-Action` or `X-Spam-Status`. The names of the rules differ between spam filters. These are names of Rspamd:
 
 | Rule | Meaning |
 |---|---|
-| `URI_NO_TLD` | The email has a link to an internal name. This rule must not appear, unless a summary or a description contains such a link. |
-| `MIME_MA_MISSING_TEXT`, `MIME_HTML_ONLY` | The email has no plain text part. These rules must not appear. If they do, run the recipe again to update the format. |
+| `URI_NO_TLD` | The email has a link to an internal name. This rule must not appear, unless a label, a summary or a description contains such a link. |
+| `MIME_MA_MISSING_TEXT`, `MIME_HTML_ONLY` | The email has no plain text part. These rules must not appear. If they do, read [Update](#update) and run the recipe again with the same `ALERT_SMTP_*` variables. |
 | `MID_RHS_NOT_FQDN` | The Message-ID contains the name of the pod. This rule can stay, because its score is low. |
 
 Limits:
