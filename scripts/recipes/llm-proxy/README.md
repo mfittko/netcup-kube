@@ -279,7 +279,10 @@ Version 0.2.0 changes these answers:
 
 - A request body above 10 MB gets 413.
 - A request of an inactive project gets 403.
-- These endpoints are blocked by default and get 404: legacy completions, edits, fine-tuning, files, images, audio, threads, messages and runs.
+- Only the exact paths `/v1/chat/completions`, `/v1/embeddings`, `/v1/models` and `/v1/moderations` are allowed. Every other path is blocked by default and gets 404:
+  - Other endpoints: legacy completions, edits, fine-tuning, files, images, audio, threads, messages and runs.
+  - A path below an allowed path, for example `/v1/models/gpt-4o`. Version 0.1.4 allowed such a path.
+- A POST request with a body that is not a JSON object gets 400 with the code `invalid_request_body`. Version 0.1.4 sent such a body to the provider.
 - A POST request for a model outside this list gets 400 with the code `param_not_allowed`: `gpt-4o`, `gpt-4o-*`, `gpt-4.1`, `gpt-4.1-*`, `gpt-5`, `gpt-5-*`, `o4-mini`, `omni-moderation-*` and `text-embedding-3-small`. For example, `gpt-5.1` and `text-embedding-3-large` are not in the list. Version 0.1.4 accepted every model.
 - A DELETE request gets 405.
 - A streamed chat completion ends with one more chunk, which has empty `choices`.
