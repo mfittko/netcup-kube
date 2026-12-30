@@ -460,6 +460,10 @@ func TestAppConfMatchesRecipe(t *testing.T) {
 			contains(defaults, "\n"+namespace+"="+conf.Namespace+"\n")
 			contains(install, `NAMESPACE="${`+namespace+`}"`)
 			contains(files, "/"+conf.Shell.Workload+" -c "+conf.Shell.Container+" ")
+			if recipe == "cloudroom" {
+				// The example commands in the README and install.sh satisfy the check above, so read the manifest itself.
+				contains(readFile(t, filepath.Join(dir, "manifests.yaml")), "\n        - name: "+conf.Shell.Container+"\n          image: ")
+			}
 			if recipe == "llm-proxy" {
 				// The Deployments come from the external chart, which names them after the release.
 				contains(install, "\nRELEASE=\""+conf.Workloads[0]+"\"\n")

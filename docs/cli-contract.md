@@ -347,7 +347,7 @@ netcup-kube app shell  <recipe> [flags]
 netcup-kube app secret <recipe> <name> [flags]
 ```
 
-**Flags:** `--env-file`, `--kubeconfig` and `--context` select the target with the rules of [`netcup-kube target`](#4-netcup-kube-target). `--namespace <name>` selects another copy of the recipe. `app` refuses `KUBE_TRANSPORT=ssh` and an unreachable tunnel, as `install` does. One command uses one target for all its `kubectl` calls.
+**Flags:** `--env-file`, `--kubeconfig` and `--context` select the target with the rules of [`netcup-kube target`](#4-netcup-kube-target). `--namespace <name>` selects another copy of the recipe. `app` refuses `KUBE_TRANSPORT=ssh` and an unreachable tunnel, as `install` does. One command uses one target for all its `kubectl` calls. `status`, `shell` and `secret` ignore `--dry-run` and `DRY_RUN`.
 
 **Commands:**
 - `status` prints the namespace and, for each declared workload, the ready and the wanted number of replicas.
