@@ -16,7 +16,7 @@ The server node keeps the newest 2 archives. The backup node keeps the newest 28
 
 ## Prerequisites
 
-- A cluster with a K3s server node that writes snapshots, and a second node. `netcup-kube bootstrap` sets up a snapshot every 6 hours.
+- A cluster with a K3s server node that writes snapshots, and a second node. `netcup-kube bootstrap` sets up a snapshot every 6 hours. Compressed snapshots (`etcd-snapshot-compress`) are not supported.
 - The directories `/etc/rancher/k3s` and `/etc/caddy` on the server node. Without one of them, the pack job does not start.
 - More than 20 GB of free disk space on the backup node. The copy job refuses a copy that would leave less.
 - OpenSSL 3 or newer on the computer that runs the install.
@@ -93,6 +93,7 @@ The jobs do not check the end date of the certificate. The install does, so a re
 - Snapshots contain no volume data. Each app needs its own backup.
 - Both nodes are at the same provider and in the same account. The loss of the account takes the cluster and all copies.
 - Without the private key, no copy can be restored.
+- Symbolic links in `/etc/rancher/k3s` and `/etc/caddy` are stored as links. The content of a target outside these directories is not in the archive.
 - When new snapshots stop, the alert fires up to about 28 hours after the last one. The copy jobs succeed until the newest copy is 14 hours old, and the alert waits another 14 hours.
 - The snapshot schedule follows the system time of the server node. If that is not UTC, an archive holds a snapshot that is up to 6 hours old when the job runs, and the copy job fails earlier when a snapshot is missing.
 - An attacker who controls the server node has the plain data in any case. They can also offer invented archives, which push out the real copies.

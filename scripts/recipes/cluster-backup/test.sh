@@ -124,6 +124,7 @@ key_pair() {
 key_pair good rsa:2048
 key_pair ed25519 ed25519
 cat "${TMP}/good.pem" "${TMP}/good.key" > "${TMP}/both.pem"
+cat "${TMP}/good.pem" "${TMP}/good.pem" > "${TMP}/two.pem"
 echo text > "${TMP}/text.pem"
 openssl x509 -in "${TMP}/good.pem" -outform DER -out "${TMP}/good.der"
 # "openssl req" cannot create an expired certificate.
@@ -160,6 +161,7 @@ done
 for name in text.pem good.der; do
   refuse_early "has no certificate in the PEM format" -- "${args[@]}" --recipient-cert "${TMP}/${name}"
 done
+refuse_early "must have exactly one certificate" -- "${args[@]}" --recipient-cert "${TMP}/two.pem"
 for name in expired.pem ed25519.pem; do
   refuse_early "cannot be used" -- "${args[@]}" --recipient-cert "${TMP}/${name}"
 done
@@ -362,7 +364,7 @@ pack() {
   local rc=0
   # shellcheck disable=SC2016
   OUT="$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges -v "${VOLUME}:/data" "${@:5}" \
-    "${IMAGE_BUILDPACK_DEPS}" bash -c 'rc=0; bash /data/scripts/pack.sh /data/host "$2" "$1" || rc=$?; echo "FILES: $(cd "$1" && ls -d */* | tr "\n" " ")"; exit "${rc}"' \
+    "${IMAGE_BUILDPACK_DEPS}" bash -c 'rc=0; bash /data/scripts/pack.sh /data/host "$2" "$1" || rc=$?; echo "FILES: $(cd "$1" && ls -d */* 2> /dev/null | tr "\n" " ")"; exit "${rc}"' \
     bash "${3:-/data/backup}" "${4:-/data/scripts/recipient.pem}" 2>&1)" || rc=$?
   [[ "${rc}" == "$1" && "${OUT}" == *"$2"* ]] || fail "pack (rc=${rc}, want $1 '$2')"
 }

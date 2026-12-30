@@ -88,6 +88,9 @@ if [[ "${UNINSTALL}" != "true" ]]; then
   # Only this output goes into the cluster. The format is fixed, because openssl also reads key stores.
   certificate="$(openssl x509 -inform PEM -in "${RECIPIENT_CERT}")" ||
     die "The file ${RECIPIENT_CERT} has no certificate in the PEM format."
+  # openssl uses only the first certificate of a file, so the owner of another key could not open the archives.
+  [[ "$(grep -ac '^-----BEGIN CERTIFICATE-----' "${RECIPIENT_CERT}")" == 1 ]] ||
+    die "The file ${RECIPIENT_CERT} must have exactly one certificate."
   # The trial finds keys that cannot encrypt, for example Ed25519.
   { openssl verify -partial_chain -trusted "${RECIPIENT_CERT}" "${RECIPIENT_CERT}" &&
     openssl cms -encrypt -aes-256-gcm -outform DER "${RECIPIENT_CERT}" <<< test; } > /dev/null ||
