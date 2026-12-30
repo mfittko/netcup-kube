@@ -630,9 +630,12 @@ func TestRecipesLeaveEdgeAlone(t *testing.T) {
 	f.assertClean(t)
 }
 
-func TestLLMProxyHostLists(t *testing.T) {
+func TestLLMProxyHelmArguments(t *testing.T) {
 	f, _ := newEdgeFixture(t)
 	bin := filepath.Join(filepath.Dir(f.cwd), "bin")
+	// The last assignment wins, so an update of the real pin does not change this test.
+	conf := filepath.Join(f.cwd, "scripts", "recipes", "recipes.conf")
+	writeFile(t, conf, readFile(t, conf)+"\nCHART_VERSION_LLM_PROXY=1.2.3\n", 0644)
 	writeFile(t, filepath.Join(bin, "kubectl"), stubTool+secretStub, 0755)
 	writeFile(t, filepath.Join(bin, "helm"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$CALLS.helm\"\n", 0755)
 	recipe := filepath.Join(f.cwd, "scripts", "recipes", "llm-proxy")
@@ -684,7 +687,7 @@ func TestLLMProxyHostLists(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%v: %s", err, out)
 			}
-			if got, want := readFile(t, f.calls+".helm"), strings.Join(slices.Concat(base, tc.ingress), "\n")+"\n"; got != want {
+			if got, want := readFile(t, f.calls+".helm"), strings.Join(slices.Concat(base, []string{"--version", "1.2.3", "--set", "image.tag=1.2.3"}, tc.ingress), "\n")+"\n"; got != want {
 				t.Errorf("helm arguments:\n%s\nwant:\n%s", got, want)
 			}
 			commands := edgeCommands(out)
@@ -723,6 +726,72 @@ func TestLLMProxyHostLists(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+
+	chart := filepath.Join(f.bDir, "chart")
+	if err := os.MkdirAll(chart, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(chart, "Chart.yaml"), "name: llm-proxy\n", 0644)
+	oldVersion := []string{"LLM_PROXY_CHART_VERSION=0.1.4"}
+	for _, tc := range []struct {
+		name         string
+		env, args    []string
+		version, tag string // version is "" for a local chart
+	}{
+		{"pin", nil, nil, "1.2.3", "1.2.3"},
+		{"option", nil, []string{"--chart-version", "0.1.4"}, "0.1.4", "0.1.4"},
+		{"environment", oldVersion, nil, "0.1.4", "0.1.4"},
+		{"option before environment", oldVersion, []string{"--chart-version=0.1.5"}, "0.1.5", "0.1.5"},
+		{"image tag", nil, []string{"--image-tag", "dev"}, "1.2.3", "dev"},
+		{"option and image tag", nil, []string{"--image-tag=dev", "--chart-version", "0.1.4"}, "0.1.4", "dev"},
+		{"empty option", oldVersion, []string{"--chart-version="}, "1.2.3", "1.2.3"},
+		{"empty environment", []string{"LLM_PROXY_CHART_VERSION="}, nil, "1.2.3", "1.2.3"},
+		{"empty image tag", oldVersion, []string{"--image-tag="}, "0.1.4", "0.1.4"},
+		{"local chart", nil, []string{"--chart-dir", chart}, "", "1.2.3"},
+		{"local chart and option", nil, []string{"--chart-dir", chart, "--chart-version", "0.1.4"}, "", "0.1.4"},
+	} {
+		t.Run("version from "+tc.name, func(t *testing.T) {
+			out, err := run(t, tc.env, tc.args...)
+			if err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			want, logs := slices.Clone(base), []string{"Image tag: " + tc.tag + "\n"}
+			if tc.version == "" {
+				want[3] = chart
+			} else {
+				want, logs = append(want, "--version", tc.version), append(logs, "Chart version: "+tc.version+"\n")
+			}
+			want = append(want, "--set", "image.tag="+tc.tag)
+			if got := readFile(t, f.calls+".helm"); got != strings.Join(want, "\n")+"\n" {
+				t.Errorf("helm arguments:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
+			}
+			for _, log := range logs {
+				if !strings.Contains(out, log) {
+					t.Errorf("output lacks %q: %s", log, out)
+				}
+			}
+		})
+	}
+	for _, value := range []string{"^0.2.0", "~0.2", ">=0.1.0", "0.1.4 - 0.2.0", "0.2.x", "*", "0.2", "0.2.0.1", "v0.2.0", "0.2.0-rc.1", "latest", " ", "0.2.0 ", "0.2.0\n", "0.2.0,replicaCount=0"} {
+		for _, tc := range []struct {
+			name      string
+			env, args []string
+		}{
+			{"option", nil, []string{"--chart-version", value}},
+			{"environment, dry run", []string{"LLM_PROXY_CHART_VERSION=" + value, "DRY_RUN=true"}, nil},
+			{"option with a local chart", nil, []string{"--chart-dir", chart, "--chart-version=" + value}},
+		} {
+			t.Run(fmt.Sprintf("refuses version %q from %s", value, tc.name), func(t *testing.T) {
+				out, err := run(t, tc.env, tc.args...)
+				if err == nil || !strings.Contains(out, "--chart-version must be one version of the form X.Y.Z") {
+					t.Errorf("%v: %s", err, out)
+				}
+				if calls := readFile(t, f.calls) + readFile(t, f.calls+".helm"); calls != "" {
+					t.Errorf("the recipe called %q", calls)
+				}
+			})
 		}
 	}
 }
