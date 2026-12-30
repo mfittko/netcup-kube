@@ -1,11 +1,13 @@
 #!/bin/sh
-# Copies new backups from the mail node, deletes old copies and fails when the newest copy is too old or in the future.
-# The CronJob runs it on the backup node. Usage: pull.sh <rclone remote with colon> <copy directory>
+# Copies new backups from the source node, deletes old copies and fails when the newest copy is too old or in the future.
+# A CronJob runs it on the backup node.
+# Usage: pull.sh <rclone remote with colon> <copy directory> [<maximum age of the newest copy in hours, default 30>]
 set -eu
 # shellcheck disable=SC1091
 . "$(dirname "$0")/lib.sh"
 remote="$1"
 copies="$2"
+max_hours="${3:-30}"
 partial="${copies}/.partial"
 
 # encrypted: reads a manifest. The network between the nodes is not encrypted, so a backup without a key must not pass.
@@ -49,7 +51,7 @@ copy() {
 
   rclone copy "${remote}$1" "${partial}" || return 1
   rclone check --download "${remote}$1" "${partial}" || return 1
-  # The mail node can delete the backup during the copy. Both sides can then agree on a folder without a manifest.
+  # The source node can delete the backup during the copy. Both sides can then agree on a folder without a manifest.
   encrypted < "${partial}/manifest.json" || {
     echo "$1: the manifest is missing after the copy"
     return 1
@@ -85,9 +87,9 @@ if later "${newest}" "${now_name}"; then
 else
   prune "${copies}" 14 || failed=1
 fi
-limit="$(utc_name "$((now - 30 * 3600))")"
+limit="$(utc_name "$((now - max_hours * 3600))")"
 if later "${limit}" "${newest}"; then
-  echo "FAILED: the newest copy is older than 30 hours: ${newest:-no copy}"
+  echo "FAILED: the newest copy is older than ${max_hours} hours: ${newest:-no copy}"
   failed=1
 fi
 [ "${failed}" -eq 0 ] || exit 1
