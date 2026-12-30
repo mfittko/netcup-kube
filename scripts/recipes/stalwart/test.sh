@@ -679,6 +679,9 @@ for call in "+%s" "-u -d @"; do
 done
 prune_source 0
 expect_folders "${SOURCE}" "${futures[@]}" "$(name 0)" "${new}"
+# When the time of the future names has passed, they count again as the newest 2.
+NOW=$((NOW + 26 * 3600)) prune_source 0
+expect_folders "${SOURCE}" "${futures[@]}"
 
 [[ ! -s "${EDGE}" ]] || fail "the recipe ran netcup-kube: $(cat "${EDGE}")"
 [[ ! -s "${ESCAPES}" ]] || fail "a call that can leave the machine: $(cat "${ESCAPES}")"

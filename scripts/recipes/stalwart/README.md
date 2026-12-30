@@ -269,7 +269,7 @@ The IP restriction of an app password works for IMAP and SMTP. For JMAP, CalDAV 
 - The administration interface is reachable from the internet. Use a strong password and two-factor authentication for the permanent administrator.
 - All web clients share the proxy address in the view of Stalwart. A sign-in ban or a scan ban of this address blocks all of them, so the guide [exempts it](#exempt-the-proxy-address). Neither ban then protects the web interface.
 - Other pods in the cluster can reach the plain HTTP port 8080.
-- The memory request is 512Mi and the limit is 3Gi. A local test with one account held about 520 MiB at the end and 800 MiB at the peak. Stalwart sizes its budget for messages in transit from the container limit, so a lower limit can refuse large messages. The live test confirms the values.
+- The memory request is 512Mi and the limit is 3Gi. A local test with one account held about 520 MiB at the end and 800 MiB at the peak. Stalwart sizes its budget for messages in transit from the container limit, so a lower limit can refuse large messages. The live test must still confirm the values. The server can use more than its request, so Kubernetes can evict it early when the node runs out of memory.
 
 ## Backup
 
@@ -333,9 +333,9 @@ Check the free disk space of both nodes from time to time. The mail node holds u
 
 ### Delete a backup from the future
 
-If the clock of a node is wrong, the name of a backup can be in the future. Such a backup would hide that new backups are missing. The job therefore does not copy it, and it fails until you delete the folder. If such a copy already exists on the backup node, the job also deletes no old copies. The mail node neither counts nor deletes the folder, so it uses disk space until you delete it.
+If the clock of a node is wrong, the name of a backup can be in the future. Such a backup would hide that new backups are missing. The job therefore does not copy it, and it fails until you delete the folder. If such a copy already exists on the backup node, the job also deletes no old copies. While the name is in the future, the mail node neither counts nor deletes the folder. After that time, the folder counts as a normal backup and can push out a real one, so delete it soon.
 
-1. Run `timedatectl` on both nodes, and correct the clock that is wrong. If only the clock of the backup node was wrong, delete nothing and continue with step 4.
+1. Run `timedatectl` on both nodes, and correct the clock that is wrong. If only the clock of the backup node was wrong, delete nothing and continue with step 4. If the clock of the mail node was behind, start a new backup by hand after the correction, because the mail node can delete a backup that got an old name.
 2. Delete the folder on the mail node. The log of the job contains its name:
 
    ```bash
