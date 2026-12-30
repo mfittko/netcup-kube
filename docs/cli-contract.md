@@ -440,7 +440,7 @@ The selection flags follow the rules of [`netcup-kube target`](#4-netcup-kube-ta
 | `pod-not-ready` | error, or warning for a pod of a Job | A pod is in `podsNotReady`. |
 | `cronjob-failed` | error | The last run started after the last success, or there is a last run and no success. No job is active. |
 | `target-invalid` | error | Refusal: the target could not be resolved or bound. |
-| `tunnel-closed` | error | Refusal: the API server on a loopback address does not answer. `next` starts the tunnel. |
+| `tunnel-closed` | error | Refusal: the API server on a loopback address does not answer. `next` starts the tunnel. It is absent when no env file selected the target. |
 | `recipe-invalid` | error | Refusal: the recipe is unknown, or its `app.conf` is missing or malformed. For `overview`, also a `version` that `recipes.conf` does not set. |
 | `read-failed` | error | Refusal: a call to the cluster failed or gave no valid answer. |
 

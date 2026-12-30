@@ -76,6 +76,7 @@ Commands
   - Safety: this overwrites `/etc/caddy/Caddyfile` and restarts Caddy (requires TTY confirmation or `CONFIRM=true`)
   - Add hosts to an HTTP-01 setup: `sudo ./bin/netcup-kube dns --type edge-http --add-domains "new.example.com"`. This changes only the host list of the first site and reloads Caddy (same confirmation).
 - `app`: stop, start, inspect and enter an installed recipe, or copy one of its passwords. See [docs/cli-contract.md](docs/cli-contract.md#5-netcup-kube-app).
+- `overview`: show the state of the whole cluster and the next command for each problem. See [docs/cli-contract.md](docs/cli-contract.md#6-netcup-kube-overview).
 
 Cluster target inspection
 - `netcup-kube target inspect [--env-file <file>] [--kubeconfig <file>] [--context <name>] [-o|--output text|json] [--check]` prints the cluster target that netcup-kube resolves and its `sha256:` fingerprint.

@@ -299,6 +299,7 @@ func TestReadingCommandsRefuse(t *testing.T) {
 		code, message string
 		target        bool
 		calls         int
+		noEnvFile     bool // select with --kubeconfig and --context
 	}{
 		{name: "malformed app.conf", args: overview, setup: probe("{"), code: "recipe-invalid", message: "malformed"},
 		{name: "unknown field", args: overview, setup: probe(strings.Replace(valid, "{", `{"extra":1,`, 1)), code: "recipe-invalid", message: "malformed"},
@@ -318,6 +319,7 @@ func TestReadingCommandsRefuse(t *testing.T) {
 			}},
 		{name: "closed tunnel", args: overview, setup: func(t *testing.T, f appFixture) { f.writeB(t, "https://127.0.0.1:1") }, code: "tunnel-closed", message: "is not reachable", target: true},
 		{name: "closed tunnel", args: status, setup: func(t *testing.T, f appFixture) { f.writeB(t, "https://127.0.0.1:1") }, code: "tunnel-closed", message: "is not reachable", target: true},
+		{name: "closed tunnel without an env file", args: overview, setup: func(t *testing.T, f appFixture) { f.writeB(t, "https://127.0.0.1:1") }, code: "tunnel-closed", message: "netcup-kube ssh tunnel start --env-file <deployment.env>", target: true, noEnvFile: true},
 		{name: "nodes fail", args: overview, setup: remove("nodes"), code: "read-failed", message: "nodes could not be read", target: true, calls: 1},
 		{name: "pods fail", args: overview, setup: remove("pods"), code: "read-failed", message: "pods could not be read", target: true, calls: 2},
 		{name: "deployments fail", args: overview, setup: remove("deployments"), code: "read-failed", message: "deployments could not be read", target: true, calls: 3},
@@ -334,7 +336,11 @@ func TestReadingCommandsRefuse(t *testing.T) {
 				tc.setup(t, f)
 			}
 			var stdout bytes.Buffer
-			args := append(append([]string{}, tc.args...), "--env-file", f.bEnv)
+			selection := []string{"--env-file", f.bEnv}
+			if tc.noEnvFile {
+				selection = []string{"--kubeconfig", f.bKubeconfig, "--context", "ctx-b"}
+			}
+			args := append(append([]string{}, tc.args...), selection...)
 			res, calls := f.runTo(t, &stdout, []string{tc.env}, append(args, "--output", "json")...)
 			res.stdout = stdout.String()
 			r, data := decodeResult(t, res)
@@ -345,11 +351,13 @@ func TestReadingCommandsRefuse(t *testing.T) {
 			next := ""
 			switch tc.code {
 			case "tunnel-closed":
-				next = "netcup-kube ssh tunnel start --env-file '" + f.bEnv + "'"
+				if !tc.noEnvFile {
+					next = "netcup-kube ssh tunnel start --env-file '" + f.bEnv + "'"
+				}
 			case "read-failed":
 				next = "kubectl --kubeconfig '" + f.bKubeconfig + "' --context 'ctx-b' get deployments -A"
 			}
-			if r.Findings[0].Next != next {
+			if r.Findings[0].Next != next || strings.Contains(res.stdout, `"next"`) != (next != "") {
 				t.Fatalf("next %q, want %q", r.Findings[0].Next, next)
 			}
 			// As text, a refusal is only a message on standard error.
