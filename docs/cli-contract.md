@@ -408,7 +408,7 @@ netcup-kube app secret <recipe> <name> [flags]
 - `events` holds the warning events of the declared Deployments, their ReplicaSets and the pods in `pods`. An event of a pod that no longer exists is left out. The age counts from the latest time in the event, and an event of 1 hour or more is left out. `count` is the number that Kubernetes reports, so it can include earlier occurrences.
 - The address check sends one HTTPS GET request without credentials to each distinct host of each Ingress in `checks`. It verifies the certificate, does not follow a redirect and ends after 10 seconds. The request comes from the machine that runs the command and uses its `HTTPS_PROXY` setting. A status below 500 passes, so a redirect or a 404 passes as well.
 - `check` skips an Ingress that does not exist, a rule without a host and a wildcard host. It gives no finding for them.
-- `status` is null when the host gave no valid answer or its certificate is not valid. `certificateNotAfter` is null when no certificate was received.
+- `status` is null when the host gave no valid answer or its certificate is not valid. `certificateNotAfter` is null when the host gave no valid answer, except when its certificate is not valid.
 - The output never holds the message of an event or of a container state, a response header or a response body, because they can hold private content of an app.
 
 ---
