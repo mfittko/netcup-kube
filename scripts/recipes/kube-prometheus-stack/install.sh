@@ -85,7 +85,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "${NAMESPACE}" ]] || die "Namespace is required"
-[[ "${PASSWORD}" != *[[:cntrl:]]* ]] || die "--password must not contain control characters."
+[[ "${UNINSTALL}" == "true" || "${PASSWORD}" != *[[:cntrl:]]* ]] || die "--password must not contain control characters."
 kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then

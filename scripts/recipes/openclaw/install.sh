@@ -290,6 +290,23 @@ done
 
 [[ -n "${NAMESPACE}" ]] || die "Namespace is required"
 [[ -n "${STORAGE}" ]] || die "Storage size is required"
+if [[ "${UNINSTALL}" != "true" ]]; then
+  [[ -n "${SECRET_NAME}" ]] || die "Secret name cannot be empty."
+  [[ -n "${OPENCLAW_CONFIG_FILE}" ]] || die "OpenClaw config file is required."
+  [[ -f "${OPENCLAW_CONFIG_FILE}" ]] || die "OpenClaw config file not found: ${OPENCLAW_CONFIG_FILE}"
+  [[ "${OPENCLAW_CONFIG_MODE}" == "merge" || "${OPENCLAW_CONFIG_MODE}" == "overwrite" ]] || die "Invalid config mode '${OPENCLAW_CONFIG_MODE}'. Expected: merge or overwrite."
+  [[ "${WORKSPACE_BOOTSTRAP_MODE}" == "overwrite" || "${WORKSPACE_BOOTSTRAP_MODE}" == "off" ]] || die "Invalid workspace bootstrap mode '${WORKSPACE_BOOTSTRAP_MODE}'. Expected: overwrite or off."
+  if [[ "${WORKSPACE_BOOTSTRAP_MODE}" != "off" ]]; then
+    [[ -n "${AGENT_WORKSPACE_DIR}" ]] || die "Agent workspace directory is required unless --workspace-bootstrap-mode=off"
+    [[ -d "${AGENT_WORKSPACE_DIR}" ]] || die "Agent workspace directory not found: ${AGENT_WORKSPACE_DIR}"
+  fi
+  [[ -n "${METORO_NAMESPACE}" ]] || die "Metoro namespace is required"
+  [[ -n "${METORO_TOKEN}" ]] || die "Metoro token is required. Set METORO_BEARER_TOKEN or pass --metoro-token."
+  [[ -n "${OTEL_SERVICE_NAME}" ]] || die "OTEL service name is required"
+  if [[ -n "${CA_SECRET_NAME}" ]] && [[ -z "${CA_SECRET_KEY}" ]]; then
+    die "CA secret key cannot be empty when --ca-secret is set"
+  fi
+fi
 kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
@@ -308,23 +325,7 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   exit 0
 fi
 
-[[ -n "${SECRET_NAME}" ]] || die "Secret name cannot be empty."
-[[ -n "${OPENCLAW_CONFIG_FILE}" ]] || die "OpenClaw config file is required."
-[[ -f "${OPENCLAW_CONFIG_FILE}" ]] || die "OpenClaw config file not found: ${OPENCLAW_CONFIG_FILE}"
 EFFECTIVE_OPENCLAW_CONFIG_FILE="${OPENCLAW_CONFIG_FILE}"
-[[ "${OPENCLAW_CONFIG_MODE}" == "merge" || "${OPENCLAW_CONFIG_MODE}" == "overwrite" ]] || die "Invalid config mode '${OPENCLAW_CONFIG_MODE}'. Expected: merge or overwrite."
-[[ "${WORKSPACE_BOOTSTRAP_MODE}" == "overwrite" || "${WORKSPACE_BOOTSTRAP_MODE}" == "off" ]] || die "Invalid workspace bootstrap mode '${WORKSPACE_BOOTSTRAP_MODE}'. Expected: overwrite or off."
-if [[ "${WORKSPACE_BOOTSTRAP_MODE}" != "off" ]]; then
-  [[ -n "${AGENT_WORKSPACE_DIR}" ]] || die "Agent workspace directory is required unless --workspace-bootstrap-mode=off"
-  [[ -d "${AGENT_WORKSPACE_DIR}" ]] || die "Agent workspace directory not found: ${AGENT_WORKSPACE_DIR}"
-fi
-[[ -n "${METORO_NAMESPACE}" ]] || die "Metoro namespace is required"
-[[ -n "${METORO_TOKEN}" ]] || die "Metoro token is required. Set METORO_BEARER_TOKEN or pass --metoro-token."
-[[ -n "${OTEL_SERVICE_NAME}" ]] || die "OTEL service name is required"
-if [[ -n "${CA_SECRET_NAME}" ]] && [[ -z "${CA_SECRET_KEY}" ]]; then
-  die "CA secret key cannot be empty when --ca-secret is set"
-fi
-
 if [[ -n "${HOST}" ]]; then
   if [[ "${OPENCLAW_CONFIG_FILE}" == "${SCRIPT_DIR}/openclaw.json" ]]; then
     command -v python3 > /dev/null 2>&1 || die "python3 is required to materialize host-aware OpenClaw config when --host is set"

@@ -86,6 +86,10 @@ done
 if [[ -n "${CLIENT_SERVICE}" && ! "${CLIENT_SERVICE}" =~ ^[A-Za-z0-9/][A-Za-z0-9/._:-]*$ ]]; then
   die "Invalid --client-service '${CLIENT_SERVICE}': must start with a letter, digit or slash; allowed characters are A-Z a-z 0-9 / . _ : -"
 fi
+if [[ "${UNINSTALL}" != "true" ]]; then
+  [[ -n "${METORO_TOKEN}" ]] || die "Metoro token is required. Set METORO_BEARER_TOKEN."
+  [[ "${METORO_TOKEN}" != *$'\n'* ]] || die "METORO_BEARER_TOKEN must not contain newlines."
+fi
 kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
@@ -101,8 +105,6 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   exit 0
 fi
 
-[[ -n "${METORO_TOKEN}" ]] || die "Metoro token is required. Set METORO_BEARER_TOKEN."
-[[ "${METORO_TOKEN}" != *$'\n'* ]] || die "METORO_BEARER_TOKEN must not contain newlines."
 METORO_TOKEN_YAML="${METORO_TOKEN//\'/\'\'}"
 
 log "Installing Metoro into namespace: ${NAMESPACE}"

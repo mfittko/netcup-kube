@@ -11,11 +11,12 @@ fail() {
   exit 1
 }
 
+# The search also finds ${kubectl} without a space before the next word, for example ${kubectl}get.
 # The excluded messages report the port-forward that import-dashboards.sh runs itself.
-plain="$(grep -nE '^[[:space:]]*([^#[:space:]].*)?kubectl[[:space:]]+[^>[:space:]]' \
+plain="$(grep -nE '^[[:space:]]*([^#[:space:]].*)?kubectl([[:space:]]+[^>[:space:]]|\}[^[:space:]"])' \
   scripts/recipes/*/install.sh scripts/recipes/kube-prometheus-stack/import-dashboards.sh |
   grep -vE 'die "kubectl port-forward (ended|reported)' || true)"
-[[ -z "${plain}" ]] || fail "printed commands without the cluster of the run (use recipe_kubectl_command):"$'\n'"${plain}"
+[[ -z "${plain}" ]] || fail "wrong printed commands (use recipe_kubectl_command and a space after it):"$'\n'"${plain}"
 
 export CALLS="${fixture}/calls" KUBECONFIG="${fixture}/kubeconfig" PATH="${fixture}:${PATH}"
 export NETCUP_KUBE_BIN="${fixture}/netcup-kube" DRY_RUN=false CONFIRM=true

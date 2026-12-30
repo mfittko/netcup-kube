@@ -48,7 +48,7 @@ for bad in 'a"b' $'a\nb' 'a b' '--uninstall' '-h' '--namespace'; do
     exit 1
   fi
 done
-# Safe values pass the guard. Without a kubectl and a token, the run stops before any cluster write.
+# Safe values pass the guard; without a token the run stops at the token check, before any call.
 for good in 'my-svc' 'svc.v1:8080'; do
   out="$(bash scripts/recipes/metoro/install.sh --client-service "$good" 2>&1 || true)"
   if [[ "$out" == *"Invalid --client-service"* ]]; then
