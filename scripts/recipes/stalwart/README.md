@@ -2,7 +2,16 @@
 
 Runs one [Stalwart](https://stalw.art) server for the mail, calendars and contacts of a small number of people. Clients use IMAP, SMTP, JMAP, CalDAV and CardDAV. The recipe installs the server. You configure domains, accounts, DNS, certificates, relay and backup inside Stalwart, and this guide describes the steps.
 
-The examples use the test subdomain `test.example.com` and the host `mail.test.example.com`. Start with such a subdomain, and do not change the mail records of a domain that still receives mail elsewhere.
+The examples use the host `mail.example.com` and the mail domain `test.example.com`. Start with such a test subdomain, and do not change the mail records of a domain that still receives mail elsewhere.
+
+Follow this order:
+
+1. Prepare the node, the firewall, the A record and the reverse DNS entry ([Prerequisites](#prerequisites)).
+2. [Install](#install) the recipe.
+3. Complete the [first sign-in](#first-sign-in). It includes the step that adds the host to Caddy.
+4. Create the [DNS records](#dns-records) of the mail domain.
+5. Request the [certificate](#certificates) for the mail ports.
+6. Set up the [backup](#backup) and, if you need it, a [relay](#relay). Then create the accounts and connect the [clients](#clients).
 
 ## Prerequisites
 
@@ -21,23 +30,24 @@ DNS:
 
 - An A record points the host name to the public IPv4 address of the node. Create no AAAA record, because the cluster uses only IPv4.
 - The reverse DNS entry of this address is the host name. Set it in the netcup control panel. Many receivers reject mail without it.
-- The mail domain is the direct parent of the host name, as in the example. The certificate covers only `test.example.com` and `*.test.example.com`.
+- The host name can be outside the mail domain, as in the example.
 
 Edge proxy:
 
-- Save the Caddyfile on the edge node before each install and each rerun, for example with `sudo cp -p /etc/caddy/Caddyfile /root/Caddyfile.before-stalwart`. The install overwrites the file and restarts Caddy. Settings that are not present in the environment of the edge node, such as the dashboard sign-in, can get lost. After the install, compare both files, restore the missing settings and check the other sites.
-- In wildcard mode, the automatic step reports an error. If the wildcard certificate covers the host name, ignore the error. Otherwise add a site for the host name to the Caddyfile yourself.
+- The recipe does not change Caddy. Each real install prints the command that adds the host, and you run it during the [first sign-in](#first-sign-in).
+- In wildcard mode, no step is needed if the wildcard certificate covers the host name. Otherwise add a site for the host name to the Caddyfile yourself.
+- Until Caddy serves the host name, HTTPS does not work, and Stalwart cannot get its certificate.
 
 ## Install
 
 ```bash
-netcup-kube install stalwart --node node-1 --host mail.test.example.com
+netcup-kube install stalwart --node node-1 --host mail.example.com
 ```
 
 | Option | Environment | Default | Effect |
 |---|---|---|---|
 | `--node <name>` | `STALWART_NODE` | none, required | Node for the pod and the mail ports. |
-| `--host <fqdn>` | `STALWART_HOST` | none, required | Host name for mail and HTTPS. The install adds it to the edge proxy. |
+| `--host <fqdn>` | `STALWART_HOST` | none, required | Host name for mail and HTTPS. The install prints the command that adds it to Caddy. |
 | `--storage <size>` | `STORAGE` | `20Gi` | Size of a new PVC. An existing PVC keeps its size. |
 | `--namespace <name>` | | `stalwart` | Namespace to install into. |
 
@@ -75,8 +85,8 @@ Stalwart accepts a web sign-in only at its public HTTPS address. [Recovery mode]
 
    If `/admin` returns `404 Not Found`, the server could not download its web interface. Check the outbound HTTPS access to GitHub.
 
-4. Under Management, Domains, create the domain `test.example.com`. Leave the DNS and the certificate management at `Manual` for now.
-5. Under Settings, Network, General, set the default hostname to `mail.test.example.com` and the default domain to the new domain.
+4. Under Management, Domains, Domains, create the domain `test.example.com`. Leave the DKIM management at `Automatic`, and the DNS and the certificate management at `Manual`.
+5. Under Settings, Network, General, set the default hostname to `mail.example.com` and the default domain to `test.example.com`.
 6. Under Management, Directory, Accounts, create the permanent administrator. Set the role to `Admin`, and add a long random password under Credentials. Use this account only for administration.
 7. Set up [console logging](#console-logging).
 8. [Exempt the proxy address](#exempt-the-proxy-address). Do this before the server is public, because one request of a scanner can block the web interface for everybody.
@@ -85,11 +95,12 @@ Stalwart accepts a web sign-in only at its public HTTPS address. [Recovery mode]
    ```bash
    kubectl -n stalwart set env statefulset/stalwart STALWART_RECOVERY_MODE=0
    kubectl -n stalwart rollout status statefulset/stalwart --timeout=300s
-   netcup-kube install stalwart --node node-1 --host mail.test.example.com
+   netcup-kube install stalwart --node node-1 --host mail.example.com
    ```
 
-10. Sign in at `https://mail.test.example.com/admin` with the full address of the permanent administrator. Turn on two-factor authentication at `https://mail.test.example.com/account`, under Credentials, Password.
-11. [Remove the recovery administrator](#remove-the-recovery-administrator).
+10. Add the host to Caddy with the command that the install printed. Skip this step if Caddy already serves the host name. The A record must resolve first, because Caddy then requests its own certificate for HTTPS.
+11. Sign in at `https://mail.example.com/admin` with the full address of the permanent administrator. Turn on two-factor authentication at `https://mail.example.com/account`, under Credentials, Password.
+12. [Remove the recovery administrator](#remove-the-recovery-administrator).
 
 ### Remove the recovery administrator
 
@@ -138,65 +149,71 @@ Keep the HTTP setting `clientIpSource` at `peer`. Traefik discards the header wi
 
 ## Mail domain
 
-### DNS and DKIM
+### DNS records
 
-Stalwart can write the [DNS records](https://stalw.art/docs/server/dns/automatic/) through the netcup API. The type `Netcup` works only for domains that netcup has moved to CloudDNS. Its API key differs from the credentials that Caddy uses for the wildcard certificate. The Stalwart documentation does not say how to create the key or which rights it needs. If the domain is not in CloudDNS, the DNS-01 certificate in this guide is not available with netcup DNS.
+You create the records by hand at your DNS provider. With the DNS management `Manual` and the DKIM management `Automatic`, Stalwart creates one Ed25519 key and one RSA key for a new domain, signs with them at once and [never rotates them](https://stalw.art/docs/mta/authentication/dkim/rotation/). The DKIM records therefore stay valid until you replace a key yourself.
 
-Stalwart stores the key, and the key can change DNS records. Treat the server and its backups accordingly.
+1. Create an account or an alias `postmaster` in the mail domain. It receives the DMARC and TLS reports.
+2. Under Management, Domains, Domains, open the menu of the domain and select View Zone File. It lists the [records](https://stalw.art/docs/server/dns/records/) that Stalwart expects.
+3. Create these records. Copy the DKIM records from the zone file. If the provider limits the length of a string, split the RSA record into several strings.
 
-1. Under Settings, Network, DNS, DNS Providers, create a provider of the type `Netcup` with the API key.
-2. Under Settings, Network, Services, remove `pop3` and `managesieve`, because the recipe does not open their ports. The records then do not announce them.
-3. Create an ACME provider as described in step 1 of [Certificates](#certificates).
-4. Open the domain. Set the DNS management to `Automatic`, select the provider, and set `origin` to the zone, for example `example.com`. Keep the DKIM management at `Automatic`. Do not save yet. The save publishes every type in `publishRecords`, and the default set contains all types of the next table.
-5. Select the record types in `publishRecords`, and then save the domain:
-
-   | Record types | Test subdomain | Domain that still receives mail elsewhere |
+   | Name | Type | Value |
    |---|---|---|
-   | `dkim` | yes | yes |
-   | `srv` | yes | no, while clients use the other server |
-   | `mx`, `spf`, `dmarc`, `tlsRpt` | yes | no |
-   | `mtaSts` | no | no |
-   | `autoConfig`, `autoConfigLegacy`, `autoDiscover` | no | no |
-   | `caa` | no | no |
+   | `test.example.com` | MX | `10 mail.example.com.` |
+   | `test.example.com` | TXT | `v=spf1 mx -all` |
+   | `mail.example.com` | TXT | `v=spf1 a -all` |
+   | `<selector>._domainkey.test.example.com`, one record for each key | TXT | from the zone file |
+   | `_dmarc.test.example.com` | TXT | `v=DMARC1; p=reject; rua=mailto:postmaster@test.example.com` |
+   | `_smtp._tls.test.example.com` | TXT | `v=TLSRPTv1; rua=mailto:postmaster@test.example.com` |
 
-6. Create an account or an alias `postmaster`. It receives the DMARC and TLS reports.
+   The zone file contains the SPF record of the host name only when the host is inside the mail domain. This record covers bounces and reports that the server sends with its host name.
 
-For the selected types, Stalwart replaces the existing `MX`, `SRV` and SPF records of the domain, and the TXT records for DMARC at `_dmarc` and for TLS-RPT at `_smtp._tls`. If you remove a type later, its records stay in the zone. `mtaSts` and the autoconfiguration types point further host names to the server, and the edge proxy serves only the one from `--host`. A `caa` record allows only the ACME account of Stalwart, so Caddy could not renew its certificate for the same host name.
+4. Optional: copy the SRV records `_imaps`, `_submissions`, `_jmap`, `_caldavs` and `_carddavs`, so that clients can find the server.
+5. Check the records with a public resolver. Send mail only after the DKIM records are visible:
 
-The records have these values:
+   ```bash
+   dig +short @1.1.1.1 MX test.example.com
+   dig +short @1.1.1.1 TXT test.example.com
+   dig +short @1.1.1.1 TXT mail.example.com
+   dig +short @1.1.1.1 TXT _dmarc.test.example.com
+   dig +short @1.1.1.1 TXT '<selector>._domainkey.test.example.com'
+   dig +short -x '<public IPv4 address>'
+   ```
 
-| Record | Value |
-|---|---|
-| MX | `mail.test.example.com` |
-| SPF | `v=spf1 mx -all` |
-| DKIM | One key each for Ed25519 and RSA. Stalwart rotates them with automatic DNS management. |
-| DMARC | `v=DMARC1; p=reject` with the report address `postmaster` |
+Leave out the other records of the zone file:
 
-When you move a domain to Stalwart later, add `mx`, `spf`, `dmarc` and `tlsRpt` together. SPF allows the hosts of the MX record, so SPF without MX makes your own mail fail.
+- `mta-sts`, `autoconfig`, `autodiscover` and `ua-auto-config` point further host names to the server, and Caddy serves only the one from `--host`.
+- `_pop3s` announces a port that the recipe does not open.
+- `TLSA` changes with every certificate renewal.
+- `CAA` allows only the ACME account of Stalwart. If the host name is inside the mail domain, Caddy could then not renew its certificate.
 
-Check the records with a public resolver. The menu of the domain shows the DKIM selectors under View Zone File:
+For a domain that still receives mail elsewhere, do not change MX, SPF, DMARC or MTA-STS. When you move the domain later, change MX, SPF and DMARC together. This SPF record allows the hosts of the MX record, so your own mail fails without the new MX record.
 
-```bash
-dig +short @1.1.1.1 MX test.example.com
-dig +short @1.1.1.1 TXT test.example.com
-dig +short @1.1.1.1 TXT _dmarc.test.example.com
-dig +short @1.1.1.1 TXT '<selector>._domainkey.test.example.com'
-dig +short -x '<public IPv4 address>'
-```
+#### Option: automatic DNS for a domain in CloudDNS
+
+Stalwart can [write the records itself](https://stalw.art/docs/server/dns/automatic/) and then also rotates the DKIM keys. Its DNS provider type `Netcup` works only for domains that netcup has moved to [CloudDNS](https://stalw.art/docs/server/dns/provider/). Stalwart stores an API key that can change DNS records. The Stalwart documentation does not say how to create this key or which rights it needs.
+
+Create the provider under Settings, Network, DNS, DNS Providers. In the domain, set the DNS management to `Automatic`, select the provider and set `origin` to the zone, for example `example.com`. Before you save, reduce `publishRecords` to `mx`, `spf`, `dkim`, `dmarc` and `tlsRpt`, or to `dkim` for a domain that still receives mail elsewhere. The save replaces existing records of these types. Create the SPF record of `mail.example.com` by hand. The ACME provider can then use the challenge type `Dns01`, with the same `subjectAlternativeNames` as below.
 
 ### Certificates
 
 Caddy obtains the certificate for HTTPS. Stalwart needs its own certificate for the ports 25, 465 and 993. Until it has one, it presents a self-signed certificate that clients reject.
 
-1. Under Settings, TLS, ACME Providers, create a provider with the challenge type `Dns01` and a contact address. The default directory is the production directory of Let's Encrypt. For repeated tests, use a second provider with the staging directory `https://acme-staging-v02.api.letsencrypt.org/directory`.
-2. Open the domain, set the certificate management to `Automatic` and select the provider. DNS-01 requires the automatic DNS management. The certificate covers the domain and its wildcard.
-3. Check the certificate:
+Stalwart gets the certificate with the [HTTP-01 challenge](https://stalw.art/docs/server/tls/acme/challenges/). Let's Encrypt requests a token from `http://mail.example.com` on port 80. Caddy redirects the request to HTTPS, and Let's Encrypt [follows the redirect](https://letsencrypt.org/docs/challenge-types/). Caddy, Traefik and the Ingress then forward it to Stalwart. The host must therefore be in Caddy before the first order, and it must stay there for the renewals.
+
+1. Under Settings, TLS, ACME Providers, create a provider with the challenge type `Http01` and a contact address. The default directory is the production directory of Let's Encrypt. You cannot change the directory later. For repeated tests, use a second provider with the staging directory `https://acme-staging-v02.api.letsencrypt.org/directory`.
+2. Open the domain `test.example.com`, set the certificate management to `Automatic` and select the provider. Add the full host name `mail.example.com` to `subjectAlternativeNames`, and add no other name. Then save the domain, which starts the order.
+
+   Do not leave [the list](https://stalw.art/docs/server/tls/acme/configuration/) empty. Stalwart then orders names such as `autoconfig.test.example.com` and `mta-sts.test.example.com`, and it includes the host name only when the host is inside the mail domain. If one name fails, the whole order fails.
+
+3. Check the certificate. The issuer is Let's Encrypt, and the only DNS name is the host name:
 
    ```bash
-   openssl s_client -connect mail.test.example.com:993 -servername mail.test.example.com < /dev/null
+   openssl s_client -connect mail.example.com:993 -servername mail.example.com < /dev/null 2> /dev/null |
+     openssl x509 -noout -text | grep -E 'Issuer:|Not After|DNS:'
    ```
 
-Failed orders are under Management, Tasks. If a DNS record appears too late, increase `propagationTimeout` of the DNS provider.
+Stalwart renews the certificate automatically. A failed order is under Management, Tasks with its reason, and Stalwart retries most failures at growing intervals. To order again at once, create a task of the type `AcmeRenewal` for the domain there.
 
 ### Relay
 
@@ -211,7 +228,7 @@ Before you add the relay, allow outbound TCP to its port, 465 or 587, in the net
    {"match": {"0": {"if": "is_local_domain(rcpt_domain)", "then": "'local'"}}, "else": "'smarthost'"}
    ```
 
-3. Remove `spf` from `publishRecords`. The existing SPF record stays in the zone. Replace it with one that contains the relay, for example `v=spf1 mx include:spf.relay.example.com -all`. Do not add a second record, because a domain can have only one SPF record.
+3. Replace the SPF record of the mail domain with one that contains the relay, for example `v=spf1 mx include:spf.relay.example.com -all`. Do not add a second record, because a domain can have only one SPF record. With automatic DNS, remove `spf` from `publishRecords` first.
 4. Run the action "ReloadSettings".
 
 ## Clients
@@ -220,16 +237,16 @@ Users sign in with their full address. Mail and calendar programs cannot send a 
 
 | Service | Setting |
 |---|---|
-| IMAP | `mail.test.example.com`, port 993, SSL/TLS |
-| SMTP | `mail.test.example.com`, port 465, SSL/TLS |
-| CalDAV and CardDAV | `https://mail.test.example.com` |
-| JMAP | `https://mail.test.example.com/.well-known/jmap` |
+| IMAP | `mail.example.com`, port 993, SSL/TLS |
+| SMTP | `mail.example.com`, port 465, SSL/TLS |
+| CalDAV and CardDAV | `https://mail.example.com` |
+| JMAP | `https://mail.example.com/.well-known/jmap` |
 
 ### App password for an agent
 
 Give an agent an app password of one account, never the administrator password. Mail content is untrusted input for an agent. A message can contain instructions that the agent must not follow.
 
-1. Sign in at `https://mail.test.example.com/account` with the account that the agent uses.
+1. Sign in at `https://mail.example.com/account` with the account that the agent uses.
 2. Under Credentials, App Passwords, create a password with a description and an expiry date.
 3. Limit the [permissions](https://stalw.art/docs/ref/permissions/) with the mode `Replace`. Every app password needs `authenticate`. Without `emailSend`, the agent cannot send mail.
 4. Copy the password. Stalwart shows it only once.
@@ -239,6 +256,7 @@ The IP restriction of an app password works for IMAP and SMTP. For JMAP, CalDAV 
 ## Limits
 
 - All mail is on the disk of one node. Without a backup outside the cluster, a disk failure loses it. The `local-path` storage class does not enforce the PVC size.
+- With DNS records created by hand, Stalwart never rotates the DKIM keys.
 - Mail delivery stops while the node is down. Sending servers normally retry for some days.
 - A cluster administrator can read all mailboxes.
 - The administration interface is reachable from the internet. Use a strong password and two-factor authentication for the permanent administrator.
@@ -345,7 +363,7 @@ RESTORE
 
 After an error, the server stays stopped. A failed restore leaves the old database in place, except when it stops during the last step, the exchange of the files. In that case, the next restore names the directory `.stalwart-previous`, which holds the old database. Fix the cause and run the block again. To start the server without a restore, scale it to 1.
 
-If the node is lost, remove it from the cluster, [uninstall](#uninstall) the recipe and delete the old PVC. Install the recipe on the new node, and change the A record and the reverse DNS entry. Then run the restore, and [remove the recovery administrator](#remove-the-recovery-administrator) of the new install.
+If the node is lost, remove it from the cluster, [uninstall](#uninstall) the recipe and delete the old PVC. Install the recipe on the new node, change the A record and the reverse DNS entry, and add the host to Caddy on that node. Then run the restore, and [remove the recovery administrator](#remove-the-recovery-administrator) of the new install.
 
 ## Upgrade
 
@@ -366,6 +384,6 @@ If the node is lost, remove it from the cluster, [uninstall](#uninstall) the rec
 netcup-kube install stalwart --uninstall
 ```
 
-Without a TTY, set `CONFIRM=true`. The PVC, the Secret and the namespace stay, and a new install uses them again. The command prints how to delete them. Do not pass `--host`, because the CLI would add the host name to the edge proxy again.
+Without a TTY, set `CONFIRM=true`. The PVC, the Secret and the namespace stay, and a new install uses them again. The command prints how to delete them.
 
-The host name stays in the Caddyfile, and the DNS records stay in the zone. Remove both yourself, and close the mail ports in the netcup firewall.
+The recipe does not change Caddy or the DNS zone. Remove the host name from the Caddyfile and the records from the zone yourself, and close the mail ports in the netcup firewall.

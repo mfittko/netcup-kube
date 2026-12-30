@@ -19,8 +19,8 @@ Usage:
 Options:
   --node <name>              Node for the pod (required). It needs its own public IPv4 address and the Caddy edge
                              proxy. The ports 25, 465 and 993 open on this node. The volume ties the pod to it.
-  --host <fqdn>              Host name for mail and HTTPS (required). The install adds it to the edge proxy, which
-                             overwrites the Caddyfile and restarts Caddy.
+  --host <fqdn>              Host name for mail and HTTPS (required). The install does not change Caddy. It prints the
+                             command that adds the host.
   --storage <size>           Size of a new PVC (default: 20Gi). An existing PVC keeps its size.
   --namespace <name>         Namespace to install into (default: stalwart).
   --uninstall                Remove the workload. The PVC, the Secret and the namespace stay.
@@ -42,16 +42,10 @@ NODE="${STALWART_NODE:-}"
 HOST="${STALWART_HOST:-}"
 UNINSTALL="false"
 
-# require_form <option> <value> <anchored pattern> <accepted form>: the values go into YAML and sed.
+# Replaces require_form of recipes/lib.sh: in some locales, [a-z] also matches uppercase letters.
 require_form() {
   local LC_ALL=C
   [[ "$2" =~ $3 ]] || die "$1 must be $4."
-}
-exit_if_dry_run() {
-  if [[ "${DRY_RUN:-false}" == "true" ]]; then
-    log "Dry run: nothing was changed."
-    exit 0
-  fi
 }
 
 while [[ $# -gt 0 ]]; do
@@ -100,7 +94,7 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   run recipe_kdelete ingress/stalwart service/stalwart configmap/stalwart -n "${NAMESPACE}"
   exit_if_dry_run
   log "Stalwart is uninstalled. The PVC and the Secret stay, and a new install uses them again."
-  echo "The edge proxy still lists the host name."
+  echo "This recipe does not change Caddy. If the Caddyfile lists the host name, remove it there."
   echo "Delete all mail, calendars, contacts and settings (this cannot be undone):"
   echo "  kubectl -n ${NAMESPACE} delete pvc/stalwart secret/stalwart-recovery"
   echo "Delete the namespace too, if nothing else uses it:"
@@ -111,12 +105,6 @@ fi
 require_form --storage "${STORAGE}" '^[1-9][0-9]*(Mi|Gi|Ti)$' "a whole number with Mi, Gi or Ti, for example 20Gi"
 require_form --node "${NODE}" '^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$' "a lowercase node name, for example node-1"
 require_form --host "${HOST}" '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$' "a lowercase host name with a domain, for example mail.example.com"
-
-# read_object <kubectl args...>: empty output means "not found". Any other failure stops the install.
-read_object() {
-  k "$@" --ignore-not-found ||
-    die "Could not read the cluster state. Nothing was changed. Restore the cluster access and rerun the install."
-}
 
 # All reads and refusals come before the first write.
 recovery_secret="$(read_object -n "${NAMESPACE}" get secret stalwart-recovery -o name)"
@@ -144,18 +132,7 @@ fi
 
 log "Installing Stalwart into namespace: ${NAMESPACE}"
 recipe_ensure_namespace "${NAMESPACE}"
-if [[ "${create_secret}" == "true" ]]; then
-  # The value travels on stdin. "kubectl apply" would copy it into an annotation.
-  run k create -f - << EOF
-apiVersion: v1
-kind: Secret
-metadata:
-  name: stalwart-recovery
-  namespace: "${NAMESPACE}"
-data:
-  STALWART_RECOVERY_ADMIN: $(printf 'admin:%s' "${password}" | base64 | tr -d '\n')
-EOF
-fi
+[[ "${create_secret}" == "false" ]] || write_secret create stalwart-recovery STALWART_RECOVERY_ADMIN "admin:${password}"
 
 manifests="$(
   sed \
@@ -190,5 +167,5 @@ The recovery administrator is active and has full access. Next steps:
 EOF
 fi
 
-# Last, because this step can fail while Stalwart runs. It ignores DRY_RUN.
+# Prints the Caddy command. It ignores DRY_RUN, so it must stay after exit_if_dry_run.
 recipe_maybe_add_edge_http_domain "${HOST}"

@@ -111,7 +111,7 @@ bash scripts/recipes/market-signals/test.sh
 # cloudroom manifests, secret handling, recovery and refusals (stub kubectl).
 bash scripts/recipes/cloudroom/test.sh
 
-# stalwart manifests, secret handling, edge proxy call and refusals (stub kubectl and netcup-kube).
+# stalwart manifests, secret handling, printed Caddy command and refusals (stub kubectl and netcup-kube).
 bash scripts/recipes/stalwart/test.sh
 
 # cloudroom image pins: version selection, refusals and the pull request (stub gh, git, curl and docker).

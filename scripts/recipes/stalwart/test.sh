@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Offline checks of the stalwart recipe with a stub kubectl that keeps the cluster state in files.
-# The --host helper calls main.sh or bin/netcup-kube next to scripts/, and both can change a real server. This test
-# therefore runs a temporary copy of scripts/ next to stubs of both. tests/integration/smoke.sh runs it in CI.
+# The recipe prints a command of bin/netcup-kube and must not run it, because it changes a real server. This test
+# therefore runs a temporary copy of scripts/ next to a stub that records calls. main.sh is a stub too, because the
+# real binary runs it. tests/integration/smoke.sh runs this test in CI.
 # Usage: scripts/recipes/stalwart/test.sh
 set -euo pipefail
 
@@ -98,7 +99,9 @@ chmod +x "${TMP}/bin/"* "${TMP}/repo/bin/netcup-kube" "${TMP}/repo/scripts/main.
 export PATH="${TMP}/bin:${PATH}" KUBECONFIG="${TMP}/kubeconfig"
 export STATE="${TMP}/state" CALLS="${TMP}/calls" WRITES="${TMP}/writes" EDGE="${TMP}/edge" ESCAPES="${TMP}/escapes"
 unset DRY_RUN CONFIRM STORAGE STALWART_NODE STALWART_HOST STUB_FAIL STUB_NAMESPACE STUB_SCHEDULED_NODE
+unset NETCUP_KUBE_BIN NETCUP_KUBE_CONFIG_SOURCE NETCUP_KUBE_ENV_FILE
 : > "${ESCAPES}"
+: > "${EDGE}"
 
 # is_tty also accepts an openable /dev/tty, so on a terminal the uninstall confirmation would wait for input. Run
 # install.sh in a new session, which has no controlling terminal: setsid on Linux, POSIX::setsid via perl elsewhere.
@@ -124,13 +127,12 @@ reset() {
 }
 # stored_credential: the base64 value in the Secret.
 stored_credential() { sed -n 's/^  STALWART_RECOVERY_ADMIN: //p' "${STATE}/secret-stalwart-recovery"; }
-# expect <0|1> <expected output substring or ""> -- <install.sh args...>; ${CALLS}, ${WRITES} and ${EDGE} hold this run.
+# expect <0|1> <expected output substring or ""> -- <install.sh args...>; ${CALLS} and ${WRITES} hold this run.
 expect() {
   local want_rc="$1" want_text="$2" rc=0 credential secret
   shift 3
   : > "${CALLS}"
   : > "${WRITES}"
-  : > "${EDGE}"
   OUT="$("${NOTTY[@]}" "${INSTALL}" "$@" < /dev/null 2>&1)" || rc=$?
   if [[ "${rc}" != "${want_rc}" || "${OUT}" != *"${want_text}"* ]]; then
     fail "(rc=${rc}, want ${want_rc} '${want_text}'): $*"
@@ -138,7 +140,7 @@ expect() {
   if [[ -s "${STATE}/secret-stalwart-recovery" ]]; then
     credential="$(stored_credential | base64 -d)"
     for secret in "$(stored_credential)" "${credential#admin:}"; do
-      if [[ "${OUT}$(cat "${CALLS}" "${EDGE}")" == *"${secret}"* ]]; then fail "the password is in the output or in an argument"; fi
+      if [[ "${OUT}$(cat "${CALLS}")" == *"${secret}"* ]]; then fail "the password is in the output or in an argument"; fi
     done
   fi
 }
@@ -146,7 +148,7 @@ expect() {
 refuse() {
   expect 1 "$@"
   if [[ -s "${WRITES}" ]]; then fail "wrote before the refusal: $(cat "${WRITES}")"; fi
-  if [[ -s "${EDGE}" ]]; then fail "called the edge proxy before the refusal"; fi
+  expect_edge ""
 }
 # refuse_early: like refuse, and without any kubectl call.
 refuse_early() {
@@ -156,13 +158,15 @@ refuse_early() {
 expect_writes() {
   if [[ "$(cat "${WRITES}")" != "$1" ]]; then fail "expected the writes '$1', got '$(cat "${WRITES}")'"; fi
 }
-# expect_edge <host or "">: the host that this run adds to the edge proxy.
+# expect_edge <host or "">: this run prints the Caddy command once with the host, or not at all.
 expect_edge() {
+  local commands
+  commands="$(grep -e '--add-domains' <<< "${OUT}" || true)"
   if [[ -z "$1" ]]; then
-    [[ ! -s "${EDGE}" ]] || fail "unexpected edge call: $(cat "${EDGE}")"
+    [[ -z "${commands}" ]] || fail "unexpected Caddy command: ${commands}"
   else
-    [[ "$(cat "${EDGE}")" == *"dns --type edge-http --add-domains $1" && "$(wc -l < "${EDGE}")" -eq 1 ]] ||
-      fail "the edge proxy does not get the host $1 once: $(cat "${EDGE}")"
+    [[ "${commands}" == *"/bin/netcup-kube "*"dns --type edge-http --add-domains $1" && "${commands}" != *$'\n'* ]] ||
+      fail "the output does not have the Caddy command with the host $1 once: ${commands}"
   fi
 }
 # manifest_has <text>: one or more complete lines, apart from the indentation of the first line.
@@ -195,6 +199,9 @@ done
 for value in localhost mail..example.com mail.example.com. https://mail.example.com 192.0.2.1 mail-.example.com mail.müller.example; do
   refuse_early "--host must be a lowercase host name" -- --node node-a --host "${value}"
 done
+# In this macOS locale, [a-z] matches uppercase letters. A machine without the locale uses C.
+LC_ALL=en_US.US-ASCII refuse_early "--node must be" -- --host mail.example.com --node nodeB
+LC_ALL=en_US.US-ASCII refuse_early "--host must be" -- --node node-a --host mail.eXample.com
 for value in 0Gi 20G 1.5Gi; do refuse_early "--storage must be" -- "${args[@]}" --storage "${value}"; done
 STALWART_NODE="a b" refuse_early "--node must be" -- --host mail.example.com
 STALWART_HOST="a b" refuse_early "--host must be" -- --node node-a
@@ -311,6 +318,7 @@ expect_edge ""
 [[ "${OUT}" == *"kubectl -n stalwart delete pvc/stalwart secret/stalwart-recovery"* ]] || fail "the output lacks the command that deletes the data"
 [[ "${OUT}" == *"kubectl delete namespace stalwart"* ]] || fail "the output lacks the command that deletes the namespace"
 
+[[ ! -s "${EDGE}" ]] || fail "the recipe ran netcup-kube: $(cat "${EDGE}")"
 [[ ! -s "${ESCAPES}" ]] || fail "a call that can leave the machine: $(cat "${ESCAPES}")"
 
 if ((fails > 0)); then

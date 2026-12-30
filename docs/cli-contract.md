@@ -181,13 +181,13 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 
 `stalwart` recipe options:
 - `--node <name>` — Node for the pod and the host ports 25, 465 and 993 (required; env alternative: `STALWART_NODE`). The install refuses an unknown node, and a node that differs from the node of the existing PVC.
-- `--host <fqdn>` — Host name for mail and HTTPS (required; env alternative: `STALWART_HOST`). The install adds it to the edge proxy.
+- `--host <fqdn>` — Host name for mail and HTTPS (required; env alternative: `STALWART_HOST`). The install does not change Caddy. It prints the command that adds the host.
 - `--storage <size>` — Size of a new PVC, a whole number with `Mi`, `Gi` or `Ti` (default: `20Gi`; env alternative: `STORAGE`). An existing PVC keeps its size.
 - `--namespace <name>` — Namespace to install into (default: `stalwart`).
 - `--uninstall` — Remove the workload. The PVC, the Secret and the namespace stay. Requires confirmation (`CONFIRM=true` without a TTY).
 - Flags take precedence over the environment. Values with an unaccepted form are refused before any cluster call.
 - The first install creates a recovery administrator password in the Secret `stalwart-recovery` and never prints it. A rerun with an existing PVC does not create the Secret again.
-- Dry-run performs the live reads and no writes, and does not change the edge proxy.
+- Dry-run performs the live reads and no writes, and does not print the Caddy command.
 - Prerequisites, first sign-in, mail setup, limits, backup and upgrade: [scripts/recipes/stalwart/README.md](../scripts/recipes/stalwart/README.md).
 
 **Common Options:**
