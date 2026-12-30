@@ -304,7 +304,10 @@ ${tailscale_ready}
 ${copy_writes}"
   expect_version "${version}"
 done
-out_has "https://market-signals.example.ts.net" "get secret market-signals -o jsonpath='{.data.MS_LOGIN}' | base64 -d"
+target="--kubeconfig ${TMP}/kubeconfig --context my\\ context"
+out_has "https://market-signals.example.ts.net" \
+  "  kubectl ${target} -n market-signals get secret market-signals -o jsonpath='{.data.MS_LOGIN}' | base64 -d" \
+  "  netcup-kube app secret market-signals login ${target} --namespace market-signals"
 file_has kustomization "- MS_ALLOWED_ORIGINS=market-signals.example.ts.net,127.0.0.1:3100" "- TZ=Europe/Berlin" \
   'namespace: "market-signals"' "options: {labels: {app.kubernetes.io/managed-by: netcup-kube}}" "${deadline_patch}"
 if grep -q 'matchFields\|__[A-Z]' "${STATE}/kustomization" "${STATE}/tailscale"; then fail "a node selection without --node, or an open placeholder"; fi
@@ -368,6 +371,12 @@ restart deployment/market-signals-tailscale
 wait deployment/market-signals-tailscale
 ${copy_writes}"
 file_has secret-market-signals-tailscale "  TS_AUTHKEY: $(b64 "${AUTHKEY2}")"
+
+# The app command accepts one kubeconfig file, so a path list prints only the kubectl command.
+list="${TMP}/first:${TMP}/kubeconfig"
+KUBECONFIG="${list}" STUB_KUBECONFIG="${list}" \
+  expect 0 "  KUBECONFIG=${list} kubectl --context my\\ context -n market-signals get secret market-signals " --
+[[ "${OUT}" != *"app secret"* ]] || fail "an app command for a path list"
 
 # Tailscale gives no address: the copy does not change.
 for failure in "|Turn on MagicDNS and HTTPS certificates" "serve status|Run the install again" \

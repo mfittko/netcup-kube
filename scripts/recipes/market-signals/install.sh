@@ -93,8 +93,8 @@ done
 wanted="${VERSION:-${MARKET_SIGNALS_VERSION}}"
 way_back='"Way back" in scripts/recipes/market-signals/README.md'
 
+kubectl="$(recipe_kubectl_command)"
 if [[ "${UNINSTALL}" == "true" ]]; then
-  kubectl="$(recipe_kubectl_command)"
   install_command="netcup-kube install market-signals --namespace ${NAMESPACE}"
   [[ -z "${NETCUP_KUBE_CONFIG_SOURCE:-}" ]] ||
     printf -v install_command '%s --env-file %q' "${install_command}" "${NETCUP_KUBE_CONFIG_SOURCE}"
@@ -151,7 +151,7 @@ fi
 node_edit='/__NODE__/d'
 if [[ -n "${NODE}" ]]; then
   node="$(read_object get node "${NODE}" -o name)"
-  [[ -n "${node}" ]] || die "Node ${NODE} does not exist. List the nodes with: kubectl get nodes"
+  [[ -n "${node}" ]] || die "Node ${NODE} does not exist. List the nodes with: ${kubectl} get nodes"
   [[ -z "${db_node}" || "${db_node}" == "${NODE}" ]] ||
     die "The PVC market-signals-db is on node ${db_node}. Moving the pod to ${NODE} requires a data migration. Use --node ${db_node}."
   node_edit="s|__NODE__|${NODE}|"
@@ -232,7 +232,7 @@ fi
 log "Waiting for Tailscale to be ready"
 run k -n "${NAMESPACE}" rollout status deployment/market-signals-tailscale --timeout=300s ||
   die "Tailscale is not ready. An existing copy keeps running. Read the log, then run the install again with a new auth key:
-  kubectl -n ${NAMESPACE} logs deployment/market-signals-tailscale"
+  ${kubectl} -n ${NAMESPACE} logs deployment/market-signals-tailscale"
 
 if [[ "${DRY_RUN:-false}" != "true" ]]; then
   serve="$(k -n "${NAMESPACE}" exec deployment/market-signals-tailscale -- \
@@ -257,17 +257,22 @@ When the new image never started, the database is unchanged: run the install wit
 When the new api started, follow ${way_back}."
   fi
   die "Market Signals ${wanted} is not ready. Read the events of the pod and the logs:
-  kubectl -n ${NAMESPACE} describe pod -l app=market-signals
-  kubectl -n ${NAMESPACE} logs deployment/market-signals -c api
-  kubectl -n ${NAMESPACE} logs deployment/market-signals -c backup
+  ${kubectl} -n ${NAMESPACE} describe pod -l app=market-signals
+  ${kubectl} -n ${NAMESPACE} logs deployment/market-signals -c api
+  ${kubectl} -n ${NAMESPACE} logs deployment/market-signals -c backup
 ${recovery}"
 fi
 
 exit_if_dry_run
 log "Market Signals is ready."
+app_command=""
+# The app command accepts one kubeconfig file. For a path list, ${kubectl} starts with KUBECONFIG=<list>.
+[[ "${kubectl}" == KUBECONFIG=* ]] || app_command="
+On macOS, this command copies the login to the clipboard instead:
+  netcup-kube app secret market-signals login${kubectl#kubectl} --namespace ${NAMESPACE}"
 cat << EOF
 
 Open https://${host} from a device in the tailnet.
 Read the login (<name>:<password>):
-  kubectl -n ${NAMESPACE} get secret market-signals -o jsonpath='{.data.MS_LOGIN}' | base64 -d
+  ${kubectl} -n ${NAMESPACE} get secret market-signals -o jsonpath='{.data.MS_LOGIN}' | base64 -d${app_command}
 EOF

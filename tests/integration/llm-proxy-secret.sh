@@ -26,6 +26,7 @@ cat > "${fixture}/kubectl" << 'STUB'
 # In the path list of `install`, the last file is the selected kubeconfig.
 printf '%s %s\n' "${KUBECONFIG##*:}" "$*" >> "${STUB_LOG}"
 case "$*" in
+  'config current-context') echo smoke ;;
   'get secret smoke-app --namespace smoke-ns --ignore-not-found=true -o json')
     # Return the static fake kubectl protocol response for this fixture.
     kubectl_response='{"apiVersion":"v1","kind":"Secret","metadata":{"name":"smoke-app","namespace":"smoke-ns","resourceVersion":"1"},"data":{"MANAGEMENT_TOKEN":"dA==","ENCRYPTION_KEY":"aw=="}}'

@@ -276,8 +276,10 @@ for m in runner kubernetes; do
   # This run without the option is also the rerun that leaves the policies and the label alone.
   sent --repo o/app --container-mode "${m}"
   if grep -Eq 'jsonpath| label |networkpolic' <<< "${LIVE_CALLS}" || [[ "${SENT}" == *NetworkPolicy* ]]; then fail "${m} mode without the option reads addresses or touches the policies"; fi
-  reads="$(head -n 3 <<< "${with_calls}")"
-  [[ "${reads}" == *" get nodes "*" get service kubernetes "*" get endpointslices "* ]] || fail "${m} mode does not read all addresses first"
+  # Both runs first read the context, for the printed commands.
+  LIVE_CALLS="${LIVE_CALLS#"${call} config current-context"$'\n'}"
+  reads="$(head -n 4 <<< "${with_calls}")"
+  [[ "${reads}" == "${call} config current-context"$'\n'*" get nodes "*" get service kubernetes "*" get endpointslices "* ]] || fail "${m} mode does not read all addresses first"
   [[ "${with_calls}" == "${reads}"$'\n'"${LIVE_CALLS%%"${created}"*}${created}${label_and_apply}${LIVE_CALLS#*"${created}"}" ]] || fail "${m} mode: the option changes other calls or the order"
   prepull="apiVersion: apps/v1"
   [[ "${with_sent}" == "${SENT%%"${prepull}"*}${policies}${prepull}${SENT#*"${prepull}"}" ]] || fail "${m} mode: the option sends wrong policies or changes other YAML"
@@ -289,7 +291,7 @@ STUB_NODES=$'node-a InternalIP=198.51.100.7\n' STUB_SERVICE='10.96.0.1|8443' STU
 refuse_block() {
   : > "${TMP}/live/calls"
   DRY_RUN=false CALLS="${TMP}/live/calls" KUBECONFIG="${TMP}/live/kubeconfig" expect 1 "$1" -- --repo o/app --block-private-egress
-  if grep -Evq ' get (nodes|service|endpointslices) ' "${TMP}/live/calls"; then fail "a call other than the address reads before refusing: $1"; fi
+  if grep -Evq ' (config current-context$|get (nodes|service|endpointslices) )' "${TMP}/live/calls"; then fail "a call other than the reads of the context and the addresses before refusing: $1"; fi
 }
 for read in "get nodes" "get service" "get endpointslices"; do
   STUB_FAIL="${read}" refuse_block "Could not read the cluster state. Nothing was changed."
@@ -334,7 +336,7 @@ cd "${OLDPWD}"
 # uninstall_refuses <KUBECONFIG> <expected command start>
 uninstall_refuses() {
   : > "${TMP}/live/calls"
-  DRY_RUN=false CONFIRM=false CALLS="${TMP}/live/calls" KUBECONFIG="$1" STUB_KUBECONFIG="$1" STUB_CONTEXT="" expect 1 "Could not read the current context of $1. Nothing was changed. Set one with: $2 config use-context <context>. Then rerun the uninstall." -- --repo o/app --uninstall
+  DRY_RUN=false CONFIRM=false CALLS="${TMP}/live/calls" KUBECONFIG="$1" STUB_KUBECONFIG="$1" STUB_CONTEXT="" expect 1 "Could not read the current context of $1. Nothing was changed. Set one with: $2 config use-context <context>. Then rerun the recipe." -- --repo o/app --uninstall
   [[ "$(cat "${TMP}/live/calls")" == "${call} config current-context" ]] || fail "a call other than the context read before refusing"
 }
 uninstall_refuses "${TMP}/a b/kubeconfig" "kubectl --kubeconfig ${TMP}/a\\ b/kubeconfig"

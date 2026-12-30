@@ -266,7 +266,9 @@ ${workload}
 ${alert}"
 expect_edge mail.example.com
 stored_credential | base64 -d | grep -Eqx 'admin:[0-9a-f]{64}' || fail "the credential is not admin and 64 hexadecimal characters"
-[[ "${OUT}" == *"kubectl -n stalwart delete secret/stalwart-recovery"* ]] || fail "the output lacks the command that removes the recovery administrator"
+kubectl="kubectl --kubeconfig ${TMP}/kubeconfig --context my\\ context"
+[[ "${OUT}" == *"  ${kubectl} -n stalwart delete secret/stalwart-recovery"$'\n'"     ${kubectl} -n stalwart rollout restart statefulset/stalwart"* ]] ||
+  fail "the output lacks the commands that remove the recovery administrator"
 
 # Workload.
 # shellcheck disable=SC1091
@@ -422,7 +424,6 @@ expect_writes "${server_deletions}
 delete --ignore-not-found=true prometheusrule/stalwart-backup -n stalwart
 ${backup_deletions}"
 expect_edge ""
-kubectl="kubectl --kubeconfig ${TMP}/kubeconfig --context my\\ context"
 for text in \
   "  ${kubectl} -n stalwart delete pvc/stalwart pvc/stalwart-backup secret/stalwart-recovery" \
   "volume=\"\$(${kubectl} -n stalwart get pvc stalwart-backup-copy -o jsonpath='{.spec.volumeName}')\"" \

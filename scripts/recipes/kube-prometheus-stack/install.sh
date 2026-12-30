@@ -85,6 +85,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "${NAMESPACE}" ]] || die "Namespace is required"
+[[ "${PASSWORD}" != *[[:cntrl:]]* ]] || die "--password must not contain control characters."
+kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
   recipe_confirm_or_die "Uninstall kube-prometheus-stack (Helm release 'kube-prometheus-stack') from namespace ${NAMESPACE}"
@@ -95,8 +97,6 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   log "Uninstall requested. Note: PVCs may remain depending on storage class/reclaim policy."
   exit 0
 fi
-
-[[ "${PASSWORD}" != *[[:cntrl:]]* ]] || die "--password must not contain control characters."
 
 log "Installing kube-prometheus-stack into namespace: ${NAMESPACE}"
 
@@ -187,22 +187,22 @@ echo "Grafana UI:"
 if [[ -n "${HOST}" ]]; then
   echo "  URL:      https://${HOST}/"
 else
-  echo "  Port-forward: kubectl port-forward -n ${NAMESPACE} svc/kube-prometheus-stack-grafana 3000:80"
+  echo "  Port-forward: ${kubectl} port-forward -n ${NAMESPACE} svc/kube-prometheus-stack-grafana 3000:80"
   echo "  Then open: http://localhost:3000"
 fi
 echo "  Username: admin"
 echo
 echo "To retrieve the Grafana admin password:"
-echo "  kubectl get secret -n ${NAMESPACE} kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' | base64 -d && echo"
+echo "  ${kubectl} get secret -n ${NAMESPACE} kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' | base64 -d && echo"
 echo
 echo "IMPORTANT: Store the password securely. Avoid displaying it in logs or screenshots."
 echo
 echo "Prometheus UI:"
-echo "  Port-forward: kubectl port-forward -n ${NAMESPACE} svc/kube-prometheus-stack-prometheus 9090:9090"
+echo "  Port-forward: ${kubectl} port-forward -n ${NAMESPACE} svc/kube-prometheus-stack-prometheus 9090:9090"
 echo "  Then open: http://localhost:9090"
 echo
 echo "Alertmanager UI:"
-echo "  Port-forward: kubectl port-forward -n ${NAMESPACE} svc/kube-prometheus-stack-alertmanager 9093:9093"
+echo "  Port-forward: ${kubectl} port-forward -n ${NAMESPACE} svc/kube-prometheus-stack-alertmanager 9093:9093"
 echo "  Then open: http://localhost:9093"
 echo
 echo "Pre-configured Grafana dashboards:"

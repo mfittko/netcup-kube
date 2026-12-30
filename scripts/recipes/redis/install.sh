@@ -78,6 +78,7 @@ done
 
 [[ -n "${NAMESPACE}" ]] || die "Namespace is required"
 [[ -n "${STORAGE}" ]] || die "Storage size is required"
+kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
   recipe_confirm_or_die "Uninstall Redis (Helm release 'redis') from namespace ${NAMESPACE}"
@@ -158,13 +159,13 @@ echo "  Host:     redis-master.${NAMESPACE}.svc.cluster.local"
 echo "  Port:     6379"
 echo
 echo "To get the password:"
-echo "  kubectl get secret --namespace ${NAMESPACE} redis -o jsonpath='{.data.redis-password}' | base64 -d"
+echo "  ${kubectl} get secret --namespace ${NAMESPACE} redis -o jsonpath='{.data.redis-password}' | base64 -d"
 echo
 echo "Connection string (for apps in cluster):"
 echo "  redis://:<password>@redis-master.${NAMESPACE}.svc.cluster.local:6379"
 echo
 echo "To connect from within the cluster:"
-echo "  redis-cli -h redis-master.${NAMESPACE}.svc.cluster.local -a \$(kubectl get secret --namespace ${NAMESPACE} redis -o jsonpath='{.data.redis-password}' | base64 -d)"
+echo "  redis-cli -h redis-master.${NAMESPACE}.svc.cluster.local -a \$(${kubectl} get secret --namespace ${NAMESPACE} redis -o jsonpath='{.data.redis-password}' | base64 -d)"
 echo
-echo "To connect from your laptop (via kubectl port-forward):"
-echo "  kubectl port-forward -n ${NAMESPACE} svc/redis-master 6379:6379"
+echo "To connect from your laptop (via a port-forward):"
+echo "  ${kubectl} port-forward -n ${NAMESPACE} svc/redis-master 6379:6379"

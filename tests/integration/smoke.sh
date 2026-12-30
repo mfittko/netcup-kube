@@ -35,6 +35,7 @@ echo "  ✓ netcup-kube ssh --help"
 echo "  ✓ netcup-kube install --help"
 bash tests/integration/llm-proxy-secret.sh
 bash tests/integration/recipe-kubeconfig.sh
+bash tests/integration/printed-kubectl.sh
 bash tests/integration/caddy-add-domains.sh
 
 # metoro --client-service is interpolated into OTTL/YAML; unsafe values must be refused
@@ -47,7 +48,7 @@ for bad in 'a"b' $'a\nb' 'a b' '--uninstall' '-h' '--namespace'; do
     exit 1
   fi
 done
-# Safe values pass the guard; without a token the run stops at the token check, before any call.
+# Safe values pass the guard. Without a kubectl and a token, the run stops before any cluster write.
 for good in 'my-svc' 'svc.v1:8080'; do
   out="$(bash scripts/recipes/metoro/install.sh --client-service "$good" 2>&1 || true)"
   if [[ "$out" == *"Invalid --client-service"* ]]; then

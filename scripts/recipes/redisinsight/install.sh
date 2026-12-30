@@ -167,6 +167,7 @@ done
 
 REDIS_HOST="redis-master.${NAMESPACE}.svc.cluster.local"
 REDIS_ALIAS="redis-${NAMESPACE}"
+kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
   # Don't create the namespace just to uninstall. If it doesn't exist, there's nothing to do.
@@ -190,6 +191,8 @@ if [[ "${UNINSTALL}" == "true" ]]; then
     recipe_kdelete pvc redisinsight-pvc -n "${NAMESPACE}"
   else
     log "Keeping PVC redisinsight-pvc (use --delete-pvc to remove it)."
+    echo "Delete the PVC with all RedisInsight data (this cannot be undone):"
+    echo "  ${kubectl} -n ${NAMESPACE} delete pvc/redisinsight-pvc"
   fi
   log "RedisInsight uninstall requested."
   exit 0
@@ -365,18 +368,18 @@ if [[ -n "${HOST}" ]]; then
     fi
     echo
     echo "Inspect the htpasswd hash stored in the secret:"
-    echo "  kubectl -n ${NAMESPACE} get secret redisinsight-basicauth -o jsonpath='{.data.users}' | base64 -d"
+    echo "  ${kubectl} -n ${NAMESPACE} get secret redisinsight-basicauth -o jsonpath='{.data.users}' | base64 -d"
     echo
     echo "Reset BasicAuth credentials:"
-    echo "  kubectl -n ${NAMESPACE} delete secret redisinsight-basicauth"
+    echo "  ${kubectl} -n ${NAMESPACE} delete secret redisinsight-basicauth"
     echo "  # then re-run installer (it will generate a new password unless you pass --auth-pass)"
   fi
 else
-  echo "  Port-forward: kubectl port-forward -n ${NAMESPACE} svc/redisinsight 8001:80"
+  echo "  Port-forward: ${kubectl} port-forward -n ${NAMESPACE} svc/redisinsight 8001:80"
   echo "  Then open: http://localhost:8001"
 fi
 echo
 echo "To connect to Redis instances in the cluster:"
 echo "  - Host: redis-master.${NAMESPACE}.svc.cluster.local (or your Redis service name)"
 echo "  - Port: 6379"
-echo "  - Auth: Get password from: kubectl get secret -n ${NAMESPACE} redis -o jsonpath='{.data.redis-password}' | base64 -d"
+echo "  - Auth: Get password from: ${kubectl} get secret -n ${NAMESPACE} redis -o jsonpath='{.data.redis-password}' | base64 -d"

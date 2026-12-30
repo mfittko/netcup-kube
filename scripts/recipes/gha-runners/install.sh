@@ -233,6 +233,7 @@ check_quantity --memory-limit "${MEMORY_LIMIT}"
 recipe_require_binary
 recipe_check_kubeconfig
 need_cmd helm
+kubectl="$(recipe_kubectl_command)"
 
 SECRET="gha-${NAME}-github"
 PREPULL="gha-${NAME}-prepull"
@@ -244,7 +245,6 @@ HOOK_CM="gha-${NAME}-hook"
 operation_args=(--repo "${REPO}" --name "${NAME}" --namespace "${RUNNER_NS}" --controller-namespace "${CONTROLLER_NS}")
 [[ "${DRY_RUN:-false}" != "true" ]] || operation_args+=(--dry-run)
 if [[ "${UNINSTALL}" == "true" ]]; then
-  kubectl="$(recipe_kubectl_command)"
   recipe_confirm_or_die "Uninstall runner scale set '${NAME}' (repo ${REPO}) from namespace ${RUNNER_NS}"
   "${NETCUP_KUBE_BIN}" recipe-internal gha-runners-uninstall "${operation_args[@]}" --confirmed
   echo "If --block-private-egress was used, its policies and label stay, because other scale sets can use ${RUNNER_NS}."
@@ -259,11 +259,11 @@ if [[ "${BLOCK_PRIVATE_EGRESS}" == "true" ]]; then
   ipv4='([0-9]{1,3}\.){3}[0-9]{1,3}'
   nodes="$(read_object get nodes \
     -o 'jsonpath={range .items[*]}{.metadata.name}{range .status.addresses[*]} {.type}={.address}{end}{"\n"}{end}')"
-  [[ -n "${nodes}" ]] || die "The cluster reports no nodes, so the policies cannot block them. Nothing was changed. Check: kubectl get nodes -o wide"
+  [[ -n "${nodes}" ]] || die "The cluster reports no nodes, so the policies cannot block them. Nothing was changed. Check: ${kubectl} get nodes -o wide"
   blocked_cidrs=""
   while read -r node addresses; do
     cidrs="$(tr ' ' '\n' <<< "${addresses}" | sed -nE "s/^(InternalIP|ExternalIP)=(${ipv4})\$/\2\/32/p")"
-    [[ -n "${cidrs}" ]] || die "Node ${node} has no IPv4 address, so the policies cannot block it. Nothing was changed. Check its InternalIP and ExternalIP with: kubectl get nodes -o wide. Then rerun the install."
+    [[ -n "${cidrs}" ]] || die "Node ${node} has no IPv4 address, so the policies cannot block it. Nothing was changed. Check its InternalIP and ExternalIP with: ${kubectl} get nodes -o wide. Then rerun the install."
     blocked_cidrs+="${cidrs}"$'\n'
   done <<< "${nodes}"
 
@@ -271,13 +271,13 @@ if [[ "${BLOCK_PRIVATE_EGRESS}" == "true" ]]; then
   api_re="^${ipv4}( ${ipv4})*\|[0-9]+( [0-9]+)*\$"
   api_service="$(read_object -n default get service kubernetes -o 'jsonpath={.spec.clusterIP}|{.spec.ports[*].port}')"
   [[ "${api_service}" =~ ${api_re} ]] ||
-    die "The kubernetes service has no IPv4 address or no port, so the runner pods could not reach the API server. Nothing was changed. Check: kubectl -n default get service kubernetes"
+    die "The kubernetes service has no IPv4 address or no port, so the runner pods could not reach the API server. Nothing was changed. Check: ${kubectl} -n default get service kubernetes"
   api_slices="$(read_object -n default get endpointslices -l kubernetes.io/service-name=kubernetes \
     -o 'jsonpath={range .items[?(@.addressType=="IPv4")]}{.endpoints[*].addresses[*]}|{.ports[*].port}{"\n"}{end}')"
   api_egress=""
   while read -r target; do
     [[ "${target}" =~ ${api_re} ]] ||
-      die "The kubernetes service has no IPv4 endpoint or no endpoint port, so the runner pods could not reach the API server. Nothing was changed. Check: kubectl -n default get endpointslices -l kubernetes.io/service-name=kubernetes"
+      die "The kubernetes service has no IPv4 endpoint or no endpoint port, so the runner pods could not reach the API server. Nothing was changed. Check: ${kubectl} -n default get endpointslices -l kubernetes.io/service-name=kubernetes"
     to="" ports=""
     for address in ${target%|*}; do
       to+=", {ipBlock: {cidr: ${address}/32}}"
@@ -475,5 +475,5 @@ echo "  runs-on: ${NAME}"
 [[ "${CONTAINER_MODE}" == "kubernetes" ]] && echo "  container: <image>   (on every job that needs more than the runner pod)"
 echo
 echo "Check the listener and runners:"
-echo "  kubectl get pods -n ${CONTROLLER_NS}"
-echo "  kubectl get pods -n ${RUNNER_NS}"
+echo "  ${kubectl} get pods -n ${CONTROLLER_NS}"
+echo "  ${kubectl} get pods -n ${RUNNER_NS}"
