@@ -18,7 +18,7 @@ Project layout
 - `internal/` – Go internal packages
 
 Building
-- Build the CLI: `make build` (requires Go 1.23+)
+- Build the CLI: `make build` (requires Go 1.26+)
 - This creates `bin/netcup-kube` binary (not committed to repository)
 - The CLI delegates to shell scripts in `scripts/` for all operations
 
@@ -130,6 +130,14 @@ Serve a recipe host through Caddy
 - The printed `dns` command changes only the host list of the first site in the Caddyfile and reloads Caddy. Update the checkout on the server first. An older checkout rewrites the whole file: [docs/cli-contract.md](docs/cli-contract.md#netcup-kube-dns).
 - No step is needed when a wildcard certificate already covers the host. The command refuses in that mode.
 - Without a TTY, write `CONFIRM=true` to a file and pass it after `run`: `remote --config <deployment.env> run --no-tty --env-file <file> -- dns ...`. `--config` selects the server. `run --env-file` uploads settings for the command. A local `CONFIRM=true` does not reach the server.
+
+How an update reaches the cluster
+1) Renovate opens a draft pull request for a new version, for example of a chart in `scripts/recipes/recipes.conf`. Some updates wait in the issue "Dependency Dashboard" until the operator ticks them.
+2) The operator reads the release notes, checks CI and approves the pull request.
+3) The operator merges it. Nothing merges automatically, and the cluster still runs the old version.
+4) The operator updates the checkout and runs the recipe again with the options of the first install: `./bin/netcup-kube install <recipe> --env-file <deployment.env>`. This step changes the cluster.
+
+Setup, schedule and security updates: [docs/dependency-updates.md](docs/dependency-updates.md)
 
 Contributing: install recipes
 - Install recipes live under `scripts/recipes/<name>/` and are dispatched via `netcup-kube install <name>`.

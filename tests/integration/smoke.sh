@@ -117,6 +117,7 @@ bash scripts/recipes/stalwart/test.sh
 
 # cloudroom image pins: version selection, refusals and the pull request (stub gh, git, curl and docker).
 bash tests/integration/cloudroom-pins.sh
+bash tests/integration/dependency-pins.sh
 
 echo "==== Testing command help ===="
 # netcup-kube subcommand help should not require interactivity.
