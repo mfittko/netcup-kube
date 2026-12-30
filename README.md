@@ -30,6 +30,14 @@ Container image (`netcup-claw`)
   - Semver tags on `v*` pushes (for example `v1.2.3`, `v1.2`)
   - Immutable short-SHA tags (`sha-<shortsha>`)
 
+Container image (`cluster-watch`)
+- Canonical image reference: `ghcr.io/mfittko/cluster-watch` (amd64 and arm64)
+- Published by GitHub Actions workflow: `.github/workflows/publish-cluster-watch.yml`
+- Tags:
+  - `latest` on `main`
+  - Semver tags on `v*` pushes (for example `v1.2.3`, `v1.2`)
+  - Immutable short-SHA tags (`sha-<shortsha>`)
+
 Container image (`cloudroom`)
 - Contents: [Cloudroom](https://github.com/davidondrej/cloudroom) Core (commands `room-cli` and `cloudroom`), Claude Code, `gh` and `bun`, at the versions pinned in `Dockerfile.cloudroom`, and the Debian packages `lsof`, `unzip` and `zip`
 - Canonical image reference: `ghcr.io/mfittko/cloudroom` (amd64 and arm64)
