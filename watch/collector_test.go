@@ -541,6 +541,23 @@ func TestQueriesCountOnceForTheRightWorkload(t *testing.T) {
 	}
 }
 
+func TestQueryOfAPodThatIsListedLaterCountsOnce(t *testing.T) {
+	c, cluster := testCollector(t, "node-a", testPods()[1:]...)
+	// The first read runs at 03:04:35.5.
+	cluster.log = `2026-01-02T03:04:10Z [INFO] 10.42.0.5:1 - 1 "A IN old.example.org. udp 41 false 512" NOERROR qr 1 0.1s` + "\n" +
+		`2026-01-02T03:04:34Z [INFO] 10.42.0.5:1 - 2 "A IN new.example.org. udp 41 false 512" NOERROR qr 1 0.1s` + "\n"
+	cycle(t, c)
+	want(t, c)
+	cluster.pods = []string{"{"} // The list read fails, so the old list stays in use.
+	cycle(t, c)
+	want(t, c)
+	cluster.pods = testPods()
+	for range 2 {
+		cycle(t, c)
+		want(t, c, `dns_queries_total{workload="shop/web",domain="new.example.org"} 1`)
+	}
+}
+
 func TestQueryLogOfAnotherNodeIsNotRead(t *testing.T) {
 	c, cluster := testCollector(t, "node-b", testPods()...)
 	cycle(t, c)
@@ -568,6 +585,8 @@ func TestDomains(t *testing.T) {
 		{"1.0.0.0.ip6.arpa.", "NXDOMAIN", "ip6.arpa"},
 		{"10.42.0.5.", "NXDOMAIN", "other"},
 		{".", "NOERROR", "other"},
+		{"web-7d9f8b6c5d-x2k4q.", "NXDOMAIN", "other"},
+		{"web-7d9f8b6c5d-x2k4q.", "SERVFAIL", "other"},
 		{`evil",domain="x.example.org.`, "NOERROR", "other"},
 		{`caf\195\169.example.org.`, "NOERROR", "other"},
 		{`two\ words.example.org.`, "NOERROR", "other"},

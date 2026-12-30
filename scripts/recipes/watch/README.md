@@ -51,12 +51,12 @@ Each counter also has its time of creation (`_created`). The Prometheus of `kube
 
 ## Limits
 
-- Each workload has at most 200 targets for each direction, and at most 200 domains. Further ones count as `other`. A name with characters other than letters, digits, `.`, `-` and `_`, and a name that is an address, also count as `other`. The limits start again when a collector restarts.
+- Each workload has at most 200 targets for each direction, and at most 200 domains. Further ones count as `other`. A name with characters other than letters, digits, `.`, `-` and `_`, a name that is an address, and a name without a dot, for example that of a pod, also count as `other`. The limits start again when a collector restarts.
 - Connections that exist when the collector starts do not count as new, and only their later bytes count.
 - Byte counters cover only connections that started after the switch. Restart a workload to count the bytes of its old connections.
 - Pods that use the network of the host, and programs on the host, do not count as workloads.
 - Most refused TCP connections are missing. When the only answer is a reset, the kernel deletes the entry at once. So `watch_unanswered_connections_total` mainly shows dropped packets.
-- DNS queries between the last read and a rotation of the log or a restart of CoreDNS do not count.
+- DNS queries count when they are at least 5 seconds older than the last pod list. Newer ones wait for the next read. Queries that still wait when the log rotates or CoreDNS restarts do not count.
 - The kernel keeps a closed TCP connection for up to 2 minutes, so short connections count. The last bytes of a UDP connection can be missing.
 - Addresses and domains are two separate lists, because the connection table holds no names.
 - The memory limit of the collector is 64 MB for each node.
@@ -88,3 +88,5 @@ netcup-kube install watch --uninstall
 ```
 
 This removes the DaemonSets, the rights, the PodMonitor and the key `cluster-watch.override`. The namespace, the ConfigMap `coredns-custom` with its other keys, and the data in Prometheus stay. The byte counters stay on until the node restarts.
+
+After an install with `--namespace <name>`, pass the same `--namespace <name>` to the uninstall. Otherwise the DaemonSets keep running in that namespace.

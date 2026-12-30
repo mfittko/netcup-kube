@@ -28,6 +28,7 @@ import (
 
 const (
 	interval       = 30 * time.Second
+	listDelay      = 5 * time.Second // a new pod can send queries before its address is in the pod list
 	listenAddress  = ":8080"
 	groupLimit     = 200 // targets for each workload and direction, and domains for each workload
 	serviceAccount = "/var/run/secrets/kubernetes.io/serviceaccount/"
@@ -186,6 +187,7 @@ type collector struct {
 	started bool // false during the first read of the table
 
 	pods     map[ipKey]pod
+	podsRead time.Time // start of the last successful read of the pod list
 	nodes    map[ipKey]bool
 	dnsPods  []string // CoreDNS pods on this node
 	dnsStart time.Time
@@ -573,7 +575,7 @@ func (c *collector) readPods() error {
 			break
 		}
 	}
-	c.pods, c.nodes, c.dnsPods = pods, nodes, dnsPods
+	c.pods, c.podsRead, c.nodes, c.dnsPods = pods, c.now, nodes, dnsPods
 	return nil
 }
 
@@ -594,6 +596,9 @@ func (c *collector) readQueries(podName string) error {
 		// The API rounds sinceTime down to a second, so it repeats lines.
 		if err != nil || !at.After(since) {
 			return nil
+		}
+		if at.After(c.podsRead.Add(-listDelay)) {
+			return nil // The next read takes this line with a newer pod list.
 		}
 		c.dnsRead[podName] = at
 		client, name, code, ok := parseQuery(text)
@@ -636,7 +641,8 @@ func domain(name, code string) string {
 		return "other"
 	}
 	name = strings.TrimSuffix(strings.ToLower(name), ".")
-	if _, err := netip.ParseAddr(name); err == nil || name == "" {
+	// A name without a dot can be the name of a pod.
+	if _, err := netip.ParseAddr(name); err == nil || !strings.Contains(name, ".") {
 		return "other"
 	}
 	for _, zone := range []string{"in-addr.arpa", "ip6.arpa", "cluster.local"} {
