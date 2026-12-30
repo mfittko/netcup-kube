@@ -19,6 +19,7 @@ Node:
 
 - The node has its own public IPv4 address, sends outbound traffic from that address and runs the Caddy edge proxy. Only then can one host name serve mail and HTTPS and match the reverse DNS entry.
 - The ports 25, 465 and 993 are free on the node.
+- The cluster has a second node that stores the [copies of the backup](#backup). It needs free disk space for 14 compressed copies of the database, and 20 GB more. It opens no port to the internet for this recipe.
 
 Firewall:
 
@@ -41,21 +42,22 @@ Edge proxy:
 ## Install
 
 ```bash
-netcup-kube install stalwart --node node-1 --host mail.example.com
+netcup-kube install stalwart --node node-1 --backup-node node-2 --host mail.example.com
 ```
 
 | Option | Environment | Default | Effect |
 |---|---|---|---|
 | `--node <name>` | `STALWART_NODE` | none, required | Node for the pod and the mail ports. |
+| `--backup-node <name>` | `STALWART_BACKUP_NODE` | none, required | Another node, which stores the copies of the backup. It never runs the mail server. |
 | `--host <fqdn>` | `STALWART_HOST` | none, required | Host name for mail and HTTPS. The install prints the command that adds it to Caddy. |
 | `--storage <size>` | `STORAGE` | `20Gi` | Size of a new PVC. An existing PVC keeps its size. |
 | `--namespace <name>` | | `stalwart` | Namespace to install into. |
 
 Flags take precedence over the environment. The CLI reads `config/netcup-kube.env` only when you run it from the repository root. From any other directory, pass `--env-file <path>`.
 
-The commands in this guide use the default namespace. If you installed with `--namespace`, replace `stalwart` after each `kubectl -n`, and pass the same `--namespace` to every later install command.
+The commands in this guide use the default namespace. If you installed with `--namespace`, replace `stalwart` after each `kubectl -n`, and pass the same `--namespace` to every later install command. In the path of the copies on the backup node, replace the first `stalwart` in `*_stalwart_stalwart-backup-copy`.
 
-The installer refuses a node that does not exist, and a node that differs from the node of the existing PVC. A rerun keeps the PVC and the Secret, ends recovery mode and restores the Ingress.
+The installer refuses a node that does not exist, the same node for both options, and a node that differs from the node of an existing PVC. A rerun keeps the PVCs and the Secret, ends recovery mode and restores the Ingress.
 
 ## First sign-in
 
@@ -95,7 +97,7 @@ Stalwart accepts a web sign-in only at its public HTTPS address. [Recovery mode]
    ```bash
    kubectl -n stalwart set env statefulset/stalwart STALWART_RECOVERY_MODE=0
    kubectl -n stalwart rollout status statefulset/stalwart --timeout=300s
-   netcup-kube install stalwart --node node-1 --host mail.example.com
+   netcup-kube install stalwart --node node-1 --backup-node node-2 --host mail.example.com
    ```
 
 10. Add the host to Caddy with the command that the install printed. Skip this step if Caddy already serves the host name. The A record must resolve first, because Caddy then requests its own certificate for HTTPS.
@@ -255,7 +257,11 @@ The IP restriction of an app password works for IMAP and SMTP. For JMAP, CalDAV 
 
 ## Limits
 
-- All mail is on the disk of one node. Without a backup outside the cluster, a disk failure loses it. The `local-path` storage class does not enforce the PVC size.
+- All mail is on the disk of one node. The [copies of the backup](#backup) are on a second node of the same cluster and the same provider. They protect against the loss of the mail node or its disk. They do not protect against the loss of both nodes or of the provider account, or against a cluster administrator who deletes both.
+- Nothing takes over when the mail node is lost. You [rebuild the server](#rebuild-after-the-loss-of-the-mail-node) from the newest copy by hand, and mail since that copy is lost.
+- A restore needs the encryption key. The server keeps its own copy of the key inside the backed-up data, so store the key outside the cluster.
+- Each copy has the size of the compressed database. The `local-path` storage class does not enforce a PVC size, so 14 copies must fit on the backup node, and the database with 3 backups on the mail node.
+- An alert reaches a person only if Alertmanager has a receiver.
 - With DNS records created by hand, Stalwart never rotates the DKIM keys.
 - Mail delivery stops while the node is down. Sending servers normally retry for some days.
 - A cluster administrator can read all mailboxes.
@@ -266,22 +272,106 @@ The IP restriction of an app password works for IMAP and SMTP. For JMAP, CalDAV 
 
 ## Backup
 
-The database contains all mail, calendars, contacts, settings and keys. Stalwart [backs it up](https://stalw.art/docs/management/backup/) while it runs, to S3-compatible storage outside the cluster.
+The database contains all mail, calendars, contacts, settings and keys. Stalwart [backs it up](https://stalw.art/docs/management/backup/) while it runs, and the recipe copies each backup to the backup node:
 
-1. Create a key with `openssl rand -base64 32`, and store it in a password manager outside the server. A restore needs this key. The copy inside Stalwart is part of the encrypted backup.
+- Stalwart writes an encrypted backup every day at 03:00 UTC into its own folder on the mail node. It writes `manifest.json` last, so a folder without this file is not complete.
+- The CronJob `stalwart-backup-copy` runs on the backup node at 04:30, 10:30, 16:30 and 22:30 UTC. It takes only complete, encrypted backups, compares every byte with the source, and gives a copy its final name only after that. The mail node has no write access to the copies.
+- The mail node keeps the newest 2 complete backups, and the backup node keeps the newest 14. When new backups stop, both nodes keep what they have.
+- The job refuses a copy that would leave less than 20 GB free on the backup node.
+
+Until you complete the next section, no backup exists and the job fails.
+
+### Set up the backup
+
+1. Create a key with `openssl rand -base64 32`, and store it in a password manager outside both nodes. A restore needs this key. The copy inside Stalwart is part of the encrypted backup.
 2. Under Settings, Encryption, Symmetric Keys, create an entry with this key.
-3. Create a bucket at another provider, and access credentials that allow only `s3:PutObject`.
-4. Under Settings, Storage, Data Retention, Backup, set the target to `S3` with the bucket, the region and the credentials. For a provider that is not in the list, select the region `Custom` and enter its URL. Set `keyPrefix`, for example `mail/`, select the encryption key, and set the verification to `full`. This check needs free disk space for one compressed backup.
-5. Add a lifecycle rule to the bucket that deletes old objects. Stalwart never deletes old backups.
+3. Directly after that, run the action "ReloadSettings" under Management, Actions. Without it, the backup fails with "The backup encryption key is not available", and only the task list shows this error.
+4. Under Settings, Storage, Data Retention, Backup, set the target to a directory with the path `/var/backups/stalwart`. Select the encryption key, and set the verification to `full`. Keep the daily schedule, because the copy job fails when the newest backup is older than 30 hours.
+5. Start one backup by hand. Under Management, Tasks, create a task of the type `StoreMaintenance` with the maintenance type `backup`. A failed backup stays in this list with its reason. A finished backup logs the event `store.data-store-backed-up`.
+6. Check that the backup is complete. The command must list a `manifest.json`:
 
-The backup runs daily at 03:00 unless you change the schedule. A finished backup logs the event `store.data-store-backed-up`. A failed backup is under Management, Tasks. To start a backup at once, create a task of the type `StoreMaintenance` with the maintenance type `backup` there.
+   ```bash
+   kubectl -n stalwart exec deployment/stalwart-backup -c serve -- sh -c 'ls -l /backup/backup-*/manifest.json'
+   ```
+
+7. Start one copy job by hand. The last line of its log must start with `OK: the newest copy is`:
+
+   ```bash
+   kubectl -n stalwart create job stalwart-backup-first --from=cronjob/stalwart-backup-copy
+   kubectl -n stalwart logs -f --pod-running-timeout=5m job/stalwart-backup-first
+   kubectl -n stalwart delete job stalwart-backup-first
+   ```
+
+8. [Test a restore](#test-a-restore).
+
+The network between the nodes is not encrypted, so the job refuses a backup that Stalwart wrote without a key. It then fails until this backup is gone. Set the key as above, and delete the folder with the name from the log of the job:
+
+```bash
+kubectl -n stalwart exec deployment/stalwart-backup -c prune -- rm -r '/backup/<name of the backup>'
+```
+
+### Monitor the backup
+
+One signal covers a failed backup in Stalwart, a failed copy, a full disk and an unreachable mail node: the time of the last successful job. It must be less than 36 hours ago:
+
+```bash
+kubectl -n stalwart get cronjob stalwart-backup-copy -o jsonpath='{.status.lastSuccessfulTime}{"\n"}'
+```
+
+If it is older, read the log of the last job:
+
+```bash
+kubectl -n stalwart get jobs --sort-by=.metadata.creationTimestamp
+kubectl -n stalwart logs 'job/<name of the job>'
+```
+
+If the cluster has the [kube-prometheus-stack](../kube-prometheus-stack/README.md) recipe, the install also creates the alert `StalwartBackupCopyMissing`. It fires when no job succeeded for 36 hours, also when none ever succeeded. It reaches a person only if Alertmanager has a receiver. If you add Prometheus later, rerun the install to create the alert.
+
+Check the free disk space of both nodes from time to time. The mail node holds up to 3 backups next to the database.
+
+### Change the backup node
+
+The claim `stalwart-backup-copy` ties the copies to one node. To use another node, delete the CronJob, the claim and its volume. The files stay on the old node. Then rerun the install with the new node:
+
+```bash
+kubectl -n stalwart delete cronjob/stalwart-backup-copy
+volume="$(kubectl -n stalwart get pvc stalwart-backup-copy -o jsonpath='{.spec.volumeName}')"
+kubectl -n stalwart delete pvc/stalwart-backup-copy
+kubectl delete pv "${volume}"
+netcup-kube install stalwart --node node-1 --backup-node node-3 --host mail.example.com
+```
+
+The next job copies the backups that are still on the mail node. When the new node has a copy and the restore test passes, delete the files on the old node. The [uninstall](#uninstall) prints the command for that.
 
 ### Test a restore
 
-Test the restore regularly on a computer with Docker. The containers have no network access, so the copy cannot send queued mail or change DNS records. Use the image from `IMAGE_STALWART` in `scripts/recipes/recipes.conf`.
+Test the restore regularly, as if the mail node were down. The test uses SSH to the backup node, the key from the password manager and a computer with Docker. It needs neither `kubectl` nor the mail node. The containers have no network access, so the restored server cannot send queued mail or change DNS records. Run the commands on your computer in the root directory of this repository, except where a step names the backup node.
 
-1. Create a directory `restore`. Download the content of one complete backup folder directly into it, so that `restore/manifest.json` exists. The folder name starts with `backup-`. Use credentials that can read the bucket. Write the key to `restore/backup.key`. The user 2000 in the container must be able to read the files.
-2. Restore the backup into a new volume. If the backup is not encrypted, omit `--backup-key-file`:
+1. On the backup node, list the complete copies. The name contains the start time of the backup:
+
+   ```bash
+   sudo sh -c 'ls -d /var/lib/rancher/k3s/storage/*_stalwart_stalwart-backup-copy/backup-*/manifest.json'
+   ```
+
+   Pack the newest folder. Set `folder` to its path without `/manifest.json`:
+
+   ```bash
+   folder='<path of the folder>'
+   sudo tar -c -C "${folder}" . > stalwart-copy.tar
+   ```
+
+2. On your computer, fetch and unpack the copy. Then write the key to `restore/backup.key` with an editor:
+
+   ```bash
+   scp '<user>@<backup node>:stalwart-copy.tar' .
+   mkdir restore
+   tar -x -C restore -f stalwart-copy.tar
+   ls -l restore/manifest.json
+   ```
+
+   The user 2000 in the container must be able to read the files. On Linux, run `chmod -R a+rX restore`.
+
+3. Restore the backup into a new volume. The image is the pinned one of the recipe:
 
    ```bash
    image="$(. scripts/recipes/recipes.conf && echo "${IMAGE_STALWART}")"
@@ -292,7 +382,7 @@ Test the restore regularly on a computer with Docker. The containers have no net
      "${image}" --config /etc/stalwart/config.json --restore-backup /restore --backup-key-file /restore/backup.key
    ```
 
-3. Start the server, and read the newest message and the calendars of an account. An account with two-factor authentication needs an app password:
+4. Start the server, and read the newest message and the calendars of an account. An account with two-factor authentication needs an app password:
 
    ```bash
    docker run -d --name stalwart-restore-test --network none -v stalwart-restore-test:/var/lib/stalwart \
@@ -304,17 +394,17 @@ Test the restore regularly on a computer with Docker. The containers have no net
 
    To list the events, repeat the last command with the path of a calendar from its output. To read an event, request its path without `-X PROPFIND`.
 
-4. Delete the copy:
+5. Delete the test files. Delete `stalwart-copy.tar` in your home directory on the backup node too:
 
    ```bash
    docker rm -f stalwart-restore-test
    docker volume rm stalwart-restore-test
-   rm -r restore config.json
+   rm -r restore config.json stalwart-copy.tar
    ```
 
 ### Restore
 
-This block replaces the database in the cluster with the backup in the directory `restore`, which you prepare as in step 1 of the test. Everything that arrived after the backup is lost. The volume needs free space for a second copy of the database. Run the whole block. If the backup is not encrypted, remove the option `--backup-key-file` with its value.
+This block replaces the database in the cluster with the backup in the directory `restore`, which you prepare as in the steps 1 and 2 of the test. Everything that arrived after the backup is lost. The volume needs free space for a second copy of the database. Run the whole block:
 
 ```bash
 bash << 'RESTORE'
@@ -363,7 +453,27 @@ RESTORE
 
 After an error, the server stays stopped. A failed restore leaves the old database in place, except when it stops during the last step, the exchange of the files. In that case, the next restore names the directory `.stalwart-previous`, which holds the old database. Fix the cause and run the block again. To start the server without a restore, scale it to 1.
 
-If the node is lost, remove it from the cluster, [uninstall](#uninstall) the recipe and delete the old PVC. Install the recipe on the new node, change the A record and the reverse DNS entry, and add the host to Caddy on that node. Then run the restore, and [remove the recovery administrator](#remove-the-recovery-administrator) of the new install.
+### Rebuild after the loss of the mail node
+
+Nothing starts the mail server on another node. You rebuild it by hand from the newest copy, and mail that arrived after this copy is lost.
+
+1. Save the copies off the backup node before you change anything there. The scripts `k3s-uninstall.sh` and `k3s-agent-uninstall.sh` delete `/var/lib/rancher/k3s` with all copies. Follow the steps 1 to 4 of the [restore test](#test-a-restore), and keep `restore` and `stalwart-copy.tar` until the new server works.
+2. Prepare the cluster:
+
+   - If the control plane still works, remove the lost node, [uninstall](#uninstall) the recipe, and delete the old claims `stalwart` and `stalwart-backup` with the command that the uninstall prints. They are tied to the lost node, and the install refuses them on another one. Keep the claim `stalwart-backup-copy` if the backup node stays the same:
+
+     ```bash
+     kubectl delete node '<lost node>'
+     netcup-kube install stalwart --uninstall
+     ```
+
+   - If the control plane ran only on the lost node, set up a new cluster. The backup node must leave the old cluster before it can join the new one, and this deletes the copies on it. Complete step 1 first.
+
+3. Choose the nodes. The recipe needs two different nodes, so add one if only one is left. If the old backup node becomes the mail node, another node must become the backup node. In a cluster that still has the old claim, [change the backup node](#change-the-backup-node) in the same step, with the new names for `--node` and `--backup-node`.
+4. Prepare the new mail node as in the [prerequisites](#prerequisites): the netcup firewall, the A record and the reverse DNS entry. Then [install](#install) the recipe, and add the host to Caddy with the command that the install prints.
+5. Run the [restore](#restore). It also brings back the settings, the accounts and the encryption key.
+6. Sign in with the permanent administrator, and [remove the recovery administrator](#remove-the-recovery-administrator) of the new install.
+7. Start one backup and one copy job by hand, as in the steps 5 to 7 of [Set up the backup](#set-up-the-backup). Delete the saved files only after that.
 
 ## Upgrade
 
@@ -375,8 +485,10 @@ If the node is lost, remove it from the cluster, [uninstall](#uninstall) the rec
    ```
 
 3. Set the version and the digest in `IMAGE_STALWART` in `scripts/recipes/recipes.conf`.
-4. Make a [backup](#backup), and wait until it is complete. An older version can fail to read data that a newer version wrote, so the backup is the only way back.
+4. Start a backup and a copy job by hand, as in the steps 5 to 7 of [Set up the backup](#set-up-the-backup). An older version can fail to read data that a newer version wrote, so the backup is the only way back.
 5. Rerun the install with the same options. The pod restarts, and mail delivery stops for a short time.
+
+`IMAGE_RCLONE` in the same file pins the image of the backup copy. After a change, rerun the install and start one copy job by hand.
 
 ## Uninstall
 
@@ -384,6 +496,8 @@ If the node is lost, remove it from the cluster, [uninstall](#uninstall) the rec
 netcup-kube install stalwart --uninstall
 ```
 
-Without a TTY, set `CONFIRM=true`. The PVC, the Secret and the namespace stay, and a new install uses them again. The command prints how to delete them.
+Without a TTY, set `CONFIRM=true`. The uninstall removes the mail server, the backup server, the copy job, the NetworkPolicy and the alert. The PVCs, the Secret, the namespace and the storage class stay, and a new install uses them again. The command prints how to delete them.
+
+The copies on the backup node survive the deletion of the claim and of the namespace. The command prints a separate step that deletes them on the node.
 
 The recipe does not change Caddy or the DNS zone. Remove the host name from the Caddyfile and the records from the zone yourself, and close the mail ports in the netcup firewall.
