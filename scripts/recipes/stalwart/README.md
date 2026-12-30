@@ -336,7 +336,7 @@ kubectl -n stalwart logs 'job/<name of the job>'
 
 If the cluster has the [kube-prometheus-stack](../kube-prometheus-stack/README.md) recipe, the install also creates the alert `StalwartBackupCopyMissing`. It fires when no job succeeded for 36 hours, also when none ever succeeded. It reaches a person only if Alertmanager has a receiver. If you add Prometheus later, rerun the install to create the alert.
 
-Check the free disk space of both nodes from time to time. The mail node holds up to 3 backups next to the database.
+Check the free disk space of both nodes from time to time. The mail node holds up to 3 backups next to the database. A failed backup can leave an incomplete folder, which stays until two newer complete backups exist, so repeated failures can fill the disk.
 
 ### Delete a backup from the future
 
