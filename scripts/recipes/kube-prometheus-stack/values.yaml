@@ -39,7 +39,15 @@ prometheus:
             requests:
               storage: 50Gi
 
-# Alertmanager settings
+# K3s runs these components inside its own process, so their alerts would fire all the time.
+kubeControllerManager:
+  enabled: false
+kubeProxy:
+  enabled: false
+kubeScheduler:
+  enabled: false
+
+# Alertmanager settings. install.sh adds the email settings.
 alertmanager:
   alertmanagerSpec:
     storage:
