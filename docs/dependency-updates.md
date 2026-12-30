@@ -60,4 +60,5 @@ Renew the key when someone else could have read it, or when the workflow fails w
 - Charts and container images get no alerts. Read their release notes, and use the normal updates.
 - GitHub creates alerts for GitHub Actions [only when a workflow names a version](https://docs.github.com/en/code-security/reference/supply-chain-security/dependency-graph-supported-package-ecosystems). The workflows here name a commit, so a fix for an action arrives as a normal update.
 - `govulncheck` in CI covers the Go modules and the Go standard library. It runs for each pull request and on Monday, and it fails only for a vulnerability in a function that the code calls.
+- GitHub turns off the daily schedule after 60 days without activity in the repository. `gh workflow enable renovate.yml` turns it on again.
 - A pull request does not change a cluster. See "How an update reaches the cluster" in the [README](../README.md).
