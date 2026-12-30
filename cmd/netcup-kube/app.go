@@ -87,6 +87,7 @@ type appConf struct {
 	Version   string // optional: the key in recipes.conf that holds the pinned version
 
 	recipe string // the name that the documentation uses
+	pinned string // set by loadPinnedApps; empty without Version
 }
 
 func (c *appConf) complete() bool {

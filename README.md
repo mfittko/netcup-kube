@@ -82,7 +82,7 @@ Cluster target inspection
 - `netcup-kube target verify [selection flags] --fingerprint sha256:<hex>` exits 0 only when the resolved target matches.
 - An explicit `--env-file` is the only deployment configuration. Ambient `KUBECONFIG`, `NETCUP_KUBE_CONTEXT`, `KUBE_TRANSPORT`, `DEFAULT_USER`, `MGMT_*`, `TUNNEL_*`, `EDGE_*`, `CADDY_*`, `HELM_KUBE*` and `HELM_NAMESPACE` do not fill it in.
 - Without a selector the legacy defaults apply (`./config/netcup-kube.env`, else the checkout's file; then its `KUBECONFIG`, `/etc/rancher/k3s/k3s.yaml` or `config/k3s.yaml`). The `target` commands never copy a kubeconfig from the server; copy it yourself, for example `scp ops@<host>:/etc/rancher/k3s/k3s.yaml config/k3s.yaml`.
-- Only the `target` and `app` commands accept `--kubeconfig` and `--context`. `install` selects with `--env-file`. See [docs/cli-contract.md](docs/cli-contract.md).
+- Only the `target`, `app` and `overview` commands accept `--kubeconfig` and `--context`. `install` selects with `--env-file`. See [docs/cli-contract.md](docs/cli-contract.md).
 
 Manage a second cluster
 1) Create a directory outside the checkout, and copy the kubeconfig of the second server:

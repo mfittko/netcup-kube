@@ -69,7 +69,7 @@ Cluster target selection
 - Before a cluster operation, confirm the target: `netcup-kube target inspect --env-file <deployment.env> --output json` (add `--check` for a bounded `/version` read). Keep the `fingerprint` and confirm it later with `netcup-kube target verify --env-file <deployment.env> --fingerprint <value>`.
 - An explicit `--env-file` is the only selection; ambient `KUBECONFIG`, `NETCUP_KUBE_CONTEXT`, `MGMT_*`, `TUNNEL_*` and similar target settings do not fill it in.
 - Without `--env-file`, ambient `NETCUP_KUBE_CONTEXT` applies only when the kubeconfig also comes from ambient `KUBECONFIG`; it never selects a context in a `--kubeconfig` file. `--context` with ambient `KUBECONFIG` is allowed.
-- The `target` commands are read-only. They never fetch a kubeconfig, start a tunnel or change files. Only they and the `app` commands accept `--kubeconfig`/`--context`. Contract: `docs/cli-contract.md` ("`netcup-kube target`").
+- The `target` commands are read-only. They never fetch a kubeconfig, start a tunnel or change files. Only the `target`, `app` and `overview` commands accept `--kubeconfig`/`--context`. Contract: `docs/cli-contract.md` ("`netcup-kube target`").
 - `netcup-kube install <recipe> --env-file <deployment.env>` fixes the same target for the whole run. `install` never fetches a kubeconfig and never starts a tunnel. Run `scp <user>@<host>:/etc/rancher/k3s/k3s.yaml <file>` and `netcup-kube ssh tunnel start --env-file <deployment.env>` first.
 - `netcup-kube remote` selects its server with `--config <deployment.env>` or `--host <host>`. Its `--env-file` only uploads a file and refuses without one of them.
 - A recipe script that is started directly follows `KUBECONFIG` only (default `/etc/rancher/k3s/k3s.yaml`).
@@ -77,7 +77,7 @@ Cluster target selection
 Installed recipes
 - For `cloudroom`, `g-way` and `market-signals`, use `netcup-kube app status|stop|start|shell <recipe>` and `netcup-kube app secret <recipe> <name>`. These commands replace raw `kubectl` calls for these tasks.
 - `stop` and `start` need a confirmation on a terminal, or `CONFIRM=true` without one. Preview them with `--dry-run`.
-- `scripts/recipes/<recipe>/app.conf` declares the workloads, the shell container and the password names. When a recipe changes one of these names, change its `app.conf` in the same commit. `TestAppConfMatchesRecipe` compares them. Contract: `docs/cli-contract.md` ("`netcup-kube app`").
+- `scripts/recipes/<recipe>/app.conf` declares the workloads, the shell container and the password names. When a recipe changes one of these names, change its `app.conf` in the same commit. `TestAppConfMatchesRecipe` compares them. The optional field `version` names the key in `scripts/recipes/recipes.conf` that holds the pinned version, and `netcup-kube overview` reads it. Contract: `docs/cli-contract.md` ("`netcup-kube app`").
 
 Recipe authoring ("add a recipe for installing X")
 

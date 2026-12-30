@@ -202,7 +202,7 @@ func TestInstallRefusesBeforeRecipe(t *testing.T) {
 	}{
 		{name: "missing env file", args: []string{"--env-file", "none.env"}, want: "env file is not readable"},
 		{name: "unresolved reference", env: "KUBECONFIG=${TUNNEL_HOST}\n", want: "unresolved ${TUNNEL_HOST}"},
-		{name: "no kubeconfig", env: "X=1\n", want: "sets no KUBECONFIG; set it there (only the target and app commands accept --kubeconfig)"},
+		{name: "no kubeconfig", env: "X=1\n", want: "sets no KUBECONFIG; set it there (only the target, app and overview commands accept --kubeconfig)"},
 		{name: "missing kubeconfig", env: "KUBECONFIG=none.yaml\n", want: "scp <user>@<host>:/etc/rancher/k3s/k3s.yaml"},
 		{name: "invalid kubeconfig", env: "KUBECONFIG=b.env\n", want: "could not be parsed"},
 		{name: "missing context", env: "KUBECONFIG=\"b kubeconfig.json\"\nNETCUP_KUBE_CONTEXT=none\n", want: `exactly one context "none"`},

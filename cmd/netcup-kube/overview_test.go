@@ -85,6 +85,10 @@ func decodeResult(t *testing.T, res cliResult) (result, string) {
 		if f.Severity != "error" && f.Severity != "warning" || f.Code == "" || f.Object == "" || f.Message == "" {
 			t.Fatalf("incomplete finding %+v", f)
 		}
+		// kubectl describe prints the environment values of a pod, a Deployment and a CronJob.
+		if strings.Contains(f.Next, "describe") && f.Code != "node-not-ready" {
+			t.Fatalf("next can print environment values: %+v", f)
+		}
 		ok = ok && f.Severity != "error"
 	}
 	if r.SchemaVersion != 1 || r.OK != ok || string(fields["findings"]) == "null" {
@@ -116,6 +120,9 @@ func TestOverviewReportsTheCluster(t *testing.T) {
 		`{"metadata":{"namespace":"a","name":"job-1","ownerReferences":[{"kind":"Job"}]},"spec":{"nodeName":"node-1","containers":[{"resources":{"requests":{"memory":"4Gi"}}}]},`+
 			`"status":{"phase":"Failed","containerStatuses":[{"ready":false,"state":{"terminated":{"reason":"OOMKilled",`+leak+`}}}]}}`,
 		`{"metadata":{"namespace":"a","name":"done"},"spec":{"nodeName":"node-1","containers":[{"resources":{"requests":{"memory":"4Gi"}}}]},"status":{"phase":"Succeeded","conditions":[{"type":"Ready","status":"False"}]}}`,
+		// The first container completed, and the second one failed.
+		`{"metadata":{"namespace":"a","name":"partly-done"},"status":{"phase":"Running","containerStatuses":[{"ready":false,"state":{"terminated":{"reason":"Completed"}}},`+
+			`{"ready":false,"state":{"terminated":{"reason":"OOMKilled",`+leak+`}}}]}}`,
 		`{"metadata":{"namespace":"a","name":"waits"},"spec":{"containers":[{"resources":{"requests":{"memory":"4Gi"}}}]},"status":{"phase":"Pending"}}`)
 	cronJob := func(name, status string) string {
 		return `{"metadata":{"namespace":"b","name":"` + name + `"},"status":{` + status + `}}`
@@ -145,7 +152,7 @@ func TestOverviewReportsTheCluster(t *testing.T) {
 		`{"recipe":"cloudroom","namespace":"copy","workloads":[{"name":"cloudroom","ready":0,"wanted":0}],"version":"` + image + `older","pinnedVersion":"` + cloudroom + `"},` +
 		`{"recipe":"g-way","namespace":"platform","workloads":[{"name":"llm-proxy","ready":1,"wanted":2}],"version":"0.0.1","pinnedVersion":"` + gway + `"}],` +
 		`"podsNotReady":[{"namespace":"a","name":"crash","reason":"CrashLoopBackOff"},{"namespace":"a","name":"init","reason":"ImagePullBackOff"},` +
-		`{"namespace":"a","name":"job-1","reason":"OOMKilled"},{"namespace":"a","name":"waits","reason":"Pending"}],` +
+		`{"namespace":"a","name":"job-1","reason":"OOMKilled"},{"namespace":"a","name":"partly-done","reason":"OOMKilled"},{"namespace":"a","name":"waits","reason":"Pending"}],` +
 		`"cronJobs":[{"namespace":"b","name":"active","lastSchedule":"2026-01-02T00:00:00Z","lastSuccess":null},` +
 		`{"namespace":"b","name":"failed","lastSchedule":"2026-01-02T00:00:00Z","lastSuccess":"2026-01-01T00:00:09Z"},` +
 		`{"namespace":"b","name":"good","lastSchedule":"2026-01-02T00:00:00Z","lastSuccess":"2026-01-02T00:00:09Z"},` +
@@ -160,17 +167,18 @@ func TestOverviewReportsTheCluster(t *testing.T) {
 		got += f.Severity + " " + f.Code + " " + f.Object + ": " + strings.TrimPrefix(f.Next, kubectl) + "\n"
 	}
 	want := `error node-not-ready node/node-2: describe node 'node-2'
-warning version-differs deployment/cloudroom/cloudroom: -n 'cloudroom' describe deployment 'cloudroom'
-warning version-differs deployment/copy/cloudroom: -n 'copy' describe deployment 'cloudroom'
-error replicas-not-ready deployment/platform/llm-proxy: -n 'platform' describe deployment 'llm-proxy'
-warning version-differs deployment/platform/llm-proxy: -n 'platform' describe deployment 'llm-proxy'
+warning version-differs deployment/cloudroom/cloudroom: -n 'cloudroom' get deployment 'cloudroom' -o wide
+warning version-differs deployment/copy/cloudroom: -n 'copy' get deployment 'cloudroom' -o wide
+error replicas-not-ready deployment/platform/llm-proxy: -n 'platform' get pods -o wide
+warning version-differs deployment/platform/llm-proxy: -n 'platform' get deployment 'llm-proxy' -o wide
 error workload-missing deployment/platform/llm-proxy-admin: -n 'platform' get deployments
-error pod-not-ready pod/a/crash: -n 'a' describe pod 'crash'
-error pod-not-ready pod/a/init: -n 'a' describe pod 'init'
-warning pod-not-ready pod/a/job-1: -n 'a' describe pod 'job-1'
-error pod-not-ready pod/a/waits: -n 'a' describe pod 'waits'
-error cronjob-failed cronjob/b/failed: -n 'b' describe cronjob 'failed'
-error cronjob-failed cronjob/b/never-good: -n 'b' describe cronjob 'never-good'
+error pod-not-ready pod/a/crash: -n 'a' events --for 'pod/crash'
+error pod-not-ready pod/a/init: -n 'a' events --for 'pod/init'
+warning pod-not-ready pod/a/job-1: -n 'a' events --for 'pod/job-1'
+error pod-not-ready pod/a/partly-done: -n 'a' events --for 'pod/partly-done'
+error pod-not-ready pod/a/waits: -n 'a' events --for 'pod/waits'
+error cronjob-failed cronjob/b/failed: -n 'b' get jobs
+error cronjob-failed cronjob/b/never-good: -n 'b' get jobs
 `
 	if got != want {
 		t.Fatalf("findings\n%s\nwant\n%s", got, want)
@@ -189,6 +197,7 @@ pods not ready:
   a/crash: CrashLoopBackOff
   a/init: ImagePullBackOff
   a/job-1: OOMKilled
+  a/partly-done: OOMKilled
   a/waits: Pending
 cron jobs:
   b/active: last run 2026-01-02T00:00:00Z, last success never

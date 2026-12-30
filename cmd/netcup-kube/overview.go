@@ -116,12 +116,21 @@ func (r *result) kubectl(namespace, args string) string {
 }
 
 func (r *result) add(severity, code, kind, namespace, name, message string) {
-	next := r.kubectl(namespace, "describe "+kind+" "+target.ShellQuote(name))
-	if code == "workload-missing" {
-		next = r.kubectl(namespace, "get deployments")
+	next := "get deployments"
+	switch code { // Only a node is described: for the other kinds, kubectl describe prints environment values.
+	case "node-not-ready":
+		next = "describe node " + target.ShellQuote(name)
+	case "pod-not-ready":
+		next = "events --for " + target.ShellQuote("pod/"+name)
+	case "replicas-not-ready":
+		next = "get pods -o wide"
+	case "version-differs":
+		next = "get deployment " + target.ShellQuote(name) + " -o wide"
+	case "cronjob-failed":
+		next = "get jobs"
 	}
 	r.OK = r.OK && severity != "error"
-	r.Findings = append(r.Findings, finding{severity, code, path.Join(kind, namespace, name), message, next})
+	r.Findings = append(r.Findings, finding{severity, code, path.Join(kind, namespace, name), message, r.kubectl(namespace, next)})
 }
 
 type workloadState struct {
@@ -231,10 +240,10 @@ func (p pod) requestedMemory() memory {
 	return max(sum, largestInit)
 }
 
-// reason is the reason of the first container that is not ready and has one, or the phase.
+// reason is the reason of the first container that is not ready, did not complete and has one, or the phase.
 func (p pod) reason() string {
 	for _, c := range slices.Concat(p.Status.InitContainerStatuses, p.Status.ContainerStatuses) {
-		if reason := cmp.Or(c.State.Waiting.Reason, c.State.Terminated.Reason); !c.Ready && reason != "" {
+		if reason := cmp.Or(c.State.Waiting.Reason, c.State.Terminated.Reason); !c.Ready && reason != "" && reason != "Completed" {
 			return reason
 		}
 	}
@@ -291,13 +300,8 @@ func (d deployment) version(container, pinned string) string {
 	return ""
 }
 
-// pinnedApp is a recipe with an app.conf. Its pinned version is empty without the field "version".
-type pinnedApp struct {
-	*appConf
-	pinned string
-}
-
-func loadPinnedApps() ([]pinnedApp, error) {
+// loadPinnedApps loads each recipe that has an app.conf, with its pinned version.
+func loadPinnedApps() ([]*appConf, error) {
 	root, err := findProjectRoot()
 	if err != nil {
 		return nil, err
@@ -311,7 +315,7 @@ func loadPinnedApps() ([]pinnedApp, error) {
 	if err != nil {
 		return nil, fmt.Errorf("recipes.conf could not be read: %w", err)
 	}
-	var apps []pinnedApp
+	var apps []*appConf
 	for _, p := range paths {
 		conf, err := loadAppConf(path.Dir(p))
 		if err != nil {
@@ -320,7 +324,8 @@ func loadPinnedApps() ([]pinnedApp, error) {
 		if conf.Version != "" && pins[conf.Version] == "" {
 			return nil, fmt.Errorf("%s is malformed: recipes.conf does not set %s", filepath.Join(recipes, p), conf.Version)
 		}
-		apps = append(apps, pinnedApp{conf, pins[conf.Version]})
+		conf.pinned = pins[conf.Version]
+		apps = append(apps, conf)
 	}
 	return apps, nil
 }
@@ -394,7 +399,7 @@ func (data *overviewData) addNodes(r *result, nodes []node, pods []pod) {
 }
 
 // addRecipes adds one entry for each namespace that has the first declared workload of a recipe.
-func (data *overviewData) addRecipes(r *result, apps []pinnedApp, deployments []deployment) {
+func (data *overviewData) addRecipes(r *result, apps []*appConf, deployments []deployment) {
 	for _, app := range apps {
 		for _, first := range deployments {
 			if first.Metadata.Name != app.Workloads[0] {

@@ -414,7 +414,7 @@ The selection flags follow the rules of [`netcup-kube target`](#4-netcup-kube-ta
 - `recipes` covers the recipes that have an `app.conf`. A recipe is installed in each namespace that has its first declared workload, so each copy has its own entry. `workloads` holds only the workloads that exist.
 - A pinned value with a `/` is compared with the complete image, and any other value with the image tag. `version` is the complete image when the image has no tag, and null when the workload or the container does not exist. Without `version` in `app.conf`, `version` and `pinnedVersion` are null.
 - The requested memory of a node is the sum over its pods that are not `Succeeded` or `Failed`. A pod counts with the requests of its containers and its restartable init containers, or with its largest init container if that is higher.
-- A pod is not ready when its phase is not `Succeeded` and its condition `Ready` is not `True`. `reason` is the reason of a container state, or the phase.
+- A pod is not ready when its phase is not `Succeeded` and its condition `Ready` is not `True`. `reason` is the reason of a container state other than `Completed`, or the phase.
 
 #### Result of the reading commands
 
