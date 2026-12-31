@@ -48,7 +48,7 @@ netcup-kube <command> [options]
 ```
 
 **Commands:**
-- `bootstrap` — Install and configure k3s server + Traefik + optional Caddy & Dashboard
+- `bootstrap` — Install and configure k3s server + Traefik + optional Caddy
 - `join` — Join a k3s worker node to an existing cluster
 - `dns` — Configure edge TLS via Caddy
 - `pair` — Print copy/paste join command for worker nodes
@@ -98,7 +98,6 @@ netcup-kube install <recipe> [recipe-options]
   - Incomplete settings and values with an unaccepted form are refused before any cluster call. `ALERT_SMTP_PASSWORD_SECRET` names an existing Secret in the namespace of the recipe. The recipe stops before any change when the Secret or its key `password` is missing. The password is never in the Helm values, the output or the command arguments.
   - After a run with these settings, the output has one command that adds a test alert. The recipe itself sends no email.
   - Alert email, update and way back: [scripts/recipes/kube-prometheus-stack/README.md](../scripts/recipes/kube-prometheus-stack/README.md).
-- `dashboard` — Install Kubernetes Dashboard (official web UI)
 - `market-signals` — Install or update a copy of Market Signals (access through a separate Tailscale pod, options below)
 - `metoro` — Install Metoro eBPF monitoring + in-cluster OTLP collector (`METORO_BEARER_TOKEN`; `--client-service` for trace attribution)
 - `openclaw` — Install OpenClaw with mandatory kernel-level network monitoring
@@ -527,7 +526,6 @@ The selection flags follow the rules of [`netcup-kube target`](#4-netcup-kube-ta
    - If `dns01_wildcard`: Base domain (required)
    - If `http01`: HTTP-01 hostnames (required)
    - ACME email (optional, recommended)
-   - Install Kubernetes Dashboard? (default: `false`)
 
 **Non-Interactive Behavior:**
 - All prompts return their default value
@@ -550,10 +548,9 @@ The selection flags follow the rules of [`netcup-kube target`](#4-netcup-kube-ta
 13. Run k3s installer
 14. Post-install checks (wait for k3s to be ready)
 15. Wait for Traefik to be ready
-16. If `DASH_ENABLE=true`: Install Kubernetes Dashboard
-17. If `EDGE_PROXY=caddy`: Setup Caddy
-18. If `ENABLE_UFW=true`: Apply UFW rules
-19. Print summary (node IP, kubeconfig location, Traefik ports, Caddy config, Dashboard URL, join token location)
+16. If `EDGE_PROXY=caddy`: Setup Caddy
+17. If `ENABLE_UFW=true`: Apply UFW rules
+18. Print summary (node IP, kubeconfig location, Traefik ports, Caddy config, join token location)
 
 **Environment Variables:** See [Environment Variables](#environment-variables) section.
 
@@ -575,8 +572,8 @@ The selection flags follow the rules of [`netcup-kube target`](#4-netcup-kube-ta
 **Behavior:**
 - Equivalent to `MODE=join netcup-kube bootstrap`
 - Refuses with a nonzero exit, before any change, when `k3s.service` (a K3s server) is enabled or active on the host; when the host is the intended worker and its K3s server is no longer needed, run `systemctl disable --now k3s`, then re-run `join`
-- Automatically sets `EDGE_PROXY=none` and `DASH_ENABLE=false` (unless explicitly overridden)
-- Skips dashboard and Caddy prompts
+- Automatically sets `EDGE_PROXY=none` (unless explicitly overridden)
+- Skips Caddy prompts
 - Does not configure NAT gateway or write Traefik manifest
 
 **Interactive Prompts (when TTY detected):**
@@ -597,9 +594,8 @@ netcup-kube dns [options]
 **Options:**
 - `--type <wildcard|edge-http>` — Certificate mode (default: `wildcard`)
 - `--domains "host1,host2,host3"` — Comma-separated hostnames (required for `edge-http`; also accepts pipe `|` as separator)
-- `--add-domains "host1,host2,host3"` — Add names to the host list of the first site (only for `edge-http`; also accepts pipe `|` as separator, with spaces around it). Refuses `--domains`, `--base-domain` and `--dash-host`
+- `--add-domains "host1,host2,host3"` — Add names to the host list of the first site (only for `edge-http`; also accepts pipe `|` as separator, with spaces around it). Refuses `--domains` and `--base-domain`
 - `--base-domain <domain>` — Base domain (required for `wildcard`; optional for `edge-http`)
-- `--dash-host <host>` — Dashboard host (optional)
 - `--show` — Print currently configured domains and exit
 - `--format <human|csv>` — Output format for `--show` (default: `human`)
 - `-h`, `--help` — Show help
@@ -623,7 +619,7 @@ netcup-kube dns [options]
   - Checks the new file with `caddy validate` and the variables of `/etc/caddy/netcup.env`. If the check fails, the live file is unchanged
   - Keeps the previous file as `/etc/caddy/Caddyfile.bak` and reloads Caddy. If the reload fails, the previous file is put back. If the live file changed during the failed reload, both files stay and the error names the backup. A reload needs a running Caddy
   - Changes no file when all names are in the list, and reloads Caddy
-  - Ignores `EDGE_UPSTREAM`, `ACME_EMAIL`, `DASH_*`, `CADDY_*` and the other environment settings of the edge proxy
+  - Ignores `EDGE_UPSTREAM`, `ACME_EMAIL`, `CADDY_*` and the other environment settings of the edge proxy
   - With `DRY_RUN=true`, writes nothing in `/etc/caddy`, also with `DRY_RUN_WRITE_FILES=true`, and does not reload Caddy
   - Fails if Caddyfile is in wildcard mode
 - **`--show` behavior:**
@@ -635,9 +631,7 @@ netcup-kube dns [options]
 
 **Interactive Prompts (when TTY detected):**
 1. Base domain (required for wildcard; optional for edge-http)
-2. Dashboard host (if `DASH_ENABLE=true` and not specified)
-3. Install Kubernetes Dashboard? (default: `false`)
-4. Confirmation: "This will overwrite /etc/caddy/Caddyfile and restart Caddy" (requires typing `yes`)
+2. Confirmation: "This will overwrite /etc/caddy/Caddyfile and restart Caddy" (requires typing `yes`)
 
 `--add-domains` shows only the confirmation "This will change the host list in /etc/caddy/Caddyfile and reload Caddy".
 
@@ -667,7 +661,56 @@ sudo CONFIRM=true BASE_DOMAIN=example.com netcup-kube dns
 **Migration: `--add-domains` changes only the host list**
 - Earlier versions wrote the whole Caddyfile again. The dashboard sign-in, the ACME address, `EDGE_UPSTREAM` and sites added by hand were lost when they were not passed again.
 - `remote run` runs the checkout of the server. Update an older checkout with `netcup-kube remote --config <file> git --branch <name> --pull` and `netcup-kube remote --config <file> build` before you use `--add-domains`.
-- `--base-domain`, `--dash-host`, empty entries, invalid names and unusual site labels now refuse. To set the dashboard host, use `--domains` or edit the file by hand.
+- `--base-domain`, empty entries, invalid names and unusual site labels now refuse.
+
+### Remove an installed Kubernetes Dashboard
+
+The upstream project is archived and gets no security fixes. netcup-kube no longer installs the dashboard, and an update removes nothing from the cluster.
+
+- If `DASH_ENABLE` is true, `bootstrap`, `join` and `dns` print one warning and continue. The other `DASH_*` variables have no effect.
+- `dns --dash-host` refuses. Name the host in `--domains`.
+- `bootstrap` with `CADDY_CERT_MODE=http01` needs `CADDY_HTTP01_HOSTS`. It no longer uses `DASH_HOST` or `kube.<BASE_DOMAIN>` as the default host.
+
+Keep this order. A new Caddyfile has no password for the dashboard, so change Caddy last.
+
+1. Remove the Helm release, the Traefik objects and the namespace. Run these commands where `helm` and `kubectl` reach the cluster. If you installed the recipe with `--namespace`, use that name. Keep the namespace if it holds other workloads.
+
+   ```bash
+   helm uninstall kubernetes-dashboard --namespace kubernetes-dashboard
+   kubectl delete serverstransport.traefik.io dashboard-insecure --namespace kubernetes-dashboard --ignore-not-found
+   kubectl delete ingress kubernetes-dashboard --namespace kubernetes-dashboard --ignore-not-found
+   kubectl delete namespace kubernetes-dashboard
+   ```
+
+2. Show the cluster role binding `admin-user`. The recipe told the operator to create it.
+
+   ```bash
+   kubectl get clusterrolebinding admin-user --output wide
+   ```
+
+   Delete it only if its service account is `kubernetes-dashboard/admin-user`:
+
+   ```bash
+   kubectl delete clusterrolebinding admin-user
+   ```
+
+3. Delete the password file on the server. If you set `DASH_AUTH_FILE`, use that path.
+
+   ```bash
+   sudo rm -f /etc/caddy/dashboard.basicauth
+   ```
+
+4. Remove the host from Caddy on the server. The command writes the whole Caddyfile again, so set `ACME_EMAIL` and `EDGE_UPSTREAM` as before, and add sites from other sources again by hand.
+
+   ```bash
+   sudo netcup-kube dns --show
+
+   # HTTP-01: name every host except the dashboard host
+   sudo ACME_EMAIL=ops@example.com netcup-kube dns --type edge-http --domains "app.example.com,demo.example.com"
+
+   # DNS-01 wildcard: the new file has no block for the dashboard host
+   sudo ACME_EMAIL=ops@example.com BASE_DOMAIN=example.com netcup-kube dns
+   ```
 
 ---
 
@@ -701,7 +744,7 @@ SERVER_URL=https://192.168.1.10:6443
 
 On the WORKER node, run:
 
-  sudo env SERVER_URL="https://192.168.1.10:6443" TOKEN="K10xxx...xxxxx" ENABLE_UFW=false EDGE_PROXY=none DASH_ENABLE=false \
+  sudo env SERVER_URL="https://192.168.1.10:6443" TOKEN="K10xxx...xxxxx" ENABLE_UFW=false EDGE_PROXY=none \
     netcup-kube join
 ```
 
@@ -790,20 +833,6 @@ netcup-kube --help
 | `NETCUP_DNS_API_PASSWORD` | (empty) | Netcup DNS API password | No |
 | `NETCUP_ENVFILE` | `/etc/caddy/netcup.env` | Path to write Netcup env file (mode 0600) | No |
 
-### Kubernetes Dashboard
-
-| Variable | Default | Description | Prompted? |
-|----------|---------|-------------|-----------|
-| `DASH_ENABLE` | (prompted) | Install Kubernetes Dashboard | Yes (TTY, if Caddy) |
-| `DASH_SUBDOMAIN` | `kube` | Dashboard subdomain | No |
-| `DASH_HOST` | `${DASH_SUBDOMAIN}.${BASE_DOMAIN}` | Dashboard full hostname | No |
-| `DASH_BASICAUTH` | (auto) | Enable Caddy basic auth for Dashboard | No |
-| `DASH_AUTH_USER` | `admin` | Basic auth username | No |
-| `DASH_AUTH_PASS` | (empty) | Basic auth password (prompted if needed) | Yes (if basic auth) |
-| `DASH_AUTH_HASH` | (empty) | Pre-hashed basic auth password | No |
-| `DASH_AUTH_FILE` | `/etc/caddy/dashboard.basicauth` | Basic auth file path | No |
-| `DASH_AUTH_REGEN` | `false` | Force regenerate basic auth hash | No |
-
 ### Traefik
 
 | Variable | Default | Description | Prompted? |
@@ -861,16 +890,7 @@ is_tty() {
 
 ### Conditional Logic Based on TTY
 
-**Example 1: Dashboard Install Prompt**
-```bash
-if [[ -z "${DASH_ENABLE}" ]]; then
-  DASH_ENABLE="$(is_tty && prompt "Install Kubernetes Dashboard?" "false" || echo "false")"
-fi
-```
-- **TTY:** Prompts user (default `false`)
-- **Non-TTY:** Sets to `false` without prompting
-
-**Example 2: Edge Proxy Selection**
+**Example: Edge Proxy Selection**
 ```bash
 if [[ -z "${EDGE_PROXY}" ]]; then
   if [[ "${MODE}" == "join" ]]; then

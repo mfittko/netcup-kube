@@ -5,7 +5,6 @@ Features
 - k3s server bootstrap/join
 - Traefik forced to NodePort (30080/30443) via HelmChartConfig
 - Optional edge TLS via Caddy (wildcard dns-01 using Netcup CCP DNS API, or http-01)
-- Optional Kubernetes Dashboard via Helm with Traefik Ingress and optional Caddy Basic Auth
 - Optional UFW setup with safe defaults
 - Advanced: Optional NAT gateway for private vLAN worker nodes (opt-in via `ENABLE_VLAN_NAT=true`)
 
@@ -13,7 +12,7 @@ Project layout
 - `bin/netcup-kube` – Go CLI binary (entrypoint)
 - `scripts/main.sh` – orchestrator and defaults
 - `scripts/lib/*.sh` – shared helpers
-- `scripts/modules/*.sh` – logical units (system, k3s, traefik, nat, dashboard, caddy, helm)
+- `scripts/modules/*.sh` – logical units (system, k3s, nat, caddy, ufw)
 - `cmd/netcup-kube/` – Go CLI source code
 - `internal/` – Go internal packages
 
@@ -71,16 +70,15 @@ Quick start (on the target Debian 13 server)
 3) To join another node: set MODE=join, provide `SERVER_URL` and `TOKEN` or `TOKEN_FILE` and run the same command.
 
 Commands
-- `bootstrap`: install/configure k3s server + Traefik NodePort, optionally Caddy + Dashboard
+- `bootstrap`: install/configure k3s server + Traefik NodePort, optionally Caddy
 - `join`: install/configure a k3s **agent** (worker)
-  - Defaults on join nodes: `EDGE_PROXY=none`, `DASH_ENABLE=false` (no prompts) unless explicitly set
+  - Defaults on join nodes: `EDGE_PROXY=none` (no prompt) unless explicitly set
 - `pair`: print a copy/paste worker join command (and optionally open UFW 6443 from a source IP/CIDR)
   - Run on the management node after bootstrap: `sudo ./bin/netcup-kube pair`
   - Optional: `sudo ./bin/netcup-kube pair --allow-from <worker-ip-or-cidr>`
 - `dns`: configure edge TLS via Caddy (default DNS-01 wildcard via Netcup DNS API)
   - DNS-01 wildcard (default): `sudo BASE_DOMAIN=example.com ./bin/netcup-kube dns`
   - HTTP-01 explicit hosts (can span multiple base domains): `sudo ./bin/netcup-kube dns --type edge-http --domains "abc.com,abc.org"`
-  - Optional dashboard host in HTTP-01 mode: `sudo ./bin/netcup-kube dns --type edge-http --domains "abc.com,abc.org" --dash-host "kube.abc.com"`
   - Safety: this overwrites `/etc/caddy/Caddyfile` and restarts Caddy (requires TTY confirmation or `CONFIRM=true`)
   - Add hosts to an HTTP-01 setup: `sudo ./bin/netcup-kube dns --type edge-http --add-domains "new.example.com"`. This changes only the host list of the first site and reloads Caddy (same confirmation).
 - `app`: stop, start, inspect, check and enter an installed recipe, or copy one of its passwords. See [docs/cli-contract.md](docs/cli-contract.md#5-netcup-kube-app).
@@ -161,10 +159,8 @@ Environment variables (selected)
 - SERVER_URL, TOKEN, TOKEN_FILE (required for `MODE=join`)
 - EDGE_PROXY=none|caddy, BASE_DOMAIN=example.com, ACME_EMAIL=user@example.com
 - CADDY_CERT_MODE=dns01_wildcard|http01 (default dns01_wildcard)
-- CADDY_HTTP01_HOSTS="kube.example.com demo.example.com" (optional; used for HTTP-01 mode)
+- CADDY_HTTP01_HOSTS="kube.example.com demo.example.com" (required for `bootstrap` with `CADDY_CERT_MODE=http01`)
 - NETCUP_CUSTOMER_NUMBER, NETCUP_DNS_API_KEY, NETCUP_DNS_API_PASSWORD (dns-01)
-- DASH_ENABLE=true|false (default prompts if EDGE_PROXY=caddy)
-- DASH_AUTH_REGEN=true (optional; force regenerating dashboard basic auth hash)
 - CONFIRM=true (required for non-interactive runs of commands that would overwrite configs / open firewall rules)
 
 Advanced: vLAN NAT Gateway (optional)
