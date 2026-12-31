@@ -109,7 +109,7 @@ Platform Postgres auto-detection (Bitnami `svc/postgres-postgresql`, only with `
 
 Reruns without `--create-secret` keep the existing Secret; the MySQL step rebuilds `DATABASE_URL` from `<release>-mysql-auth` and does not need the flag.
 
-Enable Prometheus metrics with kube-prometheus-stack:
+Let `kube-prometheus-stack` collect the metrics. This adds a ServiceMonitor when the Prometheus Operator is present:
 
 ```bash
 CONFIRM=true \
@@ -125,7 +125,7 @@ LLM_PROXY_ENABLE_REDIS_DASHBOARD=true \
 netcup-kube install g-way
 ```
 
-Disable metrics (if you don’t want Prometheus scraping):
+Omit the ServiceMonitor (default). The metrics page and the scrape annotations of the service stay on, because [values.yaml](values.yaml) sets them:
 
 ```bash
 CONFIRM=true \
@@ -331,7 +331,7 @@ Two settings need care up to 0.2.0, that is before the update and after a way ba
 
 The totals `llm_proxy_requests_total` and `llm_proxy_errors_total` rise with 0.3.0. They now also count streams, cache hits, denied requests and failed connections. Check alerts with fixed limits.
 
-The metrics page inside the cluster now shows requests, durations and tokens by project ID and model name. The recipe turns this on, because [values.yaml](values.yaml) sets `metrics.enabled`. The page has no login. The public names do not serve it, because the recipe publishes only `/v1` and `/health`.
+The metrics page inside the cluster now shows requests, durations and tokens by project ID and model name. The recipe always turns this on, because [values.yaml](values.yaml) sets `metrics.enabled`. `LLM_PROXY_ENABLE_METRICS=false` only omits the ServiceMonitor. The page has no login. The public names do not serve it, because the recipe publishes only `/v1` and `/health`.
 
 ### If the update fails
 
@@ -358,6 +358,8 @@ netcup-kube install g-way --chart-version 0.1.4 --image-repo ghcr.io/mfittko/g-w
 ```
 
 Pass all three version and image options, because the old versions have another image address. For 0.2.0, replace the version in both places.
+
+If the dispatcher runs, run the `XPENDING` command again after the way back. An event that was in delivery when the dispatcher of 0.3.0 stopped can stay pending. The old version claims such an event only when no new event arrives. If the count does not return to `0`, pause the traffic until it does.
 
 The database needs no restore, because the stored formats did not change. A local test ran 0.1.4 on a MySQL database that 0.3.0 had used. Admins sign in again. The faults of the old version return. The images up to 0.2.0 have only the command `llm-proxy`, so change scripts that call `gway`. A later run without the three options updates the installation again.
 
@@ -411,18 +413,20 @@ This recipe can also use cluster-scoped dependencies installed via other recipes
   - `env.LLM_PROXY_EVENT_BUS=redis-streams`
   - `env.REDIS_ADDR=redis-master.platform.svc.cluster.local:6379`
   - Redis-backed HTTP cache (`env.HTTP_CACHE_BACKEND=redis`)
-- **Prometheus**: If `kube-prometheus-stack` is installed and `LLM_PROXY_ENABLE_METRICS=true`, the recipe enables:
+- **Prometheus**: The recipe always enables these parts, because [values.yaml](values.yaml) sets them:
 
   - Prometheus metrics at `/metrics/prometheus` on the service inside the cluster
-  - ServiceMonitor for automatic scraping (when Prometheus Operator is available)
   - Service annotations for vanilla Prometheus scraping
+
+  `LLM_PROXY_ENABLE_METRICS=true` adds a ServiceMonitor for automatic scraping when the Prometheus Operator is present, for example from `kube-prometheus-stack`. The value `false` only omits the ServiceMonitor.
 
 If Redis appears to require AUTH (Bitnami Redis `secret/redis` exists), the recipe keeps `env.LLM_PROXY_EVENT_BUS=in-memory` because llm-proxy currently cannot authenticate to Redis for the event bus.
 
 Control platform auto-usage:
 
 ```bash
-# Disable auto-usage of platform dependencies (and rely on defaults)
+# Disable auto-usage of platform dependencies (and rely on defaults).
+# LLM_PROXY_ENABLE_METRICS=false only omits the ServiceMonitor. The metrics page stays on.
 LLM_PROXY_USE_PLATFORM_POSTGRES=false \
 LLM_PROXY_USE_PLATFORM_REDIS=false \
 LLM_PROXY_ENABLE_METRICS=false \
