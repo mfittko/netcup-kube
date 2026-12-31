@@ -16,7 +16,7 @@
 [renovate.json](../renovate.json) writes the objective, the acceptance criteria and the definition of done into the text of each pull request. The gates of dev-loops read them there.
 
 - Check each criterion, and put the results into one comment on the pull request. If a criterion is for another kind of update, it does not apply, and the comment says so.
-- Do not tick the checkboxes. The gates do not need the ticks. Renovate builds the text again on each run and [replaces a text that differs](https://github.com/renovatebot/renovate/blob/45.60.2/lib/workers/repository/update/pr/index.ts), so ticks and other edits are lost.
+- Do not tick the checkboxes. The gates do not need the ticks. As long as only Renovate has pushed to the branch, it builds the text again on each run and [replaces a text that differs](https://github.com/renovatebot/renovate/blob/45.60.2/lib/workers/repository/update/pr/index.ts), so ticks and other edits are lost. After a commit by someone else, Renovate [leaves the text and the branch alone](https://github.com/renovatebot/renovate/blob/45.60.2/lib/workers/repository/update/branch/index.ts).
 - A merge does not change a cluster. For the live update, see "How an update reaches the cluster" in the [README](../README.md).
 
 ## Add a version to recipes.conf
