@@ -85,11 +85,10 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   run recipe_kdelete networkpolicy/claude-pod -n "${NAMESPACE}"
   exit_if_dry_run
   log "claude-pod is uninstalled. The PVC and the namespace stay, and a new install uses them again."
-  echo "The next commands use the current context of your shell, so select the cluster of this install first."
   echo "Delete the logins, the checkouts and all other files of the pod (this cannot be undone):"
-  echo "  kubectl -n ${NAMESPACE} delete pvc/claude-pod"
+  echo "  ${kubectl} -n ${NAMESPACE} delete pvc/claude-pod"
   echo "Delete the namespace too, if nothing else uses it:"
-  echo "  kubectl delete namespace ${NAMESPACE}"
+  echo "  ${kubectl} delete namespace ${NAMESPACE}"
   exit 0
 fi
 

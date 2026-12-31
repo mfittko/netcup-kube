@@ -251,10 +251,10 @@ refuse "requires CONFIRM=true" -- --uninstall
 export CONFIRM=true
 delete="delete --ignore-not-found=true"
 STUB_FAIL="deployment/claude-pod" refuse "" -- --uninstall
-expect 0 "select the cluster of this install first" -- --uninstall --namespace second
+expect 0 "claude-pod is uninstalled. The PVC and the namespace stay" -- --uninstall --namespace second
 expect_writes "${delete} --cascade=foreground deployment/claude-pod -n second
 ${delete} networkpolicy/claude-pod -n second"
-[[ "${OUT}" == *"current context of your shell"*"  kubectl -n second delete pvc/claude-pod"*"  kubectl delete namespace second"* ]] || fail "wrong output of the uninstall"
+[[ "${OUT}" == *"  ${kubectl} -n second delete pvc/claude-pod"*"  ${kubectl} delete namespace second"* && "${OUT}" != *"current context of your shell"* ]] || fail "wrong output of the uninstall"
 
 if ((fails > 0)); then
   echo "${fails} check(s) failed"
