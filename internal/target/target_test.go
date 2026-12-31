@@ -615,6 +615,7 @@ func TestKubercControl(t *testing.T) {
 	view := func(policy string) string {
 		return `{"kind":"Preference","apiVersion":"kubectl.config.k8s.io/v1beta1","defaults":[{"command":"get","options":[{"name":"server","default":"https://a.example"}]}],"aliases":[{"name":"g","command":"get"}]` + policy + `}`
 	}
+	v1 := func(view string) string { return strings.Replace(view, "k8s.io/v1beta1", "k8s.io/v1", 1) }
 	cases := []struct {
 		name, kuberc, view string
 		home, fail         bool
@@ -629,6 +630,13 @@ func TestKubercControl(t *testing.T) {
 			wantProjection: `{"apiVersion":"kubectl.config.k8s.io/v1beta1","kind":"Preference","credentialPluginPolicy":"Allowlist","credentialPluginAllowlist":[{"command":"/bin/x"}]}`},
 		{name: "no policy", kuberc: "prefs", view: view(""),
 			wantProjection: `{"apiVersion":"kubectl.config.k8s.io/v1beta1","kind":"Preference"}`},
+		{name: "v1 DenyAll", home: true, view: v1(view(`,"credentialPluginPolicy":"DenyAll"`)),
+			wantProjection: `{"apiVersion":"kubectl.config.k8s.io/v1","kind":"Preference","credentialPluginPolicy":"DenyAll"}`},
+		{name: "v1 Allowlist", kuberc: "prefs", view: v1(view(`,"credentialPluginPolicy":"Allowlist","credentialPluginAllowlist":[{"command":"/bin/x"}]`)),
+			wantProjection: `{"apiVersion":"kubectl.config.k8s.io/v1","kind":"Preference","credentialPluginPolicy":"Allowlist","credentialPluginAllowlist":[{"command":"/bin/x"}]}`},
+		{name: "v1 unknown kind", kuberc: "prefs", view: `{"kind":"Other","apiVersion":"kubectl.config.k8s.io/v1"}`, wantErr: true},
+		{name: "v1 unknown top-level key", kuberc: "prefs", view: v1(view(`,"overrides":{"server":"SECRET"}`)), wantErr: true},
+		{name: "unknown version v2", kuberc: "prefs", view: `{"kind":"Preference","apiVersion":"kubectl.config.k8s.io/v2"}`, wantErr: true},
 		{name: "unknown apiVersion", kuberc: "prefs", view: `{"kind":"Preference","apiVersion":"example.com/v9"}`, wantErr: true},
 		{name: "unknown kind", kuberc: "prefs", view: `{"kind":"Other","apiVersion":"kubectl.config.k8s.io/v1beta1"}`, wantErr: true},
 		{name: "unknown top-level key", kuberc: "prefs", view: view(`,"overrides":{"server":"SECRET"}`), wantErr: true},
