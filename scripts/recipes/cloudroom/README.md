@@ -213,7 +213,7 @@ Your review of the upstream changes is the main protection, together with the mi
 For an urgent fix, do not wait for the minimum age. Change the pins in `Dockerfile.cloudroom` in your own pull request:
 
 - Core: `CORE_VERSION` and both `core_sha256` values.
-- Claude Code: `CLAUDE_CODE_VERSION`. Use the version that `core/install/update.py` of the new Core release names.
+- Claude Code: `CLAUDE_CODE_VERSION`. Use the version that `core/install/update.py` of the selected Core release names, or a higher one. Upstream did not test a higher version with Core.
 - `gh`: `GH_VERSION` and both `gh_sha256` values.
 - `bun`: `BUN_VERSION`. Use the version in the `packageManager` value of dev-loops.
 - Base image: the digest in `NODE_IMAGE`, and the Node.js version in the comment above it.
