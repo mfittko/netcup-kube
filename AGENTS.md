@@ -92,7 +92,7 @@ When someone asks to "add an install recipe", the expected change is:
   - Source helpers:
     - `source "${SCRIPTS_DIR}/lib/common.sh"`
     - `source "${SCRIPTS_DIR}/recipes/lib.sh"`
-  - With this line, the recipe refuses `--dry-run`. If its dry run writes nothing to the cluster, for install and uninstall, declare the preview on the same line: `RECIPE_HAS_DRY_RUN=true source "${SCRIPTS_DIR}/recipes/lib.sh"`. Add a test that proves both cases.
+  - With this line, the recipe refuses `--dry-run`. If its dry run writes nothing to the cluster, for install and uninstall, declare the preview on the same line: `RECIPE_HAS_DRY_RUN=true source "${SCRIPTS_DIR}/recipes/lib.sh"`. Then add the recipe to the preview lists in `docs/cli-contract.md` and `.claude/skills/netcup-kube/SKILL.md`. Add a test that proves both cases.
   - Implement `usage()` and support `-h|--help`
   - Support both `--flag value` and `--flag=value` where reasonable
   - For destructive actions (uninstall, overwriting configs), gate with `recipe_confirm_or_die` and allow `CONFIRM=true` for non-TTY
