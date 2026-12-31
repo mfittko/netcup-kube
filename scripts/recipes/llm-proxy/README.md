@@ -496,7 +496,7 @@ To use Redis, either:
 - Enable platform Redis usage via `LLM_PROXY_USE_PLATFORM_REDIS=true` (only works when it does **not** require AUTH), or
 - Install two dedicated Redis servers with AUTH disabled (insecure) via `--enable-redis` or `LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH=true`.
 
-The dedicated servers use the official image `redis` with a metrics exporter. `<release>-redis-events` writes each event to an append-only file on a volume. `<release>-redis-cache` writes nothing to disk. Every pod of the cluster can reach both servers. With `--enable-redis`, the release name has at most 39 characters.
+The dedicated servers use the official image `redis` with a metrics exporter. `<release>-redis-events` writes each event to an append-only file on a volume. `<release>-redis-cache` writes nothing to disk. Every pod of the cluster can reach both servers. With `--enable-redis`, the release name must be a lowercase DNS label of at most 39 characters that starts with a letter.
 
 This enables:
 - `env.LLM_PROXY_EVENT_BUS=redis-streams`

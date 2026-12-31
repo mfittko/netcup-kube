@@ -35,7 +35,12 @@ case "$*" in
   'get deployment '*) echo deployment.apps/smoke ;;
   'get statefulset '*) echo statefulset.apps/smoke ;;
   'create namespace '*) echo 'kind: Namespace' ;;
-  'get crd servicemonitors.monitoring.coreos.com' | 'delete --ignore-not-found=true servicemonitor '*) [[ "${STUB_OPERATOR:-}" == true ]] ;;
+  'get crd servicemonitors.monitoring.coreos.com') [[ "${STUB_OPERATOR:-}" == true ]] ;;
+  'get crd servicemonitors.monitoring.coreos.com -o name --ignore-not-found')
+    [[ "${STUB_FAIL:-}" != read ]] || exit 1
+    [[ "${STUB_OPERATOR:-}" != true ]] || echo customresourcedefinition.apiextensions.k8s.io/servicemonitors.monitoring.coreos.com
+    ;;
+  'delete --ignore-not-found=true servicemonitor '*) [[ "${STUB_OPERATOR:-}" == true && "${STUB_FAIL:-}" != delete ]] ;;
   '-n smoke-ns rollout status statefulset/llm-proxy-redis-'*) [[ "$*" != *"${STUB_NOT_READY:-none}"* ]] ;;
   'delete --ignore-not-found=true statefulset,service '*) ;;
   'apply -f -' | 'create -f -' | 'replace -f -')
@@ -292,6 +297,8 @@ refuses() { # <message> [<option>...]
 }
 refuses --release --release 9-gateway
 refuses --release --release "a234567890123456789012345678901234567890"
+# In this macOS locale, [a-z] matches uppercase letters. A machine without the locale uses C.
+LC_ALL=en_US.US-ASCII refuses --release --release Gateway
 refuses --namespace --namespace 'smoke_ns'
 for name in CPU_REQUEST CPU_LIMIT MEMORY_REQUEST MEMORY_LIMIT; do
   for prefix in LLM_PROXY_REDIS_ LLM_PROXY_REDIS_EXPORTER_; do
@@ -303,15 +310,21 @@ for name in CPU_REQUEST CPU_LIMIT MEMORY_REQUEST MEMORY_LIMIT; do
   done
 done
 
+monitors='delete --ignore-not-found=true servicemonitor llm-proxy-redis-events-metrics llm-proxy-redis-cache-metrics -n smoke-ns
+'
 for operator in true false; do
   STUB_OPERATOR="${operator}" CONFIRM=true redis_ok --uninstall
+  [[ "${operator}" == true ]] || monitors=""
   # The claim data-llm-proxy-redis-events-0 is in no call.
-  [[ "$(writes | tail -n 4)" == 'helm uninstall llm-proxy-redis-events --namespace smoke-ns
+  [[ "$(writes)" == *"helm uninstall llm-proxy-redis-events --namespace smoke-ns
 helm uninstall llm-proxy-redis-cache --namespace smoke-ns
-delete --ignore-not-found=true servicemonitor llm-proxy-redis-events-metrics llm-proxy-redis-cache-metrics -n smoke-ns
-delete --ignore-not-found=true statefulset,service llm-proxy-redis-events llm-proxy-redis-cache -n smoke-ns' ]] || fail "unexpected uninstall: $(writes)"
+${monitors}delete --ignore-not-found=true statefulset,service llm-proxy-redis-events llm-proxy-redis-cache -n smoke-ns" ]] || fail "unexpected uninstall: $(writes)"
   if grep -qiE 'pvc|persistentvolume' "${STUB_LOG}"; then fail "the uninstall touches a volume"; fi
 done
+if STUB_OPERATOR=true STUB_FAIL=delete CONFIRM=true redis_run --uninstall; then fail "the uninstall hides a failed delete of the ServiceMonitors"; fi
+grep -q ' delete --ignore-not-found=true servicemonitor ' "${STUB_LOG}"
+if STUB_OPERATOR=true STUB_FAIL=read CONFIRM=true redis_run --uninstall; then fail "the uninstall hides a failed read of the cluster"; fi
+[[ -z "$(writes)" ]] || fail "a write after the failed read: $(writes)"
 unset STUB_APPLIED
 
 # Exercise file decoding through the real CLI before recipe environment forwarding.
@@ -394,8 +407,9 @@ grep -q 'CONFIRM=true' "${fixture}/output"
 : > "${STUB_LOG}"
 DRY_RUN=true CONFIRM=true bash scripts/recipes/llm-proxy/install.sh --uninstall > "${fixture}/output" 2>&1
 grep -q '^\[DRY_RUN\] helm uninstall llm-proxy ' "${fixture}/output"
-if [[ "$(cat "${STUB_LOG}")" != "${fixture}/kubeconfig config current-context" ]]; then
-  echo 'Dry-run uninstall made another call than the read of the context' >&2
+if [[ "$(cat "${STUB_LOG}")" != "${fixture}/kubeconfig config current-context
+${fixture}/kubeconfig get crd servicemonitors.monitoring.coreos.com -o name --ignore-not-found" ]]; then
+  echo 'Dry-run uninstall made another call than the two reads' >&2
   exit 1
 fi
 echo 'llm-proxy Secret entry-point smoke passed'

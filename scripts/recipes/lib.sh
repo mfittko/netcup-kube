@@ -40,6 +40,7 @@ recipe_confirm_or_die() {
 
 # require_form <option> <value> <anchored pattern> <accepted form>: the values go into YAML and sed.
 require_form() {
+  local LC_ALL=C # In some locales, [a-z] also matches uppercase letters.
   [[ "$2" =~ $3 ]] || die "$1 must be $4."
 }
 

@@ -394,7 +394,7 @@ if [[ "${UNINSTALL}" != "true" ]]; then
     for name in CPU_REQUEST CPU_LIMIT MEMORY_REQUEST MEMORY_LIMIT \
       EXPORTER_CPU_REQUEST EXPORTER_CPU_LIMIT EXPORTER_MEMORY_REQUEST EXPORTER_MEMORY_LIMIT; do
       value="DEFAULT_REDIS_${name}"
-      require_form "LLM_PROXY_REDIS_${name}" "${!value}" '^[0-9]+(\.[0-9]+)?(m|[kMGTPE]|[KMGTPE]i)?$' "a Kubernetes quantity, for example 250m or 256Mi"
+      require_form "LLM_PROXY_REDIS_${name}" "${!value}" '^[0-9]+(\.[0-9]+)?(m|[kMGTPE]|[KMGTPE]i)?$' "a number with an optional Kubernetes suffix, for example 0.5, 250m or 256Mi"
     done
   fi
   [[ "${FORCE_REDIS_UPGRADE}" != "true" ]] ||
@@ -404,6 +404,8 @@ kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
   recipe_confirm_or_die "Uninstall llm-proxy (Helm release '${RELEASE}') and its dedicated MySQL and Redis instances from namespace ${NAMESPACE}"
+  # Without the Prometheus Operator, the cluster does not know the kind ServiceMonitor, and kubectl fails for it.
+  monitor_crd="$(read_object get crd servicemonitors.monitoring.coreos.com -o name)"
   log "Uninstalling llm-proxy from namespace: ${NAMESPACE}"
   run helm uninstall "${RELEASE}" --namespace "${NAMESPACE}" || true
   run helm uninstall "${RELEASE}-mysql" --namespace "${NAMESPACE}" || true
@@ -412,8 +414,7 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   # Older recipe versions installed the servers for the events and the cache with the Bitnami chart.
   run helm uninstall "${RELEASE}-redis-events" --namespace "${NAMESPACE}" || true
   run helm uninstall "${RELEASE}-redis-cache" --namespace "${NAMESPACE}" || true
-  # Without the Prometheus Operator, the cluster does not know this kind.
-  run recipe_kdelete servicemonitor "${RELEASE}-redis-events-metrics" "${RELEASE}-redis-cache-metrics" -n "${NAMESPACE}" || true
+  [[ -z "${monitor_crd}" ]] || run recipe_kdelete servicemonitor "${RELEASE}-redis-events-metrics" "${RELEASE}-redis-cache-metrics" -n "${NAMESPACE}"
   # The claim of the events server stays.
   run recipe_kdelete statefulset,service "${RELEASE}-redis-events" "${RELEASE}-redis-cache" -n "${NAMESPACE}"
   exit 0
