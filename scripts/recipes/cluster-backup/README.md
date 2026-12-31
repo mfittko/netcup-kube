@@ -48,17 +48,44 @@ With `netcup-kube remote install`, the certificate file must be on the server.
 
 ## Check the first backup
 
-Start both jobs by hand, one after the other. The last line of the first log starts with `OK: backup-`, and the last line of the second log starts with `OK: the newest copy is`:
+Start both jobs by hand, one after the other.
+
+1. Start the pack job. The second command must print `condition met`, and the log must contain a line that starts with `OK: backup-`:
+
+   ```bash
+   kubectl -n cluster-backup create job pack-first --from=cronjob/cluster-backup-pack
+   kubectl -n cluster-backup wait --for=condition=Complete --timeout=10m job/pack-first
+   kubectl -n cluster-backup logs job/pack-first
+   ```
+
+2. Start the copy job only after the pack job succeeded. The last line of its log must start with `OK: the newest copy is`:
+
+   ```bash
+   kubectl -n cluster-backup create job copy-first --from=cronjob/cluster-backup-copy
+   kubectl -n cluster-backup wait --for=condition=Complete --timeout=10m job/copy-first
+   kubectl -n cluster-backup logs job/copy-first
+   ```
+
+3. Delete both jobs:
+
+   ```bash
+   kubectl -n cluster-backup delete job pack-first copy-first
+   ```
+
+`kubectl wait` does not stop early when a job fails. It ends with `timed out waiting for the condition`. Then read the state of the job and its log, where a line with `FAILED` names the cause:
 
 ```bash
-kubectl -n cluster-backup create job pack-first --from=cronjob/cluster-backup-pack
-kubectl -n cluster-backup logs -f --pod-running-timeout=5m job/pack-first
-kubectl -n cluster-backup create job copy-first --from=cronjob/cluster-backup-copy
-kubectl -n cluster-backup logs -f --pod-running-timeout=5m job/copy-first
-kubectl -n cluster-backup delete job pack-first copy-first
+kubectl -n cluster-backup get jobs
+kubectl -n cluster-backup logs 'job/<name of the job>'
 ```
 
-If the pod of the pack job does not start, a path on the server node is missing. `kubectl -n cluster-backup describe pod -l app=cluster-backup-pack` names it.
+If the second command reports `waiting to start`, the pod did not start. The events at the end of this output name the reason, for example a missing path on the server node:
+
+```bash
+kubectl -n cluster-backup describe pod -l 'job-name=<name of the job>'
+```
+
+Correct the cause and delete the failed job with `kubectl -n cluster-backup delete 'job/<name of the job>'`. Then repeat its step.
 
 ## Monitor the backup
 
@@ -79,22 +106,29 @@ If the cluster has the [kube-prometheus-stack](../kube-prometheus-stack/README.m
 
 ## Test a restore
 
-Test the restore after the install and after each change of the key pair. You need SSH to the backup node, the private key, OpenSSL 3 (see the [prerequisites](#prerequisites)) and Docker. Run the commands on your own computer, outside a Git repository. The `ssh` commands in this file need a user that can run `sudo` without a password.
+Test the restore after the install and after each change of the key pair. You need SSH to the backup node, the private key, OpenSSL 3 (see the [prerequisites](#prerequisites)) and Docker. Run the commands on your own computer, outside a Git repository. In this file, `<user>` is a user that can run `sudo` on the node. If `sudo` needs a password, the commands with `ssh -t` ask for it.
 
 1. List the copies. The newest one has the latest time in its name:
 
    ```bash
-   ssh <user>@<backup node> "sudo sh -c 'ls /var/lib/rancher/k3s/storage/*_cluster-backup_cluster-backup-copy/backup-*/manifest.json'"
+   ssh -t <user>@<backup node> "sudo sh -c 'ls /var/lib/rancher/k3s/storage/*_cluster-backup_cluster-backup-copy/backup-*/manifest.json'"
    ```
 
-2. Fetch the newest copy. `<folder>` is its path without `/manifest.json`. The checksum must be equal to `archive.sha256` in the manifest:
+2. Fetch the newest copy. `<folder>` is its path without `/manifest.json`. The first command puts a copy that belongs to `<user>` into the home directory on the node:
 
    ```bash
+   ssh -t <user>@<backup node> 'sudo cp -RT <folder> cluster-copy && sudo chown -R "$(id -u):$(id -g)" cluster-copy'
    umask 077
    mkdir cluster-restore && cd cluster-restore
-   ssh <user>@<backup node> 'sudo tar -C <folder> -cf - .' | tar -xf -
+   scp '<user>@<backup node>:cluster-copy/*' .
    openssl dgst -sha256 cluster.tar.cms
    cat manifest.json
+   ```
+
+   The checksum must be equal to `archive.sha256` in the manifest. If it is, delete the copy in the home directory:
+
+   ```bash
+   ssh <user>@<backup node> 'rm -r cluster-copy'
    ```
 
 3. Write the private key to `cluster-backup.key.pem` in this directory with an editor. Then decrypt the archive. The result contains all Secrets in plain text:
@@ -144,13 +178,22 @@ Leave K3s on the backup node installed. `k3s-agent-uninstall.sh` deletes the cop
    netcup-kube remote --host <new server> --user <user> build
    ```
 
-   Then set the name and send the files. `<path>` is the directory that contains `cluster-restore`. The second command stops cloud-init from changing the name at a reboot:
+   Then set the name. The second command stops cloud-init from changing it at a reboot. From then on, `sudo` can print `unable to resolve host`, and the commands work in spite of this message:
 
    ```bash
-   ssh <user>@<new server> 'sudo hostnamectl set-hostname <server node>'
-   ssh <user>@<new server> 'sudo sh -c "mkdir -p /etc/cloud/cloud.cfg.d; echo preserve_hostname: true > /etc/cloud/cloud.cfg.d/99-hostname.cfg"'
-   ssh <user>@<new server> 'sudo sh -c "umask 077; mkdir /root/restore; tar -C /root/restore -xf -"' < <path>/cluster-restore/cluster.tar
+   ssh -t <user>@<new server> 'sudo hostnamectl set-hostname <server node>'
+   ssh -t <user>@<new server> 'sudo sh -c "mkdir -p /etc/cloud/cloud.cfg.d; echo preserve_hostname: true > /etc/cloud/cloud.cfg.d/99-hostname.cfg"'
    ```
+
+   Then send the files. `<path>` is the directory that contains `cluster-restore`. `cluster.tar` holds all Secrets in plain text, so the first command creates a directory with the mode 700 before any data arrives. Only `<user>` and root can read the file in it. The last command unpacks the file as root and then deletes it with its directory:
+
+   ```bash
+   ssh <user>@<new server> 'mkdir -m 700 cluster-upload' &&
+     scp <path>/cluster-restore/cluster.tar '<user>@<new server>:cluster-upload/'
+   ssh -t <user>@<new server> 'sudo sh -c "umask 077; mkdir -p /root/restore && tar -C /root/restore -xf cluster-upload/cluster.tar" && rm -r cluster-upload'
+   ```
+
+   If a command fails, run `ssh <user>@<new server> 'rm -rf cluster-upload'` and repeat this block. The plain file must not stay on the server.
 
 3. On the new server, open a root shell with `sudo -i`. In `/root/restore/etc/rancher/k3s/config.yaml`, replace every address of the old server (`node-ip`, `node-external-ip`, `tls-san`), and check `flannel-iface`. Then install K3s without a start and restore the snapshot. Only this restore needs the old token:
 
@@ -219,14 +262,16 @@ Leave K3s on the backup node installed. `k3s-agent-uninstall.sh` deletes the cop
    If you had to replace this node too, its log can show `Node password rejected`. Run `k3s kubectl delete node <backup node>` on the server. This also deletes the Secret with the old node password, and the node joins by itself.
 
 7. Change the DNS records to the new address, and `MGMT_HOST` in your `<deployment.env>`. In the netcup control panel, set the reverse DNS entry of the new address and the firewall rules as for the old server. For Stalwart, its [prerequisites](../stalwart/README.md#prerequisites) list both. When the names resolve to the new address, run `systemctl restart caddy` on the new server. Caddy then loads the restored files and requests new certificates, because the archive holds none.
-8. Restore the data of the apps. Volumes on the backup node still have their data. The pods with a volume on the lost server wait, because its directory `does not exist`. List the directories on the new server:
+8. Restore the data of the apps. Volumes on the backup node still have their data. The pods with a volume on the lost server wait, because the directory of the volume `does not exist`. List the claims with their nodes and directories on the new server:
 
    ```bash
    k3s kubectl get pv -o custom-columns='CLAIM:.spec.claimRef.name,NODE:.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0],PATH:.spec.local.path'
    mkdir -p -m 700 /var/lib/rancher/k3s/storage
    ```
 
-   Then take one app after the other. Create its directory with `mkdir -m 777 '<path>'`, and follow only the section of its README that restores the data. The app starts empty within a few minutes, and its backup job can then push out good backups. For Stalwart, the section is [Restore](../stalwart/README.md#restore). Skip the section about the loss of the mail node, because that one sets up a new cluster.
+   Then take one app after the other. An app can have several claims on the lost server. Create the directory of each of them with `mkdir -m 777 '<path>'`, and follow only the section of its README that restores the data. The app starts empty within a few minutes, and its backup job can then push out good backups.
+
+   Stalwart has the claims `stalwart` and `stalwart-backup` on the mail node. Its section is [Restore](../stalwart/README.md#restore). Skip the section about the loss of the mail node, because this guide replaces it.
 
    For `cluster-backup`, create the directory of the claim `cluster-backup`. The new server has no snapshot before the next scheduled one, so run `k3s etcd-snapshot save` there. Then repeat [the first backup](#check-the-first-backup).
 9. When everything works, run `rm -r /root/restore` on the new server, and delete `cluster-restore` on your computer.

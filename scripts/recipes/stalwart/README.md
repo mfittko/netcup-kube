@@ -506,7 +506,9 @@ Nothing starts the mail server on another node. You rebuild it by hand from the 
      netcup-kube install stalwart --uninstall
      ```
 
-   - If the control plane ran only on the lost node, set up a new cluster. The backup node must leave the old cluster before it can join the new one, and this deletes the copies on it. Complete step 1 first.
+   - If the control plane ran only on the lost node, look first for a copy of the [cluster-backup](../cluster-backup/README.md) recipe on the backup node. With such a copy and its private key, follow the guide [Rebuild after the loss of the server node](../cluster-backup/README.md#rebuild-after-the-loss-of-the-server-node) in place of the steps below. It restores the old cluster and keeps the backup node with its copies.
+
+     Set up a new cluster only without such a copy. The backup node must leave the old cluster before it can join the new one, and this deletes the copies on it. Complete step 1 first.
 
 3. Choose the nodes. The recipe needs two different nodes, so add one if only one is left. If the old backup node becomes the mail node, another node must become the backup node. In a cluster that still has the old claim, [change the backup node](#change-the-backup-node) in the same step, with the new names for `--node` and `--backup-node`.
 4. Prepare the new mail node as in the [prerequisites](#prerequisites): the netcup firewall, the A record and the reverse DNS entry. Then [install](#install) the recipe, and add the host to Caddy with the command that the install prints.
