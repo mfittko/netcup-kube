@@ -9,6 +9,23 @@
   "automerge": false,
   "prConcurrentLimit": 3,
   "prHourlyLimit": 0,
+  "prBodyNotes": [
+    "## Objective",
+    "Update the pinned versions in the table above after a review. The merge changes no cluster. The live update of a recipe needs its own approval.",
+    "## In scope",
+    "- The updates in the table above, and the changes in this repository that they need.",
+    "## Acceptance criteria",
+    "- [ ] Each new version exists at its source. The change list since the old version has no step that this repository must handle, or the review names the step.",
+    "- [ ] For a chart, a manifest or an image: the review compared the rendered output of both versions with the values of the recipes that use it, and each image can be loaded without a login.",
+    "- [ ] For Go and GitHub Actions: the change list has no break for the way this repository uses the update.",
+    "## Definition of done",
+    "- [ ] CI is green at the PR head.",
+    "- [ ] A review comment gives the result for each acceptance criterion.",
+    "## Non-goals",
+    "- A change of a cluster.",
+    "## Open questions and risks",
+    "- The review comment names them."
+  ],
   "customManagers": [
     {
       "customType": "regex",

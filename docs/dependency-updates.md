@@ -11,6 +11,14 @@
   - Updates without a release date. The registry `ghcr.io`, which holds the Trivy image, gives no dates. Single versions on `docker.io` can also have no date, for example of the PostgreSQL chart.
 - A run by hand ignores the Monday schedule: `gh workflow run renovate.yml`. The other rules still apply.
 
+## Review a pull request
+
+[renovate.json](../renovate.json) writes the objective, the acceptance criteria and the definition of done into the text of each pull request. The gates of dev-loops read them there.
+
+- Check each criterion, and put the results into one comment on the pull request. If a criterion is for another kind of update, it does not apply, and the comment says so.
+- Do not tick the checkboxes. The gates do not need the ticks. As long as only Renovate has pushed to the branch, it builds the text again on each run and [replaces a text that differs](https://github.com/renovatebot/renovate/blob/45.60.2/lib/workers/repository/update/pr/index.ts), so ticks and other edits are lost. After a commit by someone else, Renovate [leaves the text and the branch alone](https://github.com/renovatebot/renovate/blob/45.60.2/lib/workers/repository/update/branch/index.ts).
+- A merge does not change a cluster. For the live update, see "How an update reaches the cluster" in the [README](../README.md).
+
 ## Add a version to recipes.conf
 
 Put one of these comments directly above the entry. The test `tests/integration/dependency-pins.sh` fails without it.
@@ -61,4 +69,3 @@ Renew the key when someone else could have read it, or when the workflow fails w
 - GitHub creates alerts for GitHub Actions [only when a workflow names a version](https://docs.github.com/en/code-security/reference/supply-chain-security/dependency-graph-supported-package-ecosystems). The workflows here name a commit, so a fix for an action arrives as a normal update.
 - `govulncheck` in CI covers the Go modules and the Go standard library. It runs for each pull request and on Monday, and it fails only for a vulnerability in a function that the code calls.
 - GitHub turns off the daily schedule after 60 days without activity in the repository. `gh workflow enable renovate.yml` turns it on again.
-- A pull request does not change a cluster. See "How an update reaches the cluster" in the [README](../README.md).
