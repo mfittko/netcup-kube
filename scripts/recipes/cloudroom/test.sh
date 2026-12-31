@@ -95,8 +95,8 @@ AUTHKEY="tskey-auth-canary1-fixture"
 AUTHKEY2="tskey-auth-canary2-fixture"
 export PATH="${TMP}/bin:${PATH}" KUBECONFIG="${TMP}/kubeconfig"
 export STATE="${TMP}/state" CALLS="${TMP}/calls" WRITES="${TMP}/writes"
-unset DRY_RUN CONFIRM STORAGE CLOUDROOM_NODE TS_AUTHKEY STUB_FAIL STUB_FAIL_WRITE STUB_NAMESPACE STUB_SCHEDULED_NODE \
-  STUB_KUBECONFIG NETCUP_KUBE_CONFIG_SOURCE
+unset DRY_RUN CONFIRM STORAGE CLOUDROOM_NODE CLOUDROOM_REMOTE_CONTROL_DIR TS_AUTHKEY STUB_FAIL STUB_FAIL_WRITE \
+  STUB_NAMESPACE STUB_SCHEDULED_NODE STUB_KUBECONFIG NETCUP_KUBE_CONFIG_SOURCE
 # The options of each printed command, which name the cluster of the run.
 target="--kubeconfig ${TMP}/kubeconfig --context my\\ context"
 : > "${CALLS}"
@@ -217,6 +217,7 @@ if grep -Eiq 'add:|privileged:|hostNetwork|hostPath|hostPID|funnel|__' "${STATE}
 core="$(container cloudroom)"
 sidecar="$(container tailscale)"
 [[ "${core}" == *$'name: CLOUDROOM_LISTEN\n              value: "127.0.0.1:9840"'* ]] || fail "Core does not listen on loopback"
+[[ "${core}" == *$'name: CLOUDROOM_REMOTE_CONTROL_DIR\n              value: ""\n'* ]] || fail "Remote Control is not off by default"
 if grep -Eiq 'ts_|tailscale|/data' <<< "${core}"; then fail "Core has Tailscale settings or state"; fi
 [[ "$(grep -c 'name: data' <<< "${core}")" == "$(grep -c 'subPath: ' <<< "${core}")" ]] || fail "Core mounts the whole volume"
 # The image passes TS_AUTHKEY to a process as an argument, so the value must be a path.
@@ -282,13 +283,33 @@ cat > "${TMP}/core-bin/room-cli" << 'EOF'
 echo "skill $1"
 [ "$1" != --mac-skill ]
 EOF
-printf '#!/bin/sh\necho "Core started"\n' > "${TMP}/core-bin/cloudroom"
-chmod +x "${TMP}/core-bin/room-cli" "${TMP}/core-bin/cloudroom"
-# run_core <case>: runs the start script of Core with the home and history of ${TMP}/<case>.
+cat > "${TMP}/core-bin/cloudroom" << 'EOF'
+#!/bin/sh
+echo "Core started with ${CLOUDROOM_TOKEN-no token}, $(command -v claude)"
+EOF
+# The Remote Control server fails at once. The second sleep stops the calling loop, so that the test finishes.
+cat > "${TMP}/core-bin/claude" << 'EOF'
+#!/bin/sh
+echo "$0 in $PWD: $* (${CLOUDROOM_TOKEN-no token}, input '$(cat)')" >> "${SERVER_LOG}"
+exit 1
+EOF
+cat > "${TMP}/core-bin/sleep" << 'EOF'
+#!/bin/sh
+echo "sleep $*" >> "${SERVER_LOG}"
+[ "$(grep -c '^sleep' "${SERVER_LOG}")" -lt 2 ] || kill "$PPID"
+EOF
+chmod +x "${TMP}/core-bin/"*
+export SERVER_LOG="${TMP}/server-log"
+# run_core <case>: runs the start script of Core with the home and history of ${TMP}/<case>. The output of the
+# background loop can come after the output of Core.
 run_core() {
+  : > "${SERVER_LOG}"
   OUT="$(HOME="${TMP}/$1/home" CLOUDROOM_STATE_DIR="${TMP}/$1/history" PATH="${TMP}/core-bin:${PATH}" \
-    sh -c "$(script cloudroom)" 2>&1)" || fail "the start script fails: $1"
-  [[ "${OUT}" == *"Core started" ]] || fail "Core does not start: $1"
+    CLOUDROOM_TOKEN=token sh -c "$(script cloudroom)" 2>&1 <<< inherited)" || fail "the start script fails: $1"
+  [[ "${OUT}" == *"Core started with token, ${TMP}/core-bin/claude"* ]] || fail "Core does not start with its token and PATH: $1"
+}
+expect_server_log() {
+  if [[ "$(cat "${SERVER_LOG}")" != "$1" ]]; then fail "expected the server log '$1', got '$(cat "${SERVER_LOG}")'"; fi
 }
 skills="${TMP}/absent/home/.claude/skills"
 mkdir -p "${skills}/room-cli" "${skills}/cloud-mac"
@@ -312,6 +333,30 @@ for name in link file; do
   [[ "${OUT}" == *"could not write ${TMP}/${name}/history/previews/setup.json"*"could not write ${TMP}/${name}/home/.claude/"* ]] ||
     fail "no warnings for the unusable paths: ${name}"
 done
+
+# Remote Control. The server starts again after each exit, and no failure stops Core.
+CLOUDROOM_REMOTE_CONTROL_DIR="" run_core absent
+expect_server_log ""
+folder="${TMP}/absent/code"
+home_bin="${TMP}/absent/home/.local/bin"
+# The server uses the claude of the image, or the version in the home if that exists.
+for bin in "${TMP}/core-bin" "${home_bin}"; do
+  if [[ "${bin}" == "${home_bin}" ]]; then
+    mkdir -p "${home_bin}"
+    cp "${TMP}/core-bin/claude" "${home_bin}/claude"
+  fi
+  server="${bin}/claude in ${folder}: remote-control --name cloudroom --capacity 3 (no token, input '')"
+  CLOUDROOM_REMOTE_CONTROL_DIR="${folder}" run_core absent
+  expect_server_log "${server}
+sleep 30
+${server}
+sleep 30"
+  [[ "${OUT}" == *"The next start is in 30 seconds"* ]] || fail "the log does not name the next start"
+done
+CLOUDROOM_REMOTE_CONTROL_DIR="${TMP}/missing" run_core absent
+expect_server_log "sleep 30
+sleep 30"
+[[ "${OUT}" == *"${TMP}/missing"* ]] || fail "the log does not name the missing folder"
 
 # Reruns keep the token, the key and the claim.
 token="$(stored_token)"
@@ -380,6 +425,15 @@ done
 : > "${CALLS}"
 CLOUDROOM_NODE=$'x"\ny' refuse "--node must be a lowercase node name" --
 [[ ! -s "${CALLS}" ]] || fail "a cluster call before the refusal of CLOUDROOM_NODE"
+for value in code/my-project $'/code/x"\ny'; do
+  : > "${CALLS}"
+  CLOUDROOM_REMOTE_CONTROL_DIR="${value}" refuse "CLOUDROOM_REMOTE_CONTROL_DIR must be an absolute path that contains only letters, digits, ., _, - and /" --
+  [[ ! -s "${CALLS}" ]] || fail "a cluster call before the refusal of CLOUDROOM_REMOTE_CONTROL_DIR"
+done
+# The path can contain the text of a placeholder.
+CLOUDROOM_REMOTE_CONTROL_DIR=/code/My-project_1.0/__NODE__ expect 0 "" --
+manifest_has 'value: "/code/My-project_1.0/__NODE__"'
+reset
 refuse "--node must be" -- --node
 STUB_NAMESPACE=rooms-2 expect 0 "" -- --namespace=rooms-2 --storage=500Mi --node=node-a
 [[ "${OUT}" == *"  netcup-kube app secret cloudroom token ${target} --namespace rooms-2"$'\n'* ]] || fail "the app command does not name the namespace of the run"

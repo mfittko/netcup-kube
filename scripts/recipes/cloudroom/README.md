@@ -22,16 +22,17 @@ The installer prints the next steps: get the tailnet URL, sign in to Claude Code
 | `--node <name>` | `CLOUDROOM_NODE` | the scheduler chooses | Node for the pod. |
 | `--storage <size>` | `STORAGE` | `20Gi` | Size of a new PVC. An existing PVC keeps its size. |
 | `--namespace <name>` | | `cloudroom` | Namespace to install into. |
+| | `CLOUDROOM_REMOTE_CONTROL_DIR` | no server | Folder in the pod for [Remote Control](#remote-control). |
 
 Flags take precedence over the environment.
 
 The commands in this README use the default namespace. If you installed with `--namespace`, replace `cloudroom` after each `kubectl -n`, and pass the same `--namespace` to every later `netcup-kube install cloudroom` command, including `--uninstall`.
 
-Set `CLOUDROOM_NODE` in `config/netcup-kube.env`, so that reruns keep the node selection. The CLI reads this file only when you run the command from the repository root. From any other directory, pass `--env-file <path>`. Otherwise the install ignores the setting without a warning. This file must also set `KUBECONFIG`, relative to its own directory. The volume ties the pod to its first node. The installer refuses a node that does not exist, and a node that differs from the node of the existing PVC. To move the pod, migrate the data of the PVC to the new node first.
+If you use `CLOUDROOM_NODE` or `CLOUDROOM_REMOTE_CONTROL_DIR`, set it in `config/netcup-kube.env`, so that reruns keep the node selection and the Remote Control folder. The CLI reads this file only when you run the command from the repository root. From any other directory, pass `--env-file <path>`. Otherwise the install ignores these settings without a warning. This file must also set `KUBECONFIG`, relative to its own directory. The volume ties the pod to its first node. The installer refuses a node that does not exist, and a node that differs from the node of the existing PVC. To move the pod, migrate the data of the PVC to the new node first.
 
 A rerun is safe. It keeps the token, the PVC and the sign-ins. After an interrupted install, run the same command again.
 
-A rerun replaces the pod and interrupts running agents if the node selection, an image or the pod template of the recipe changed since the last install. Omitting an earlier `--node` value also changes the node selection.
+A rerun replaces the pod and interrupts running agents if the node selection, the Remote Control folder, an image or the pod template of the recipe changed since the last install. Omitting an earlier `--node` value also changes the node selection. Omitting an earlier `CLOUDROOM_REMOTE_CONTROL_DIR` value also turns the Remote Control server off.
 
 The sidecar uses the auth key only while it has no valid login. It reads a replaced key when it starts:
 
@@ -82,6 +83,48 @@ This sign-in is optional. Agents need it to use `gh` and to push commits. Use a 
 
 The commands run as the agent account. `gh` stores the token in `~/.config/gh/hosts.yml`. The git setup, the name and the email are in `~/.gitconfig`. The home directory `/home/cloudroom-agent` is on the PVC, like the Claude Code sign-in, so these files stay when the pod is replaced.
 
+## Remote Control
+
+This option is off by default. It starts a [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) server in one folder of the pod, so that you can work with Claude Code in the pod from the Claude app on a phone. The server has the name `cloudroom` and allows 3 sessions at the same time.
+
+First sign in to Claude Code, as the installer describes. The folder must exist in the pod, for example as a clone in `/code`. Do not use the home directory, because Claude Code does not save its trust. Replace `/code/my-project` with your folder in these steps:
+
+1. Give the two confirmations in an interactive run in the folder:
+
+   ```bash
+   kubectl -n cloudroom exec -it deployment/cloudroom -c cloudroom -- sh -c 'cd /code/my-project && PATH="$HOME/.local/bin:$PATH" && claude && claude remote-control'
+   ```
+
+   The command and the server use the same Claude Code version: the one in `~/.local/bin` if it exists, else the version in the image.
+
+   Claude Code asks whether you trust the folder. Confirm, then enter `/exit`. The second command asks whether to enable Remote Control. Confirm. If Claude Code asks for the spawn mode for the project, choose `same-dir`. Claude Code saves this answer, and the limits below assume that the sessions share the folder. Wait until the server runs, then press Ctrl+C. Claude Code stores both confirmations on the PVC, so they stay when the pod is replaced. A different folder needs its own trust confirmation.
+
+2. Set the folder in `config/netcup-kube.env`, so that reruns keep it. The path must be absolute and contain only letters, digits, `.`, `_`, `-` and `/`.
+
+   ```bash
+   CLOUDROOM_REMOTE_CONTROL_DIR=/code/my-project
+   ```
+
+3. Wait until the agents are idle, because the change replaces the pod. Then run `netcup-kube install cloudroom` from the repository root. Run every later install from there too, or pass `--env-file <path>`. An install without the variable replaces the pod and turns the server off without a warning.
+
+The server starts together with Core. After each exit, it starts again 30 seconds later. An error of the server does not stop Core and does not fail the install. Read its errors in the container log:
+
+```bash
+kubectl -n cloudroom logs deployment/cloudroom -c cloudroom
+```
+
+`Workspace not trusted` means that the trust confirmation for the folder is missing. Repeat step 1.
+
+To turn the option off, remove the line from `config/netcup-kube.env` and run the install again. This also replaces the pod.
+
+Remote Control has these limits:
+
+- The sessions go through Anthropic and are not limited to the tailnet. Everybody with access to your Claude account can control them.
+- The sessions share the folder, the GitHub sign-in, the memory limit and the files with the Cloudroom threads. The server runs without the variable `CLOUDROOM_TOKEN`, but an agent can still read the Core token.
+- A pod replacement ends running work.
+- If the sessions and the Cloudroom threads together exceed the memory limit of 4 GiB, Kubernetes can restart the whole container, including Core.
+- Core can stop a detached background process of a session if the process uses CPU for 15 minutes while no Cloudroom thread works.
+
 ## Mac access
 
 Mac access is a feature of the Cloudroom desktop app. It lets cloud agents run commands on a paired computer with `room-cli mac run`. Set it to "Off". Web previews work with Mac access off.
@@ -108,7 +151,7 @@ The output must contain `"connected":false`. If the output contains `"connected"
 - The NetworkPolicy blocks egress to private, link-local and CGNAT addresses, and to the node addresses as of the last install. Rerun the install after you add a node or the address of a node changes. Until then, agents can reach a new public node address. Agents cannot open sites that the cluster itself hosts, because these sites use the node addresses.
 - The sidecar runs in userspace mode. It serves Core on port 443 and forwards every other port of its tailnet address to the same port on `127.0.0.1` in the pod. A port that an agent opens, for example for a development server, is therefore reachable from the tailnet without the Core token. The default tailnet policy allows all ports. Replace that rule in the tailnet policy, so that your devices can reach only TCP port 443 of this machine.
 - The `local-path` storage class does not enforce the PVC size. Agents can fill the disk of the node. Core pauses agents below 2 GB of free space.
-- The desktop app can install its own Claude Code version in the agent home (`~/.local/bin/claude`). Core prefers that version to the version in the image, and an image upgrade does not change it.
+- The desktop app can install its own Claude Code version in the agent home (`~/.local/bin/claude`). Core and the [Remote Control](#remote-control) server prefer that version to the version in the image, and an image upgrade does not change it.
 
 ## Backup
 
