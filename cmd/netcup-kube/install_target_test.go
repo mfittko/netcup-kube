@@ -741,18 +741,20 @@ func TestLLMProxyHelmArguments(t *testing.T) {
 		name         string
 		env, args    []string
 		version, tag string // version is "" for a local chart
+		repo         string // "" for the address in values.yaml
 	}{
-		{"pin", nil, nil, "1.2.3", "1.2.3"},
-		{"option", nil, []string{"--chart-version", "0.1.4"}, "0.1.4", "0.1.4"},
-		{"environment", oldVersion, nil, "0.1.4", "0.1.4"},
-		{"option before environment", oldVersion, []string{"--chart-version=0.1.5"}, "0.1.5", "0.1.5"},
-		{"image tag", nil, []string{"--image-tag", "dev"}, "1.2.3", "dev"},
-		{"option and image tag", nil, []string{"--image-tag=dev", "--chart-version", "0.1.4"}, "0.1.4", "dev"},
-		{"empty option", oldVersion, []string{"--chart-version="}, "1.2.3", "1.2.3"},
-		{"empty environment", []string{"LLM_PROXY_CHART_VERSION="}, nil, "1.2.3", "1.2.3"},
-		{"empty image tag", oldVersion, []string{"--image-tag="}, "0.1.4", "0.1.4"},
-		{"local chart", nil, []string{"--chart-dir", chart}, "", "1.2.3"},
-		{"local chart and option", nil, []string{"--chart-dir", chart, "--chart-version", "0.1.4"}, "", "0.1.4"},
+		{"pin", nil, nil, "1.2.3", "1.2.3", ""},
+		{"option", nil, []string{"--chart-version", "0.1.4"}, "0.1.4", "0.1.4", ""},
+		{"environment", oldVersion, nil, "0.1.4", "0.1.4", ""},
+		{"option before environment", oldVersion, []string{"--chart-version=0.1.5"}, "0.1.5", "0.1.5", ""},
+		{"image tag", nil, []string{"--image-tag", "dev"}, "1.2.3", "dev", ""},
+		{"option and image tag", nil, []string{"--image-tag=dev", "--chart-version", "0.1.4"}, "0.1.4", "dev", ""},
+		{"way back", nil, []string{"--chart-version", "0.1.4", "--image-repo", "ghcr.io/mfittko/g-way", "--image-tag", "0.1.4"}, "0.1.4", "0.1.4", "ghcr.io/mfittko/g-way"},
+		{"empty option", oldVersion, []string{"--chart-version="}, "1.2.3", "1.2.3", ""},
+		{"empty environment", []string{"LLM_PROXY_CHART_VERSION="}, nil, "1.2.3", "1.2.3", ""},
+		{"empty image tag", oldVersion, []string{"--image-tag="}, "0.1.4", "0.1.4", ""},
+		{"local chart", nil, []string{"--chart-dir", chart}, "", "1.2.3", ""},
+		{"local chart and option", nil, []string{"--chart-dir", chart, "--chart-version", "0.1.4"}, "", "0.1.4", ""},
 	} {
 		t.Run("version from "+tc.name, func(t *testing.T) {
 			out, err := run(t, tc.env, tc.args...)
@@ -764,6 +766,9 @@ func TestLLMProxyHelmArguments(t *testing.T) {
 				want[3] = chart
 			} else {
 				want, logs = append(want, "--version", tc.version), append(logs, "Chart version: "+tc.version+"\n")
+			}
+			if tc.repo != "" {
+				want = append(want, "--set", "image.repository="+tc.repo)
 			}
 			want = append(want, "--set", "image.tag="+tc.tag)
 			if got := readFile(t, f.calls+".helm"); got != strings.Join(want, "\n")+"\n" {
