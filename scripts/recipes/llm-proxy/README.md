@@ -164,11 +164,13 @@ The old name keeps working while the clients move. Each run sets the complete li
 
 ## Update
 
-`CHART_VERSION_LLM_PROXY` in [recipes.conf](../recipes.conf) pins one g-way version for the chart and the image. A run of the recipe updates the installation to this version. These steps describe the update from 0.1.4 to 0.2.0, which has no database migration.
+`CHART_VERSION_LLM_PROXY` in [recipes.conf](../recipes.conf) pins one g-way version for the chart and the image. A run of the recipe updates the installation to this version. These steps describe the update from 0.1.4 or 0.2.0 to 0.3.0. There is no new database migration since 0.1.4.
+
+The image moved to `ghcr.io/mfittko/gway` with 0.3.0. The versions 0.1.4 and 0.2.0 exist only at `ghcr.io/mfittko/g-way`, and the registry has no redirect.
 
 The `kubectl` and `helm` commands use the current context of your shell. Make sure that it is the cluster that `netcup-kube install` selects. The commands use the default names.
 
-For other names, pass `--namespace` and `--release` in every recipe run: steps 5 and 7 and the way back. In the `kubectl` and `helm` commands, replace the namespace `platform` and the release `llm-proxy`, also in `llm-proxy-mysql-0` and `llm-proxy-secrets`. The container is always `llm-proxy`. The deployment has the release name if that name contains `llm-proxy`. Otherwise it is `<release>-llm-proxy`.
+For other names, pass `--namespace` and `--release` in every recipe run: steps 7 and 9 and the way back. In the `kubectl` and `helm` commands, replace the namespace `platform` and the release `llm-proxy`, also in `llm-proxy-mysql-0`, `llm-proxy-redis-events-master-0` and `llm-proxy-secrets`. The container of g-way is always `llm-proxy`. The stream `llm-proxy-events` and the group `llm-proxy-dispatchers` keep their names. The deployment has the release name if that name contains `llm-proxy`. Otherwise it is `<release>-llm-proxy`.
 
 Read [Changes for clients](#changes-for-clients) first.
 
@@ -190,12 +192,14 @@ Read [Changes for clients](#changes-for-clients) first.
    | `metrics.redisDashboard.enabled: true` | `--enable-redis-dashboard` |
    | `dispatcher.enabled: true` | `--enable-dispatcher` |
    | `secrets.managementToken.existingSecret.name`, if it is not `<release>-secrets` | `--secret-name` |
-   | `image.repository`, if it is not `ghcr.io/mfittko/g-way` | `--image-repo` and `--image-tag` |
+   | `image.repository`, if it is neither `ghcr.io/mfittko/g-way` nor `ghcr.io/mfittko/gway` | `--image-repo` and `--image-tag` |
    | `resources`, if they differ from [values.yaml](values.yaml) | the variables in [Resource sizing](#resource-sizing-persistent--configurable) |
+
+   Both image addresses are defaults of the recipe, the old one up to 0.2.0. Do not pass the old address in the update, because it has no image 0.3.0.
 
    For an external database, also set `LLM_PROXY_DATABASE_URL` and pass `--create-secret` in every run. Without the URL, the recipe installs or selects another database.
 
-   For the platform Postgres, set `LLM_PROXY_POSTGRES_SSLMODE` again if your installation uses it. Step 7 rebuilds `DATABASE_URL`, and the default is `disable`.
+   For the platform Postgres, set `LLM_PROXY_POSTGRES_SSLMODE` again if your installation uses it. Step 9 rebuilds `DATABASE_URL`, and the default is `disable`.
 
 2. Count the log lines that can contain a key or a token. Do this before the update, because the update deletes the logs of the old pods.
 
@@ -205,7 +209,7 @@ Read [Changes for clients](#changes-for-clients) first.
 
    The count is valid only if `kubectl` prints no error. With the count 0, `grep` exits with 1. If the count is not 0, run the command with `grep -E` on your computer and read the lines. Replace each key or token that appears there. This check does not cover rotated log files on the node.
 
-3. Check that a copy of the encryption key exists outside the cluster. With encrypted data, 0.2.0 does not start without the correct key. Run this line, then paste the copy and press Enter. The input is not shown.
+3. Check that a copy of the encryption key exists outside the cluster. Since 0.2.0, g-way with encrypted data does not start without the correct key. Run this line, then paste the copy and press Enter. The input is not shown.
 
    ```bash
    read -rs KEY_COPY
@@ -222,14 +226,36 @@ Read [Changes for clients](#changes-for-clients) first.
 4. Write a backup of the dedicated MySQL database to a new file that only you can read. The pod reads the password itself. For another database, use the backup tool of that database.
 
    ```bash
-   GWAY_BACKUP="$HOME/g-way-before-0.2.0.sql"
+   GWAY_BACKUP="$HOME/g-way-before-0.3.0.sql"
    (umask 077; set -C; kubectl -n platform exec llm-proxy-mysql-0 -c mysql -- bash -c 'MYSQL_PWD="$(cat "$MYSQL_ROOT_PASSWORD_FILE")" exec /opt/bitnami/mysql/bin/mysqldump -uroot --single-transaction --no-tablespaces --set-gtid-purged=OFF llmproxy' > "$GWAY_BACKUP") &&
      tail -n 1 "$GWAY_BACKUP"
    ```
 
    The backup is complete only if the command prints a line that starts with `-- Dump completed`. If the file already exists, the command refuses and keeps it. Then use another file name. After any other failure, delete the new file and repeat this step.
 
-5. Run the recipe with all options from step 1, for example:
+5. Check the management token. Version 0.3.0 does not start if the token has fewer than 16 characters or is the example value of upstream. The command prints `1` for a good token and `0` for a weak one. It never prints the token.
+
+   ```bash
+   kubectl -n platform get secret llm-proxy-secrets -o jsonpath='{.data.MANAGEMENT_TOKEN}' | base64 -d | grep -vxF replace_with_secure_random_token | grep -cE '.{16,}'
+   ```
+
+   The result is valid only if `kubectl` prints no error. If the result is `0`, replace the token before the update: do step 9 now, and add these options to its recipe run. They keep the version that runs today. `<version>` is the value of `image.tag` from step 1.
+
+   ```text
+   --chart-version <version> --image-repo ghcr.io/mfittko/g-way --image-tag <version>
+   ```
+
+   Then continue with step 6. Step 9 stays necessary after the update, because the admin cookies of 0.1.4 contain the token.
+
+6. Only for an installation with the dispatcher: check that Redis has version 7.0 or newer. For the platform Redis, use the pod `redis-master-0`.
+
+   ```bash
+   kubectl -n platform exec llm-proxy-redis-events-master-0 -c redis -- redis-cli INFO server | grep redis_version
+   ```
+
+   The recipe keeps an existing dedicated Redis. If its version is older, add `--force-redis-upgrade` to the run in step 7. The recipe then upgrades both dedicated Redis releases before g-way. If the platform Redis is older, upgrade it before step 7.
+
+7. Run the recipe with all options from step 1, for example:
 
    ```bash
    netcup-kube install g-way --host g-way.example.com --admin-host g-way-admin.example.com --enable-redis
@@ -241,7 +267,7 @@ Read [Changes for clients](#changes-for-clients) first.
    kubectl -n platform get deployments -l app.kubernetes.io/instance=llm-proxy -o wide
    ```
 
-6. Read the encryption status. Use the deployment `llm-proxy`, because the admin deployment has no access to the database.
+8. Read the encryption status. Use the deployment `llm-proxy`, because the admin deployment has no access to the database.
 
    ```bash
    kubectl -n platform exec deploy/llm-proxy -c llm-proxy -- /app/bin/llm-proxy migrate encrypt-status
@@ -249,7 +275,7 @@ Read [Changes for clients](#changes-for-clients) first.
 
    If it reports plaintext, stop here and plan the encryption as its own step. `migrate encrypt` needs a stopped server.
 
-7. Replace the management token. Old admin cookies contain the old token. First write down the checksum of the database URL and the encryption key:
+9. Replace the management token. Old admin cookies contain the old token. First write down the checksum of the database URL and the encryption key:
 
    ```bash
    kubectl -n platform get secret llm-proxy-secrets -o jsonpath='{.data.DATABASE_URL} {.data.ENCRYPTION_KEY}' | cksum
@@ -275,7 +301,11 @@ Delete the backup when you no longer need it.
 
 ### Changes for clients
 
-Version 0.2.0 changes these answers:
+Version 0.3.0 changes this answer:
+
+- The answers of chat completions, completions, embeddings and responses arrive uncompressed. An ingress can compress them again.
+
+Version 0.2.0 changed these answers. They also apply to 0.3.0, and they are new for clients of 0.1.4:
 
 - A request body above 10 MB gets 413.
 - A request of an inactive project gets 403. If g-way cannot read the project state, the answer is 503 with the code `service_unavailable`. Version 0.1.4 did not check the state.
@@ -286,32 +316,46 @@ Version 0.2.0 changes these answers:
 - A DELETE request gets 405.
 - A streamed chat completion ends with one more chunk, which has empty `choices`.
 
-The allowed paths and the model list are the defaults of 0.2.0. The recipe has no option to change them.
+The allowed paths and the model list are the defaults of 0.2.0 and 0.3.0. The recipe has no option to change them.
 
-Two settings need care in 0.2.0:
+Two settings need care up to 0.2.0, that is before the update and after a way back. Version 0.3.0 fixes both.
 
 - Clearing "Active" on the edit page of a token has no effect. Use "Revoke" in the token list.
 - Keep `HTTP_CACHE_STREAM_RESPONSES` off. The cache can store a stream that was cut and serve it again.
+
+### Changes of the metrics
+
+The totals `llm_proxy_requests_total` and `llm_proxy_errors_total` rise with 0.3.0. They now also count streams, cache hits, denied requests and failed connections. Check alerts with fixed limits.
+
+The metrics page inside the cluster now shows requests, durations and tokens by project ID and model name. The recipe turns this on, because [values.yaml](values.yaml) sets `metrics.enabled`. The page has no login. The public names do not serve it, because the recipe publishes only `/v1` and `/health`.
 
 ### If the update fails
 
 | State | Recovery |
 |---|---|
-| The new pods do not start | The old pods keep running. Read the log of a new pod. Check the encryption key first, then use the [way back](#way-back). |
+| The new pods do not start | The old pods keep running. Read the log of a new pod. Check the encryption key, the management token and the image address first, then use the [way back](#way-back). |
 | The recipe stops before the Helm step of g-way | g-way still runs the old version. The Secrets or MySQL can already be changed. Correct the cause and run the recipe again. |
 | Helm was interrupted, and the release is in `pending-upgrade` | Find the last revision with the status `deployed` in `helm -n platform history llm-proxy`. Run `helm -n platform rollback llm-proxy <revision>`, then run the recipe again. |
 | An app gets 400, 403, 404, 405, 413 or 503 after the update | Compare the request with [Changes for clients](#changes-for-clients). |
-| The new management token is lost before it is saved | Repeat step 7 with another token. |
+| The new management token is lost before it is saved | Repeat step 9 with another token. Before the update, add the options from step 5 again. |
 
 ### Way back
 
-Run the recipe with the old version and all options from step 1:
+If the dispatcher runs, first wait until no event is pending. The first line of the output must be `0`. For the platform Redis, use the pod `redis-master-0`.
 
 ```bash
-netcup-kube install g-way --chart-version 0.1.4 --host g-way.example.com --admin-host g-way-admin.example.com --enable-redis
+kubectl -n platform exec llm-proxy-redis-events-master-0 -c redis -- redis-cli XPENDING llm-proxy-events llm-proxy-dispatchers
 ```
 
-The database needs no restore, because the stored formats did not change. Admins sign in again. The faults of 0.1.4 return. A later run without `--chart-version 0.1.4` updates the installation again.
+Run the recipe with the old version, the old image address and all options from step 1:
+
+```bash
+netcup-kube install g-way --chart-version 0.1.4 --image-repo ghcr.io/mfittko/g-way --image-tag 0.1.4 --host g-way.example.com --admin-host g-way-admin.example.com --enable-redis
+```
+
+Pass all three version and image options, because the old versions have another image address. For 0.2.0, replace the version in both places.
+
+The database needs no restore, because the stored formats did not change. A local test ran 0.1.4 on a MySQL database that 0.3.0 had used. Admins sign in again. The faults of the old version return. The images up to 0.2.0 have only the command `llm-proxy`, so change scripts that call `gway`. A later run without the three options updates the installation again.
 
 ## Resource sizing (persistent + configurable)
 
@@ -389,12 +433,13 @@ By default, the recipe uses the **published OCI Helm chart** from GitHub Contain
 oci://ghcr.io/mfittko/charts/llm-proxy
 ```
 
-`CHART_VERSION_LLM_PROXY` in [recipes.conf](../recipes.conf) pins the version of the chart and the image tag. You can override both together with one version of the form `X.Y.Z`. An empty value gives the pin.
+`CHART_VERSION_LLM_PROXY` in [recipes.conf](../recipes.conf) pins the version of the chart and the image tag. You can override both together with `--chart-version` or `LLM_PROXY_CHART_VERSION` and one version of the form `X.Y.Z`. An empty value gives the pin.
+
+A version up to 0.2.0 also needs the old image address. No environment variable sets the address, so use the options:
 
 ```bash
 CONFIRM=true \
-LLM_PROXY_CHART_VERSION="0.1.4" \
-netcup-kube install g-way
+netcup-kube install g-way --chart-version 0.1.4 --image-repo ghcr.io/mfittko/g-way --image-tag 0.1.4
 ```
 
 `--image-tag` changes only the image. A fork with `--image-repo` also needs `--image-tag`.
