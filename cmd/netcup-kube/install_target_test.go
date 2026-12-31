@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -17,12 +18,13 @@ import (
 )
 
 // stubTool stands in for kubectl and helm. It records the first two arguments, every target
-// setting it can see and the private kubeconfig, and answers the reads of the resolver and gha-runners.
+// setting it can see and the private kubeconfig, and answers the reads of the resolver, of gha-runners
+// and of the current context.
 const stubTool = `#!/bin/sh
 tool=${0##*/}
 case "$HANGUP$1" in 1config | 1kuberc) kill -HUP $PPID; sleep 0.2 ;; esac
 if [ "$1" = kuberc ]; then echo '{"apiVersion":"kubectl.config.k8s.io/v1beta1","kind":"Preference"}'; exit; fi
-if [ "$tool $1" = "kubectl config" ]; then
+if [ "$tool $1 $2" = "kubectl config view" ]; then
   while [ "$1" != --kubeconfig ]; do shift; done
   exec cat "$2"
 fi
@@ -30,6 +32,7 @@ for a in "$@"; do if [ "$a" = - ]; then cat > /dev/null; fi; done
 leaked=$(env | grep -E '^(HELM_KUBE|HELM_NAMESPACE|NETCUP_KUBE_CONTEXT|KUBE_TRANSPORT|MGMT_|TUNNEL_)' | tr '\n' ' ')
 printf '%s\t%s\t%s\t%s\t%s\n' "$tool" "$1 $2" "$KUBECONFIG" "$KUBERC$leaked" "$(cat "${KUBECONFIG%%:*}")" >> "$CALLS"
 if [ "$1 $2" = "get secrets" ]; then echo '{"items":[]}'; fi
+if [ "$1 $2" = "config current-context" ]; then echo ctx-b; fi
 `
 
 type installFixture struct {
@@ -201,7 +204,7 @@ func TestInstallRefusesBeforeRecipe(t *testing.T) {
 	}{
 		{name: "missing env file", args: []string{"--env-file", "none.env"}, want: "env file is not readable"},
 		{name: "unresolved reference", env: "KUBECONFIG=${TUNNEL_HOST}\n", want: "unresolved ${TUNNEL_HOST}"},
-		{name: "no kubeconfig", env: "X=1\n", want: "sets no KUBECONFIG; set it there (only the target commands accept --kubeconfig)"},
+		{name: "no kubeconfig", env: "X=1\n", want: "sets no KUBECONFIG; set it there (only the target, app and overview commands accept --kubeconfig)"},
 		{name: "missing kubeconfig", env: "KUBECONFIG=none.yaml\n", want: "scp <user>@<host>:/etc/rancher/k3s/k3s.yaml"},
 		{name: "invalid kubeconfig", env: "KUBECONFIG=b.env\n", want: "could not be parsed"},
 		{name: "missing context", env: "KUBECONFIG=\"b kubeconfig.json\"\nNETCUP_KUBE_CONTEXT=none\n", want: `exactly one context "none"`},
@@ -327,7 +330,7 @@ func TestInstallIsolatesEdgeSettings(t *testing.T) {
 }
 
 // helperProbe calls the shared helper for FIXTURE_HOST, as a recipe does.
-const helperProbe = `exec bash -c 'SCRIPTS_DIR=$FIXTURE_SCRIPTS; . "$SCRIPTS_DIR/lib/common.sh"; . "$SCRIPTS_DIR/recipes/lib.sh"; recipe_maybe_add_edge_http_domain "$FIXTURE_HOST"'`
+const helperProbe = `exec bash -c 'SCRIPTS_DIR=$FIXTURE_SCRIPTS; . "$SCRIPTS_DIR/lib/common.sh"; RECIPE_HAS_DRY_RUN=true . "$SCRIPTS_DIR/recipes/lib.sh"; recipe_maybe_add_edge_http_domain "$FIXTURE_HOST"'`
 
 // newEdgeFixture records every start of ssh, scp, sudo, main.sh and the binary of the checkout. It
 // returns the path that replaces /etc/caddy/Caddyfile in lib.sh; the file does not exist yet.
@@ -382,16 +385,17 @@ func TestEdgeStepOnlyPrints(t *testing.T) {
 		onServer bool
 		env      []string
 		args     []string // of install, nil to start the helper directly
+		config   string   // in the printed update commands
 		want     string
 	}{
-		{"selected file", false, env, []string{"--env-file", f.bEnv}, remote(executable, quote(f.bEnv))},
-		{"selected file on the server", true, env, []string{"--env-file", f.bEnv}, remote(executable, quote(f.bEnv))},
-		{"selected file, dry run", false, append(env, "DRY_RUN=true"), []string{"--env-file", f.bEnv}, remote(executable, quote(f.bEnv))},
-		{"default file", false, defaults, []string{}, remote(executable, quote(own))},
-		{"default file on the server", true, defaults, []string{}, local},
-		{"no file", false, env, []string{}, remote(executable, "<deployment.env>")},
-		{"no file on the server", true, env, []string{}, local},
-		{"direct", false, f.env, nil, remote(filepath.Join(f.cwd, "scripts")+"/../bin/netcup-kube", "<deployment.env>")},
+		{"selected file", false, env, []string{"--env-file", f.bEnv}, quote(f.bEnv), remote(executable, quote(f.bEnv))},
+		{"selected file on the server", true, env, []string{"--env-file", f.bEnv}, quote(f.bEnv), remote(executable, quote(f.bEnv))},
+		{"selected file, dry run", false, append(env, "DRY_RUN=true"), []string{"--env-file", f.bEnv}, quote(f.bEnv), remote(executable, quote(f.bEnv))},
+		{"default file", false, defaults, []string{}, quote(own), remote(executable, quote(own))},
+		{"default file on the server", true, defaults, []string{}, quote(own), local},
+		{"no file", false, env, []string{}, "<deployment.env>", remote(executable, "<deployment.env>")},
+		{"no file on the server", true, env, []string{}, "<deployment.env>", local},
+		{"direct", false, f.env, nil, "<deployment.env>", remote(filepath.Join(f.cwd, "scripts")+"/../bin/netcup-kube", "<deployment.env>")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := os.RemoveAll(caddyfile); err != nil {
@@ -419,7 +423,14 @@ func TestEdgeStepOnlyPrints(t *testing.T) {
 			if got := edgeCommands(stdout); len(got) != 1 || got[0] != tc.want {
 				t.Errorf("commands %q, want %q", got, tc.want)
 			}
-			for _, text := range []string{"rewrites the whole", "dashboard sign-in", "ACME address", "sites added by hand", "Save the file first", "wildcard certificate"} {
+			update := "Update the checkout on the server first ('remote --config " + tc.config + " git --branch main --pull', then 'remote --config " + tc.config + " build')"
+			texts := []string{"changes only the host list", "wildcard certificate"}
+			if tc.want != local {
+				texts = append(texts, update, "An older checkout\n    rewrites the whole Caddyfile")
+			} else if strings.Contains(stdout, "Update the checkout") || strings.Contains(stdout, "older checkout") {
+				t.Errorf("update note for the local command: %s", stdout)
+			}
+			for _, text := range texts {
 				if !strings.Contains(stdout, text) {
 					t.Errorf("stdout lacks %q: %s", text, stdout)
 				}
@@ -530,6 +541,7 @@ func TestRecipesLeaveEdgeAlone(t *testing.T) {
 	f, _ := newEdgeFixture(t)
 	bin := filepath.Join(filepath.Dir(f.cwd), "bin")
 	writeFile(t, filepath.Join(bin, "kubectl"), stubTool+secretStub+forwardStub, 0755)
+	writeFile(t, filepath.Join(bin, "helm"), stubTool+"[ \"$1\" != list ] || echo '[]'\n", 0755)
 	writeFile(t, filepath.Join(bin, "curl"), curlStub, 0755)
 	writeFile(t, filepath.Join(bin, "sleep"), "#!/bin/sh\n[ \"$FORWARD\" = silent ] || exec /bin/sleep 0.01\n", 0755)
 	const health, imports = "http://127.0.0.1:41234/api/health\n", "http://127.0.0.1:41234/api/dashboards/import\n"
@@ -544,14 +556,14 @@ func TestRecipesLeaveEdgeAlone(t *testing.T) {
 	}{
 		{"argo-cd", "--host cd.example.com", nil, []string{"cd.example.com"}, 0, "", nil},
 		{"kube-prometheus-stack", "--host grafana.example.com", nil, []string{"grafana.example.com"}, 0, health + strings.Repeat(imports, 3),
-			[]string{"Dashboard import complete!", "kubectl port-forward -n monitoring svc/kube-prometheus-stack-grafana 3000:80"}},
+			[]string{"Dashboard import complete!", " --context ctx-b port-forward -n monitoring svc/kube-prometheus-stack-grafana 3000:80"}},
 		{"kube-prometheus-stack", "--host grafana.example.com", []string{"FORWARD=fail"}, []string{"grafana.example.com"}, 0, "",
 			[]string{"kubectl port-forward ended: error: fixture has no Grafana pod", warning}},
 		{"kube-prometheus-stack", "--host grafana.example.com", []string{"FORWARD=silent"}, []string{"grafana.example.com"}, 0, "",
 			[]string{"kubectl port-forward reported no local port in time: fixture waits for the pod", warning}},
 		{"kube-prometheus-stack", "--host grafana.example.com", []string{"FORWARD=ends"}, []string{"grafana.example.com"}, 0, health,
 			[]string{"kubectl port-forward ended: Forwarding from", warning}},
-		{"llm-proxy", "--db-driver sqlite --host llm.example.com --admin-host admin.example.com", nil, []string{"llm.example.com", "admin.example.com"}, 0, "", nil},
+		{"llm-proxy", "--db-driver sqlite --host llm.example.com --admin-host admin.example.com", nil, []string{`llm.example.com\,admin.example.com`}, 0, "", nil},
 		{"llm-proxy", "--db-driver sqlite --admin-host=admin.example.com", []string{"DRY_RUN=true"}, []string{"admin.example.com"}, 0, "", nil},
 		{"llm-proxy", "--db-driver sqlite", nil, nil, 0, "", nil},
 		{"probe", "--host cd.example.com", []string{"PROBE=exit 7"}, nil, 7, "", nil},
@@ -618,6 +630,297 @@ func TestRecipesLeaveEdgeAlone(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 	f.assertClean(t)
+}
+
+func TestLLMProxyHelmArguments(t *testing.T) {
+	f, _ := newEdgeFixture(t)
+	bin := filepath.Join(filepath.Dir(f.cwd), "bin")
+	// The last assignment wins, so an update of the real pin does not change this test.
+	conf := filepath.Join(f.cwd, "scripts", "recipes", "recipes.conf")
+	writeFile(t, conf, readFile(t, conf)+"\nCHART_VERSION_LLM_PROXY=1.2.3\n", 0644)
+	writeFile(t, filepath.Join(bin, "kubectl"), stubTool+secretStub, 0755)
+	writeFile(t, filepath.Join(bin, "helm"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$CALLS.helm\"\n", 0755)
+	recipe := filepath.Join(f.cwd, "scripts", "recipes", "llm-proxy")
+	run := func(t *testing.T, env []string, args ...string) (string, error) {
+		t.Helper()
+		for _, path := range []string{f.calls, f.calls + ".helm"} {
+			if err := os.RemoveAll(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command(filepath.Join(recipe, "install.sh"), append([]string{"--db-driver", "sqlite"}, args...)...)
+		cmd.Dir, cmd.Env = f.cwd, append(append(f.env, "KUBECONFIG="+f.bKubeconfig, "NETCUP_KUBE_BIN="+os.Args[0], "NETCUP_KUBE_TEST_RUN_MAIN=1"), env...)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	base := []string{"upgrade", "--install", "llm-proxy", "oci://ghcr.io/mfittko/charts/llm-proxy", "--namespace", "platform",
+		"--values", filepath.Join(recipe, "values.yaml"), "--wait", "--timeout", "5m",
+		"--set", "image.pullPolicy=Always", "--set", "podSecurityContext.runAsUser=100", "--set", "podSecurityContext.runAsGroup=101",
+		"--set", "secrets.create=false",
+		"--set", "secrets.managementToken.existingSecret.name=llm-proxy-secrets", "--set", "secrets.managementToken.existingSecret.key=MANAGEMENT_TOKEN",
+		"--set", "secrets.encryptionKey.required=true",
+		"--set", "secrets.encryptionKey.existingSecret.name=llm-proxy-secrets", "--set", "secrets.encryptionKey.existingSecret.key=ENCRYPTION_KEY",
+		"--set-string", "env.REQUIRE_ENCRYPTION_KEY=true", "--set-string", "env.LLM_PROXY_EVENT_BUS=in-memory", "--set", "admin.enabled=true"}
+	entry := func(key, host string, paths ...string) []string {
+		args := []string{"--set-string", key + ".host=" + host}
+		for i, path := range paths {
+			args = append(args, "--set-string", fmt.Sprintf("%s.paths[%d].path=%s", key, i, path), "--set-string", fmt.Sprintf("%s.paths[%d].pathType=Prefix", key, i))
+		}
+		return args
+	}
+	one := slices.Concat([]string{"--set", "ingress.enabled=true"}, entry("ingress.hosts[0]", "a.example.com", "/v1", "/health"),
+		[]string{"--set", "admin.ingress.enabled=true"}, entry("admin.ingress.hosts[0]", "c.example.com", "/"))
+	list := slices.Concat([]string{"--set", "ingress.enabled=true"}, entry("ingress.hosts[0]", "a.example.com", "/v1", "/health"), entry("ingress.hosts[1]", "b.example.com", "/v1", "/health"),
+		[]string{"--set", "admin.ingress.enabled=true"}, entry("admin.ingress.hosts[0]", "c.example.com", "/"), entry("admin.ingress.hosts[1]", "d.example.com", "/"))
+	const all = "a.example.com,b.example.com,c.example.com,d.example.com"
+	for _, tc := range []struct {
+		name      string
+		env, args []string
+		ingress   []string
+		domains   string // of the one printed Caddy command, "" for no command
+	}{
+		{"lists", nil, []string{"--host", "a.example.com,b.example.com", "--admin-host=c.example.com,d.example.com"}, list, all},
+		{"lists from the environment", []string{"LLM_PROXY_HOST=a.example.com,b.example.com", "LLM_PROXY_ADMIN_HOST=c.example.com,d.example.com"}, nil, list, all},
+		{"one name", nil, []string{"--host", "a.example.com", "--admin-host", "c.example.com"}, one, "a.example.com,c.example.com"},
+		{"empty", nil, []string{"--host", "", "--admin-host="}, nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := run(t, tc.env, tc.args...)
+			if err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			if got, want := readFile(t, f.calls+".helm"), strings.Join(slices.Concat(base, []string{"--version", "1.2.3", "--set", "image.tag=1.2.3"}, tc.ingress), "\n")+"\n"; got != want {
+				t.Errorf("helm arguments:\n%s\nwant:\n%s", got, want)
+			}
+			commands := edgeCommands(out)
+			if tc.domains == "" && len(commands) == 0 {
+				return
+			}
+			if len(commands) != 1 {
+				t.Fatalf("commands %q", commands)
+			}
+			if note := "If Caddy does not serve " + tc.domains + " yet, run:"; !strings.Contains(out, note) {
+				t.Errorf("output lacks %q: %s", note, out)
+			}
+			// A shell splits the printed command into these arguments.
+			command := strings.Replace(commands[0], "<deployment.env>", "b.env", 1)
+			argv, err := exec.Command("bash", "-c", "printf '%s\\n' "+command).Output()
+			want := strings.Join([]string{os.Args[0], "remote", "--config", "b.env", "run", "--", "dns", "--type", "edge-http", "--add-domains", tc.domains}, "\n") + "\n"
+			if err != nil || string(argv) != want {
+				t.Errorf("%v: command %q gives %q, want %q", err, command, argv, want)
+			}
+		})
+	}
+	for _, value := range []string{"a.example.com,", ",a.example.com", "a.example.com,,b.example.com", ",", "a.example.com:443", "a.example.com, b.example.com", " ",
+		"*.example.com", "A.example.com", "a..example.com", "-a.example.com", "a.example.com\nb.example.com", "a.example.com\n"} {
+		for _, dryRun := range []string{"false", "true"} {
+			for _, tc := range []struct {
+				option    string
+				env, args []string
+			}{{"--host", nil, []string{"--host", value}}, {"--admin-host", []string{"LLM_PROXY_ADMIN_HOST=" + value}, nil}} {
+				t.Run(fmt.Sprintf("refuses %s %q, dry run %s", tc.option, value, dryRun), func(t *testing.T) {
+					out, err := run(t, append(tc.env, "DRY_RUN="+dryRun), tc.args...)
+					if err == nil || !strings.Contains(out, tc.option+" must be a comma-separated list of lowercase DNS names") {
+						t.Errorf("%v: %s", err, out)
+					}
+					if calls := readFile(t, f.calls) + readFile(t, f.calls+".helm"); calls != "" {
+						t.Errorf("the recipe called %q", calls)
+					}
+				})
+			}
+		}
+	}
+
+	chart := filepath.Join(f.bDir, "chart")
+	if err := os.MkdirAll(chart, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(chart, "Chart.yaml"), "name: llm-proxy\n", 0644)
+	oldVersion := []string{"LLM_PROXY_CHART_VERSION=0.1.4"}
+	for _, tc := range []struct {
+		name         string
+		env, args    []string
+		version, tag string // version is "" for a local chart
+		repo         string // "" for the address in values.yaml
+	}{
+		{"pin", nil, nil, "1.2.3", "1.2.3", ""},
+		{"option", nil, []string{"--chart-version", "0.1.4"}, "0.1.4", "0.1.4", ""},
+		{"environment", oldVersion, nil, "0.1.4", "0.1.4", ""},
+		{"option before environment", oldVersion, []string{"--chart-version=0.1.5"}, "0.1.5", "0.1.5", ""},
+		{"image tag", nil, []string{"--image-tag", "dev"}, "1.2.3", "dev", ""},
+		{"option and image tag", nil, []string{"--image-tag=dev", "--chart-version", "0.1.4"}, "0.1.4", "dev", ""},
+		{"way back", nil, []string{"--chart-version", "0.1.4", "--image-repo", "ghcr.io/mfittko/g-way", "--image-tag", "0.1.4"}, "0.1.4", "0.1.4", "ghcr.io/mfittko/g-way"},
+		{"empty option", oldVersion, []string{"--chart-version="}, "1.2.3", "1.2.3", ""},
+		{"empty environment", []string{"LLM_PROXY_CHART_VERSION="}, nil, "1.2.3", "1.2.3", ""},
+		{"empty image tag", oldVersion, []string{"--image-tag="}, "0.1.4", "0.1.4", ""},
+		{"local chart", nil, []string{"--chart-dir", chart}, "", "1.2.3", ""},
+		{"local chart and option", nil, []string{"--chart-dir", chart, "--chart-version", "0.1.4"}, "", "0.1.4", ""},
+	} {
+		t.Run("version from "+tc.name, func(t *testing.T) {
+			out, err := run(t, tc.env, tc.args...)
+			if err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			want, logs := slices.Clone(base), []string{"Image tag: " + tc.tag + "\n"}
+			if tc.version == "" {
+				want[3] = chart
+			} else {
+				want, logs = append(want, "--version", tc.version), append(logs, "Chart version: "+tc.version+"\n")
+			}
+			if tc.repo != "" {
+				want = append(want, "--set", "image.repository="+tc.repo)
+			}
+			want = append(want, "--set", "image.tag="+tc.tag)
+			if got := readFile(t, f.calls+".helm"); got != strings.Join(want, "\n")+"\n" {
+				t.Errorf("helm arguments:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
+			}
+			for _, log := range logs {
+				if !strings.Contains(out, log) {
+					t.Errorf("output lacks %q: %s", log, out)
+				}
+			}
+		})
+	}
+	for _, value := range []string{"^0.2.0", "~0.2", ">=0.1.0", "0.1.4 - 0.2.0", "0.2.x", "*", "0.2", "0.2.0.1", "v0.2.0", "0.2.0-rc.1", "latest", " ", "0.2.0 ", "0.2.0\n", "0.2.0,replicaCount=0"} {
+		for _, tc := range []struct {
+			name      string
+			env, args []string
+		}{
+			{"option", nil, []string{"--chart-version", value}},
+			{"environment, dry run", []string{"LLM_PROXY_CHART_VERSION=" + value, "DRY_RUN=true"}, nil},
+			{"option with a local chart", nil, []string{"--chart-dir", chart, "--chart-version=" + value}},
+		} {
+			t.Run(fmt.Sprintf("refuses version %q from %s", value, tc.name), func(t *testing.T) {
+				out, err := run(t, tc.env, tc.args...)
+				if err == nil || !strings.Contains(out, "--chart-version must be one version of the form X.Y.Z") {
+					t.Errorf("%v: %s", err, out)
+				}
+				if calls := readFile(t, f.calls) + readFile(t, f.calls+".helm"); calls != "" {
+					t.Errorf("the recipe called %q", calls)
+				}
+			})
+		}
+	}
+}
+
+// monitoringStub stands in for kubectl and helm. It records all arguments in one line, and the values
+// that helm reads from stdin. FAIL names the start of the call that fails.
+const monitoringStub = `#!/bin/sh
+printf '%s %s\n' "${0##*/}" "$*" >> "$CALLS"
+case "${0##*/} $*" in "${FAIL:-none}"*) echo "fixture failure" >&2; exit 1 ;; esac
+case "${0##*/} $*" in
+  "helm list "*) printf '%s\n' "$RELEASE" ;;
+  "helm show crds "*) echo "kind: CustomResourceDefinition" ;;
+  "helm upgrade "*) cat > "$CALLS.values" ;;
+  "kubectl create namespace "*) echo "kind: Namespace" ;;
+  "kubectl get secret "*" -o name --ignore-not-found") printf '%s' "$SECRET" ;;
+  "kubectl apply --server-side "* | "kubectl wait "*) grep -qx "kind: CustomResourceDefinition" || exit 1 ;;
+  "kubectl port-forward "*) exit 1 ;;
+esac
+`
+
+func TestKubePrometheusStackUpdate(t *testing.T) {
+	f, _ := newEdgeFixture(t)
+	bin := filepath.Join(filepath.Dir(f.cwd), "bin")
+	for _, name := range []string{"kubectl", "helm"} {
+		writeFile(t, filepath.Join(bin, name), monitoringStub, 0755)
+	}
+	recipe := filepath.Join(f.cwd, "scripts", "recipes", "kube-prometheus-stack")
+	conf := filepath.Join(f.cwd, "scripts", "recipes", "recipes.conf")
+	// The last assignment wins, so an update of the real pin does not change this test.
+	writeFile(t, conf, readFile(t, conf)+"\nCHART_VERSION_KUBE_PROMETHEUS_STACK=96.13.1\n", 0644)
+	release := func(version, status string) string {
+		return "- app_version: v0.1.0\n  chart: kube-prometheus-stack-" + version + "\n  name: kube-prometheus-stack\n  namespace: monitoring\n  revision: \"2\"\n  status: " + status + "\n  updated: 2026-01-01 00:00:00 +0000 UTC"
+	}
+	const (
+		list   = "kubectl config current-context\nhelm list -n monitoring --filter ^kube-prometheus-stack$ --deployed --failed --pending --uninstalling -o yaml\n"
+		secret = "kubectl get secret kube-prometheus-stack-grafana -n monitoring -o name --ignore-not-found\n"
+		crds   = "helm show crds prometheus-community/kube-prometheus-stack --version 96.13.1\n"
+		apply  = "kubectl apply --server-side --force-conflicts -f -\n"
+		wait   = "kubectl wait --for=condition=Established --timeout=1m -f -\n"
+		dash   = "--password=-Aa1\\&$x: #{}"
+	)
+	upgrade := "helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack --namespace monitoring --version 96.13.1 --values " +
+		filepath.Join(recipe, "values.yaml") + " --values - --wait --timeout 10m\n"
+	const unreadable = "Could not read a usable state of the Helm release"
+	const control = "--password must not contain control characters."
+	const existing = "To keep the existing password, rerun without --password. To change it, first change the password in Grafana, then update the Secret kube-prometheus-stack-grafana."
+	deployed := release("80.6.0", "deployed")
+	for _, tc := range []struct {
+		name, release, secret, fail string
+		args                        []string
+		want                        string // of the output of a refusal, "" for a completed run
+		calls                       string // all calls of a refusal before any change; "" when changes are allowed
+		values                      string // that helm reads from stdin
+	}{
+		{name: "no release", release: "[]"},
+		{name: "equal version", release: release("96.13.1", "deployed")},
+		{name: "older version", release: deployed, secret: "secret/kube-prometheus-stack-grafana"},
+		{name: "failed release", release: release("80.6.0", "failed")},
+		{name: "newer version", release: release("100.0.0", "deployed"), want: "The installed chart 100.0.0 is newer than the chart 96.13.1", calls: list},
+		{name: "newer failed release", release: release("96.13.2", "failed"), want: "The installed chart 96.13.2 is newer", calls: list},
+		{name: "pending upgrade", release: release("80.6.0", "pending-upgrade"), want: "helm rollback kube-prometheus-stack <revision> --namespace monitoring", calls: list},
+		{name: "pending install", release: release("96.13.1", "pending-install"), want: "run the recipe with --uninstall instead", calls: list},
+		{name: "uninstalling", release: release("80.6.0", "uninstalling"), want: unreadable, calls: list},
+		{name: "no status", release: strings.Replace(deployed, "status:", "state:", 1), want: unreadable, calls: list},
+		{name: "failed read", release: "[]", fail: "helm list", want: unreadable, calls: list},
+		{name: "empty output", want: unreadable, calls: list},
+		{name: "no version", release: release("", "deployed"), want: unreadable, calls: list},
+		{name: "malformed version", release: release("80.6", "deployed"), want: unreadable, calls: list},
+		{name: "two releases", release: deployed + "\n" + deployed, want: unreadable, calls: list},
+
+		{name: "CRDs not loaded", release: deployed, fail: "helm show crds", want: "Could not load the CRDs"},
+		{name: "CRDs not applied", release: deployed, fail: "kubectl apply --server-side", want: "Could not apply the CRDs"},
+		{name: "CRDs not ready", release: deployed, fail: "kubectl wait", want: "The CRDs are not ready"},
+
+		{name: "password", release: "[]", args: []string{"--password", "s3cret"}, values: "grafana: {adminPassword: 's3cret'}"},
+		{name: "password of digits", release: "[]", args: []string{"--password", "0123456"}, values: "grafana: {adminPassword: '0123456'}"},
+		{name: "password with a comma, an equals sign and quotes", release: "[]", args: []string{"--password", `a,b=c'd"e`}, values: `grafana: {adminPassword: 'a,b=c''d"e'}`},
+		{name: "password with other special characters", release: "[]", args: []string{dash}, values: `grafana: {adminPassword: '-Aa1\&$x: #{}'}`},
+		{name: "password with a newline", release: "[]", args: []string{"--password", "s3cret\nx"}, want: control},
+		{name: "password with a carriage return", release: "[]", args: []string{"--password", "s3cret\rx"}, want: control},
+		{name: "password with a Secret", release: deployed, secret: "secret/kube-prometheus-stack-grafana", args: []string{"--password", "s3cret"}, want: existing, calls: list + secret},
+		{name: "password with an unreadable Secret", release: "[]", fail: "kubectl get secret", args: []string{"--password", "s3cret"}, want: "Could not read the cluster state. Nothing was changed.", calls: list + secret},
+	} {
+		// /bin/bash of macOS is version 3.2, which quotes differently.
+		for _, shell := range []string{"bash", "/bin/bash"} {
+			t.Run(tc.name+" "+shell, func(t *testing.T) {
+				for _, path := range []string{f.calls, f.calls + ".values"} {
+					if err := os.RemoveAll(path); err != nil {
+						t.Fatal(err)
+					}
+				}
+				cmd := exec.Command(shell, append([]string{filepath.Join(recipe, "install.sh")}, tc.args...)...)
+				cmd.Dir, cmd.Env = f.cwd, append(f.env, "KUBECONFIG="+f.bKubeconfig, "RELEASE="+tc.release, "SECRET="+tc.secret, "FAIL="+tc.fail)
+				output, err := cmd.CombinedOutput()
+				out, calls := string(output), readFile(t, f.calls)
+				if (err == nil) != (tc.want == "") || !strings.Contains(out, tc.want) {
+					t.Fatalf("%v, want %q: %s", err, tc.want, out)
+				}
+				for _, arg := range tc.args {
+					if value := strings.TrimPrefix(arg, "--password="); value != "--password" && strings.Contains(calls+out, value) {
+						t.Errorf("the password is in the arguments or in the output: %s%s", calls, out)
+					}
+				}
+				if tc.want != "" {
+					if strings.Contains(calls, "helm upgrade") {
+						t.Errorf("the chart was touched: %s", calls)
+					}
+					if before := tc.calls != "" || tc.want == control; before && calls != tc.calls {
+						t.Errorf("calls %q, want %q", calls, tc.calls)
+					}
+					return
+				}
+				if !strings.HasPrefix(calls, list) || !strings.Contains(calls, crds+apply+wait+upgrade) || strings.Count(calls, "helm upgrade") != 1 {
+					t.Errorf("calls:\n%s", calls)
+				}
+				if got := readFile(t, f.calls+".values"); got != tc.values+"\n" {
+					t.Errorf("values on stdin %q, want %q", got, tc.values)
+				}
+				f.assertClean(t)
+			})
+		}
+	}
 }
 
 // A help request runs the recipe without a selected target, so it must find no cluster. The bare

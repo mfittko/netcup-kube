@@ -1,0 +1,208 @@
+---
+# Backup on a second node. install.sh appends this file to manifests.yaml and creates the ConfigMap with the scripts.
+# Stalwart writes its backups to this claim on the mail node.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: stalwart-backup
+  namespace: "__NAMESPACE__"
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      # Do not change this size: a rerun could not apply it. The local-path provisioner does not enforce it.
+      storage: "20Gi"
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: stalwart-backup-copy
+provisioner: rancher.io/local-path
+# The files stay on the backup node when somebody deletes the claim or the namespace.
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: stalwart-backup-copy
+  namespace: "__NAMESPACE__"
+spec:
+  storageClassName: stalwart-backup-copy
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      # Do not change this size, as above. The copy job checks the free space.
+      storage: "100Gi"
+---
+# Serves the backups read-only, so the backup node needs no write access to the mail node.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stalwart-backup
+  namespace: "__NAMESPACE__"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: stalwart-backup
+  template:
+    metadata:
+      labels:
+        app: stalwart-backup
+    spec:
+      affinity: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchFields: [{key: metadata.name, operator: In, values: ["__NODE__"]}]}]}}}
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 2000, runAsGroup: 2000, fsGroup: 2000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: serve
+          image: "__IMAGE_RCLONE__"
+          args: [serve, webdav, /backup, --addr, ":8080", --read-only, --dir-cache-time, 0s]
+          env:
+            - {name: HOME, value: /tmp}
+          ports:
+            - {containerPort: 8080}
+          readinessProbe:
+            tcpSocket: {port: 8080}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources:
+            requests: {memory: 64Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: backup, mountPath: /backup, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+        # Stalwart never deletes a backup.
+        - name: prune
+          image: "__IMAGE_RCLONE__"
+          command:
+            - sh
+            - -c
+            - |
+              while :; do
+                sh -euc '. /scripts/lib.sh; prune /backup 2' || echo "The deletion of old backups FAILED"
+                sleep 3600
+              done
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources:
+            requests: {memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: backup, mountPath: /backup}
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+      volumes:
+        - name: backup
+          persistentVolumeClaim:
+            claimName: stalwart-backup
+        - name: scripts
+          configMap:
+            name: stalwart-backup
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: stalwart-backup
+  namespace: "__NAMESPACE__"
+spec:
+  selector:
+    app: stalwart-backup
+  ports:
+    - {port: 8080, targetPort: 8080}
+---
+# The server has no sign-in. Only the copy job can connect.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: stalwart-backup
+  namespace: "__NAMESPACE__"
+spec:
+  podSelector:
+    matchLabels:
+      app: stalwart-backup
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: stalwart-backup-copy
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: stalwart-backup-copy
+  namespace: "__NAMESPACE__"
+spec:
+  # Stalwart writes its backup at 03:00 UTC by default.
+  schedule: "30 4,10,16,22 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      # Below the 6 hours between two runs. The next run is the retry.
+      activeDeadlineSeconds: 18000
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: stalwart-backup-copy
+        spec:
+          affinity: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchFields: [{key: metadata.name, operator: In, values: ["__BACKUP_NODE__"]}]}]}}}
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext: {runAsNonRoot: true, runAsUser: 2000, runAsGroup: 2000, fsGroup: 2000, seccompProfile: {type: RuntimeDefault}}
+          containers:
+            - name: copy
+              image: "__IMAGE_RCLONE__"
+              command: [sh, /scripts/pull.sh, "src:", /copies]
+              env:
+                - {name: HOME, value: /tmp}
+                - {name: RCLONE_CONFIG_SRC_TYPE, value: webdav}
+                - {name: RCLONE_CONFIG_SRC_URL, value: "http://stalwart-backup:8080"}
+                - {name: RCLONE_CONFIG_SRC_VENDOR, value: rclone}
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+              resources:
+                requests: {memory: 64Mi}
+                limits: {memory: 1Gi}
+              volumeMounts:
+                - {name: copies, mountPath: /copies}
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: copies
+              persistentVolumeClaim:
+                claimName: stalwart-backup-copy
+            - name: scripts
+              configMap:
+                name: stalwart-backup
+            - name: tmp
+              emptyDir: {}
+---
+# install.sh removes everything from this line on when the cluster has no PrometheusRule CRD.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: stalwart-backup
+  namespace: "__NAMESPACE__"
+  labels:
+    # The Prometheus of the kube-prometheus-stack recipe selects rules by this label.
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: stalwart-backup
+      rules:
+        - alert: StalwartBackupCopyMissing
+          # A job that never succeeded has no success time. The creation time of the CronJob then counts.
+          expr: |
+            time() - max by (namespace, cronjob) (
+              kube_cronjob_status_last_successful_time{namespace="__NAMESPACE__", cronjob="stalwart-backup-copy"}
+                or on (namespace, cronjob)
+              kube_cronjob_created{namespace="__NAMESPACE__", cronjob="stalwart-backup-copy"}
+            ) > 36 * 3600
+          labels:
+            severity: critical
+          annotations:
+            summary: No complete copy of the Stalwart backup for 36 hours
+            description: 'Read the log of the last job of the CronJob stalwart-backup-copy in the namespace __NAMESPACE__.'

@@ -322,9 +322,6 @@ func (c *Config) Validate() error {
 	if err := validation.Hostname("BASE_DOMAIN", c.Env["BASE_DOMAIN"]); err != nil {
 		errs = append(errs, err)
 	}
-	if err := validation.Hostname("DASH_HOST", c.Env["DASH_HOST"]); err != nil {
-		errs = append(errs, err)
-	}
 
 	// Validate URLs
 	if err := validation.URL("SERVER_URL", c.Env["SERVER_URL"]); err != nil {

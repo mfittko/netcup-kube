@@ -25,7 +25,7 @@ Cloud agents should avoid interactive prompts and destructive behavior by defaul
 
 - `DRY_RUN=true` for script-level dry runs.
 - `CONFIRM=true` when a command normally asks for confirmation.
-- `EDGE_PROXY=none` and `DASH_ENABLE=false` to avoid DNS/TLS/dashboard prompts in quick tests.
+- `EDGE_PROXY=none` to avoid DNS/TLS prompts in quick tests.
 - `ENABLE_UFW=false` unless testing firewall behavior.
 - For join-mode tests, set dummy values: `SERVER_URL=https://10.0.0.10:6443 TOKEN=dummy`.
 - For DNS-mode dry runs, use placeholder values (never real secrets in logs):
@@ -49,7 +49,7 @@ Success signal: build succeeds, tests pass, and command help/status return witho
 
 ### B) Bootstrap/join orchestration (`scripts/main.sh`, `scripts/modules/*.sh`)
 
-Use when changing provisioning, k3s setup, UFW, Caddy, NAT, dashboard logic.
+Use when changing provisioning, k3s setup, UFW, Caddy, NAT logic.
 
 Workflow:
 1. Syntax check touched scripts:
@@ -57,9 +57,9 @@ Workflow:
 2. Lint/format gate:
    - `make check`
 3. Safe bootstrap dry-run:
-   - `MODE=bootstrap DRY_RUN=true CONFIRM=true EDGE_PROXY=none DASH_ENABLE=false ENABLE_UFW=false ./bin/netcup-kube bootstrap`
+   - `MODE=bootstrap DRY_RUN=true CONFIRM=true EDGE_PROXY=none ENABLE_UFW=false ./bin/netcup-kube bootstrap`
 4. Safe join dry-run:
-   - `MODE=join DRY_RUN=true CONFIRM=true SERVER_URL=https://10.0.0.10:6443 TOKEN=dummy EDGE_PROXY=none DASH_ENABLE=false ENABLE_UFW=false ./bin/netcup-kube join`
+   - `MODE=join DRY_RUN=true CONFIRM=true SERVER_URL=https://10.0.0.10:6443 TOKEN=dummy EDGE_PROXY=none ENABLE_UFW=false ./bin/netcup-kube join`
 
 Success signal: no shell errors, no unexpected prompts, and dry-run output shows expected steps.
 

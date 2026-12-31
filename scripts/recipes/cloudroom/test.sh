@@ -13,11 +13,12 @@ mkdir -p "${TMP}/bin"
 # Each object is one file: ${STATE}/<kind>-<name>. Every call goes to ${CALLS}, every write to ${WRITES}.
 # STUB_FAIL makes the calls fail that contain this text. STUB_FAIL_WRITE does the same for one object.
 # STUB_NAMESPACE is the only namespace that the namespaced reads accept (default: cloudroom).
+# STUB_KUBECONFIG is the only KUBECONFIG that is accepted.
 cat > "${TMP}/bin/kubectl" << 'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >> "${CALLS}"
-[[ "${KUBECONFIG}" == "${STATE%/state}/kubeconfig" ]] || exit 1
+[[ "${KUBECONFIG}" == "${STUB_KUBECONFIG:-${STATE%/state}/kubeconfig}" ]] || exit 1
 if [[ -n "${STUB_FAIL:-}" && "$*" == *"${STUB_FAIL}"* ]]; then
   echo "stub: connection refused" >&2
   exit 1
@@ -36,6 +37,7 @@ case "$*" in
     ;;
 esac
 case "$*" in
+  "config current-context") echo "my context" ;;
   "create namespace "*" --dry-run=client -o yaml")
     printf 'kind: Namespace\nmetadata:\n  name: %s\n' "$3"
     ;;
@@ -93,7 +95,10 @@ AUTHKEY="tskey-auth-canary1-fixture"
 AUTHKEY2="tskey-auth-canary2-fixture"
 export PATH="${TMP}/bin:${PATH}" KUBECONFIG="${TMP}/kubeconfig"
 export STATE="${TMP}/state" CALLS="${TMP}/calls" WRITES="${TMP}/writes"
-unset DRY_RUN CONFIRM STORAGE CLOUDROOM_NODE TS_AUTHKEY STUB_FAIL STUB_FAIL_WRITE STUB_NAMESPACE STUB_SCHEDULED_NODE
+unset DRY_RUN CONFIRM STORAGE CLOUDROOM_NODE TS_AUTHKEY STUB_FAIL STUB_FAIL_WRITE STUB_NAMESPACE STUB_SCHEDULED_NODE \
+  STUB_KUBECONFIG NETCUP_KUBE_CONFIG_SOURCE
+# The options of each printed command, which name the cluster of the run.
+target="--kubeconfig ${TMP}/kubeconfig --context my\\ context"
 : > "${CALLS}"
 
 # is_tty also accepts an openable /dev/tty, so on a terminal the uninstall
@@ -183,8 +188,9 @@ expect_writes "apply namespace-cloudroom
 create secret-cloudroom-token
 create secret-cloudroom-tailscale
 ${workload}"
-[[ "${OUT}" == *"get secret cloudroom-token -o jsonpath="* ]] || fail "the output lacks the command that reads the token"
-[[ "${OUT}" == *"kubectl -n cloudroom logs deployment/cloudroom -c tailscale"* ]] || fail "the output lacks the sidecar log command"
+[[ "${OUT}" == *"  kubectl ${target} -n cloudroom get secret cloudroom-token -o jsonpath="* ]] || fail "the output lacks the command that reads the token"
+[[ "${OUT}" == *"  netcup-kube app secret cloudroom token ${target} --namespace cloudroom"$'\n'* ]] || fail "the output lacks the app command that copies the token"
+[[ "${OUT}" == *"  kubectl ${target} -n cloudroom logs deployment/cloudroom -c tailscale"* ]] || fail "the output lacks the sidecar log command"
 grep -Fqx "  TS_AUTHKEY: $(b64 "${AUTHKEY}")" "${STATE}/secret-cloudroom-tailscale" || fail "the auth key is not stored"
 stored_token | base64 -d | grep -Eqx '[0-9a-f]{64}' || fail "the token is not 64 hexadecimal characters"
 if grep -Eq 'nodeSelector|affinity:' "${STATE}/manifests"; then fail "a node selection without --node"; fi
@@ -320,6 +326,10 @@ replace secret-cloudroom-tailscale
 ${workload}"
 grep -Fqx "  TS_AUTHKEY: $(b64 "${AUTHKEY2}")" "${STATE}/secret-cloudroom-tailscale" || fail "the auth key is not replaced"
 [[ "$(stored_token)" == "${token}" ]] || fail "a rerun changed the token"
+# The app command accepts one kubeconfig file, so a path list prints only the kubectl command.
+list="${TMP}/first:${TMP}/kubeconfig"
+KUBECONFIG="${list}" STUB_KUBECONFIG="${list}" expect 0 "  KUBECONFIG=${list} kubectl --context my\\ context -n cloudroom get secret cloudroom-token" --
+[[ "${OUT}" != *"app secret"* ]] || fail "an app command for a path list"
 
 # A failed read never leads to a new token.
 for read in "get secret cloudroom-token" "get secret cloudroom-tailscale" "get pvc cloudroom" "get nodes"; do
@@ -372,6 +382,7 @@ CLOUDROOM_NODE=$'x"\ny' refuse "--node must be a lowercase node name" --
 [[ ! -s "${CALLS}" ]] || fail "a cluster call before the refusal of CLOUDROOM_NODE"
 refuse "--node must be" -- --node
 STUB_NAMESPACE=rooms-2 expect 0 "" -- --namespace=rooms-2 --storage=500Mi --node=node-a
+[[ "${OUT}" == *"  netcup-kube app secret cloudroom token ${target} --namespace rooms-2"$'\n'* ]] || fail "the app command does not name the namespace of the run"
 manifest_has 'namespace: "rooms-2"'
 manifest_has 'storage: "500Mi"'
 manifest_has_node node-a
@@ -390,11 +401,11 @@ CLOUDROOM_NODE=node-a refuse "requires a data migration" --
 
 # Uninstall.
 refuse "requires CONFIRM=true" -- --uninstall
-CONFIRM=true expect 0 "kubectl -n cloudroom delete pvc/cloudroom secret/cloudroom-token secret/cloudroom-tailscale" -- --uninstall
+CONFIRM=true expect 0 "  kubectl ${target} -n cloudroom delete pvc/cloudroom secret/cloudroom-token secret/cloudroom-tailscale" -- --uninstall
 expect_writes "delete --ignore-not-found=true --cascade=foreground deployment/cloudroom -n cloudroom
 delete --ignore-not-found=true networkpolicy/cloudroom configmap/cloudroom-serve -n cloudroom"
 [[ "${OUT}" == *"Cloudroom is uninstalled. The PVC and the Secrets stay"* ]] || fail "the output lacks the uninstall result"
-[[ "${OUT}" == *"kubectl delete namespace cloudroom"* ]] || fail "the output lacks the command that deletes the namespace"
+[[ "${OUT}" == *"  kubectl ${target} delete namespace cloudroom"* ]] || fail "the output lacks the command that deletes the namespace"
 unset TS_AUTHKEY
 expect 0 "Cloudroom is ready" --
 

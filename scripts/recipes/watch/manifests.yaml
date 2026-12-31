@@ -1,0 +1,171 @@
+# install.sh replaces the placeholders in double underscores.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cluster-watch
+  namespace: "__NAMESPACE__"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cluster-watch
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cluster-watch
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-watch
+subjects:
+  - kind: ServiceAccount
+    name: cluster-watch
+    namespace: "__NAMESPACE__"
+---
+# Kubernetes cannot limit this right to the logs of CoreDNS, because the names of its pods change.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cluster-watch
+  namespace: kube-system
+rules:
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cluster-watch
+  namespace: kube-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cluster-watch
+subjects:
+  - kind: ServiceAccount
+    name: cluster-watch
+    namespace: "__NAMESPACE__"
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: cluster-watch-collector
+  namespace: "__NAMESPACE__"
+spec:
+  selector:
+    matchLabels:
+      app: cluster-watch-collector
+  template:
+    metadata:
+      labels:
+        app: cluster-watch-collector
+    spec:
+      serviceAccountName: cluster-watch
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: collector
+          image: "__IMAGE_CLUSTER_WATCH__"
+          args: [collector, /host/nf_conntrack]
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            # Below the memory limit, because the limit also counts memory outside of the Go heap.
+            - name: GOMEMLIMIT
+              value: 48MiB
+          ports:
+            - name: metrics
+              containerPort: 8080
+          # The port opens after the first read of the connection table.
+          readinessProbe:
+            tcpSocket:
+              port: metrics
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 64Mi}
+          # Only root can read the connection table.
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - {name: table, mountPath: /host/nf_conntrack, readOnly: true}
+      volumes:
+        - name: table
+          # Process 1 shows the table of the node. /proc/net would show the table of the pod.
+          hostPath:
+            path: /proc/1/net/nf_conntrack
+            type: File
+---
+# Switches the byte counters on at each start of a node, and then waits.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: cluster-watch-byte-counters
+  namespace: "__NAMESPACE__"
+spec:
+  selector:
+    matchLabels:
+      app: cluster-watch-byte-counters
+  template:
+    metadata:
+      labels:
+        app: cluster-watch-byte-counters
+    spec:
+      # The setting belongs to the network of the node.
+      hostNetwork: true
+      automountServiceAccountToken: false
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: byte-counters
+          image: "__IMAGE_CLUSTER_WATCH__"
+          args: [byte-counters, /host/nf_conntrack_acct]
+          resources:
+            requests: {cpu: 1m, memory: 8Mi}
+            limits: {memory: 32Mi}
+          # Only root can write the setting.
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - {name: setting, mountPath: /host/nf_conntrack_acct}
+      volumes:
+        - name: setting
+          hostPath:
+            path: /proc/sys/net/netfilter/nf_conntrack_acct
+            type: File
+---
+# install.sh removes everything from here when the cluster does not know this kind.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: cluster-watch
+  namespace: "__NAMESPACE__"
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app: cluster-watch-collector
+  podMetricsEndpoints:
+    - port: metrics
+      interval: 30s

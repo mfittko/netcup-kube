@@ -6,7 +6,7 @@ SCRIPTS_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPTS_DIR}/lib/common.sh"
 # shellcheck disable=SC1091
-source "${SCRIPTS_DIR}/recipes/lib.sh"
+RECIPE_HAS_DRY_RUN=true source "${SCRIPTS_DIR}/recipes/lib.sh"
 
 usage() {
   cat << 'EOF'
@@ -233,6 +233,7 @@ check_quantity --memory-limit "${MEMORY_LIMIT}"
 recipe_require_binary
 recipe_check_kubeconfig
 need_cmd helm
+kubectl="$(recipe_kubectl_command)"
 
 SECRET="gha-${NAME}-github"
 PREPULL="gha-${NAME}-prepull"
@@ -244,7 +245,6 @@ HOOK_CM="gha-${NAME}-hook"
 operation_args=(--repo "${REPO}" --name "${NAME}" --namespace "${RUNNER_NS}" --controller-namespace "${CONTROLLER_NS}")
 [[ "${DRY_RUN:-false}" != "true" ]] || operation_args+=(--dry-run)
 if [[ "${UNINSTALL}" == "true" ]]; then
-  kubectl="$(recipe_kubectl_command)"
   recipe_confirm_or_die "Uninstall runner scale set '${NAME}' (repo ${REPO}) from namespace ${RUNNER_NS}"
   "${NETCUP_KUBE_BIN}" recipe-internal gha-runners-uninstall "${operation_args[@]}" --confirmed
   echo "If --block-private-egress was used, its policies and label stay, because other scale sets can use ${RUNNER_NS}."
@@ -444,5 +444,5 @@ echo "  runs-on: ${NAME}"
 [[ "${CONTAINER_MODE}" == "kubernetes" ]] && echo "  container: <image>   (on every job that needs more than the runner pod)"
 echo
 echo "Check the listener and runners:"
-echo "  kubectl get pods -n ${CONTROLLER_NS}"
-echo "  kubectl get pods -n ${RUNNER_NS}"
+echo "  ${kubectl} get pods -n ${CONTROLLER_NS}"
+echo "  ${kubectl} get pods -n ${RUNNER_NS}"

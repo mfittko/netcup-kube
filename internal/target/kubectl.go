@@ -16,12 +16,13 @@ import (
 	"time"
 )
 
-const preferenceAPIVersion = "kubectl.config.k8s.io/v1beta1"
+// kubectl v1.38 and later print v1, also for a file in v1beta1.
+var preferenceAPIVersions = []string{"kubectl.config.k8s.io/v1beta1", "kubectl.config.k8s.io/v1"}
 
-// interruptSignals are trapped while kubectl runs. kubectl runs in its own process group, so a
-// terminal hangup or quit never reaches it directly; the trap kills the group instead. A signal that
-// this process ignores is left out, because a trap would enable it again and break nohup.
-func interruptSignals() []os.Signal {
+// InterruptSignals are trapped while kubectl runs. The kubectl calls of this package run in their own
+// process group, so a terminal hangup or quit never reaches them directly; the trap kills the group
+// instead. A signal that this process ignores is left out, because a trap would enable it again and break nohup.
+func InterruptSignals() []os.Signal {
 	return slices.DeleteFunc([]os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT}, signal.Ignored)
 }
 
@@ -74,7 +75,7 @@ func (r Resolver) kubectlEnv(ctx context.Context, env map[string]string) (toolEn
 			}
 		}
 	}
-	if err := json.Unmarshal(raw, &p); err != nil || !known || p.APIVersion != preferenceAPIVersion || p.Kind != "Preference" {
+	if err := json.Unmarshal(raw, &p); err != nil || !known || !slices.Contains(preferenceAPIVersions, p.APIVersion) || p.Kind != "Preference" {
 		return nil, nil, fmt.Errorf("kuberc preference file %s has an unsupported format; refusing", pref)
 	}
 	projection, err := json.Marshal(p)

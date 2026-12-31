@@ -7,6 +7,7 @@ Core principles
 - Prefer idempotent operations and dry-run modes.
 - Validate assumptions with checks (e.g., command existence, OS version).
 - Keep user prompts minimal; support non-interactive execution.
+- To operate a cluster, follow the [netcup-kube skill](.claude/skills/netcup-kube/SKILL.md): it maps each task to a command and says which commands need an approval.
 
 Agents
 
@@ -19,8 +20,8 @@ Agents
   - Clone repo to /home/<user>/netcup-kube.
 
 2) Cluster Bootstrap Agent
-- Purpose: Install k3s, force Traefik NodePort, and optionally configure Caddy and Dashboard.
-- Primary files: scripts/main.sh, scripts/modules/k3s.sh, scripts/modules/caddy.sh, scripts/modules/dashboard.sh
+- Purpose: Install k3s, force Traefik NodePort, and optionally configure Caddy.
+- Primary files: scripts/main.sh, scripts/modules/k3s.sh, scripts/modules/caddy.sh
 - Start prompt:
   - Require root; prepare kernel/sysctl, disable swap, ensure nftables backend.
   - Resolve inputs; prompt on TTY only; otherwise use env defaults.
@@ -68,10 +69,15 @@ Cluster target selection
 - Before a cluster operation, confirm the target: `netcup-kube target inspect --env-file <deployment.env> --output json` (add `--check` for a bounded `/version` read). Keep the `fingerprint` and confirm it later with `netcup-kube target verify --env-file <deployment.env> --fingerprint <value>`.
 - An explicit `--env-file` is the only selection; ambient `KUBECONFIG`, `NETCUP_KUBE_CONTEXT`, `MGMT_*`, `TUNNEL_*` and similar target settings do not fill it in.
 - Without `--env-file`, ambient `NETCUP_KUBE_CONTEXT` applies only when the kubeconfig also comes from ambient `KUBECONFIG`; it never selects a context in a `--kubeconfig` file. `--context` with ambient `KUBECONFIG` is allowed.
-- The `target` commands are read-only. They never fetch a kubeconfig, start a tunnel or change files. Only they accept `--kubeconfig`/`--context`. Contract: `docs/cli-contract.md` ("`netcup-kube target`").
+- The `target` commands are read-only. They never fetch a kubeconfig, start a tunnel or change files. Only the `target`, `app` and `overview` commands accept `--kubeconfig`/`--context`. Contract: `docs/cli-contract.md` ("`netcup-kube target`").
 - `netcup-kube install <recipe> --env-file <deployment.env>` fixes the same target for the whole run. `install` never fetches a kubeconfig and never starts a tunnel. Run `scp <user>@<host>:/etc/rancher/k3s/k3s.yaml <file>` and `netcup-kube ssh tunnel start --env-file <deployment.env>` first.
 - `netcup-kube remote` selects its server with `--config <deployment.env>` or `--host <host>`. Its `--env-file` only uploads a file and refuses without one of them.
 - A recipe script that is started directly follows `KUBECONFIG` only (default `/etc/rancher/k3s/k3s.yaml`).
+
+Installed recipes
+- For `cloudroom`, `g-way` and `market-signals`, use `netcup-kube app status|check|stop|start|shell <recipe>` and `netcup-kube app secret <recipe> <name>`. These commands replace raw `kubectl` calls for these tasks.
+- `stop` and `start` need a confirmation on a terminal, or `CONFIRM=true` without one. Preview them with `--dry-run`.
+- `scripts/recipes/<recipe>/app.conf` declares the workloads, the shell container and the password names. When a recipe changes one of these names, change its `app.conf` in the same commit. `TestAppConfMatchesRecipe` compares them. The optional field `version` names the key in `scripts/recipes/recipes.conf` that holds the pinned version, and `netcup-kube overview` reads it. The optional field `checks` maps the name of an Ingress to the path that must answer, and `netcup-kube app check` reads it. Contract: `docs/cli-contract.md` ("`netcup-kube app`").
 
 Recipe authoring ("add a recipe for installing X")
 
@@ -80,11 +86,13 @@ When someone asks to "add an install recipe", the expected change is:
 1) Add the recipe folder + installer
 - Create `scripts/recipes/<recipe-name>/install.sh` (executable)
 - Optional: `scripts/recipes/<recipe-name>/values.yaml` and/or `README.md`
+- A new version or image in `scripts/recipes/recipes.conf` needs a source comment or an exception comment directly above it: [docs/dependency-updates.md](docs/dependency-updates.md#add-a-version-to-recipesconf)
 - Script conventions:
   - Start with `#!/usr/bin/env bash` + `set -euo pipefail`
   - Source helpers:
     - `source "${SCRIPTS_DIR}/lib/common.sh"`
     - `source "${SCRIPTS_DIR}/recipes/lib.sh"`
+  - With this line, the recipe refuses `--dry-run`. If its dry run writes nothing to the cluster, for install and uninstall, declare the preview on the same line: `RECIPE_HAS_DRY_RUN=true source "${SCRIPTS_DIR}/recipes/lib.sh"`. Then add the recipe to the preview lists in `docs/cli-contract.md` and `.claude/skills/netcup-kube/SKILL.md`. Add a test that proves both cases.
   - Implement `usage()` and support `-h|--help`
   - Support both `--flag value` and `--flag=value` where reasonable
   - For destructive actions (uninstall, overwriting configs), gate with `recipe_confirm_or_die` and allow `CONFIRM=true` for non-TTY

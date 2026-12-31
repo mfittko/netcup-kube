@@ -5,7 +5,17 @@ set -euo pipefail
 #
 # Expectations:
 # - Recipes already source `scripts/lib/common.sh` (for log/die/is_tty/prompt/k).
-# - Recipes set SCRIPTS_DIR to the repo's scripts/ directory.
+# - Recipes set SCRIPTS_DIR to the repo's scripts/ directory and SCRIPT_DIR to their own folder.
+# - A recipe whose dry run writes nothing to the cluster, for install and uninstall, loads this file with
+#   RECIPE_HAS_DRY_RUN=true source "${SCRIPTS_DIR}/recipes/lib.sh"
+
+if [[ "${DRY_RUN:-false}" == "true" && "${RECIPE_HAS_DRY_RUN:-}" != "true" ]]; then
+  # $1 is the first argument of the recipe. At a later place, --help can be the value of an option.
+  case "${1:-}" in
+    -h | --help | help) ;;
+    *) die "The recipe $(basename "${SCRIPT_DIR}") has no preview, so it refuses --dry-run and DRY_RUN=true. Nothing was changed. To see the options, pass --help as the first option. A run without --dry-run changes the cluster." ;;
+  esac
+fi
 
 # The default of k() in common.sh, exported so that helm uses the same cluster as kubectl.
 export KUBECONFIG="${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}"
@@ -83,16 +93,17 @@ recipe_maybe_add_edge_http_domain() {
     remote="false"
   fi
 
-  log "NOTE: This recipe does not change Caddy. If Caddy does not serve ${host} yet, run:"
+  log "NOTE: This recipe does not change Caddy. If Caddy does not serve $1 yet, run:"
   if [[ "${remote}" == "true" ]]; then
     echo "    ${bin} remote --config ${config} run -- dns --type edge-http --add-domains ${host}"
   else
     echo "    sudo ${bin} dns --type edge-http --add-domains ${host}"
   fi
-  echo "  - The command rewrites the whole Caddyfile. Settings that are not passed to it, such as the"
-  echo "    dashboard sign-in, the ACME address and sites added by hand, are lost. Save the file first."
+  echo "  - The command changes only the host list of the first site in the Caddyfile and reloads Caddy."
   echo "  - No step is needed when a wildcard certificate already covers the host. The command refuses in that mode."
   if [[ "${remote}" == "true" ]]; then
+    echo "  - Update the checkout on the server first ('remote --config ${config} git --branch main --pull', then 'remote --config ${config} build'). An older checkout"
+    echo "    rewrites the whole Caddyfile, and the ACME address, sign-ins and sites added by hand are lost."
     echo "  - Without a TTY, add '--no-tty --env-file <file with CONFIRM=true>' after 'run'."
   fi
 }
@@ -110,7 +121,7 @@ read_object() {
 }
 
 # recipe_kubectl_command: prints the start of a kubectl command that reaches the cluster of this run from any shell.
-# An uninstall calls it before the first deletion, because a failed read of the context stops the run.
+# An installer calls it once before the first cluster write, because a failed read of the context stops the run.
 recipe_kubectl_command() {
   # Only `netcup-kube install` sets the source. It puts a file that is private to this run first.
   local config="${KUBECONFIG}" files="" file rest kubectl context
@@ -125,12 +136,13 @@ recipe_kubectl_command() {
   printf -v kubectl 'kubectl --kubeconfig %q' "${files#:}"
   [[ "${config}" != *:* ]] || printf -v kubectl 'KUBECONFIG=%q kubectl' "${files#:}"
   context="$(k config current-context)" ||
-    die "Could not read the current context of ${config}. Nothing was changed. Set one with: ${kubectl} config use-context <context>. Then rerun the uninstall."
+    die "Could not read the current context of ${config}. Nothing was changed. Set one with: ${kubectl} config use-context <context>. Then rerun the recipe."
   printf '%s --context %q' "${kubectl}" "${context}"
 }
 
 # recipe_read_blocked_addresses <consequence of an unknown API address>: reads the addresses for a NetworkPolicy.
 # It sets blocked_cidrs (nodes and API server, for "except: [...]") and api_egress (YAML rules that allow the API server).
+# The refusals print ${kubectl}, so set it with recipe_kubectl_command before the call.
 # Call it as a plain command before the first write. In "$(...)" or a condition, errexit would not stop a failed read.
 # shellcheck disable=SC2034 # The recipes use both results.
 recipe_read_blocked_addresses() {
@@ -139,11 +151,11 @@ recipe_read_blocked_addresses() {
   ipv4='([0-9]{1,3}\.){3}[0-9]{1,3}'
   nodes="$(read_object get nodes \
     -o 'jsonpath={range .items[*]}{.metadata.name}{range .status.addresses[*]} {.type}={.address}{end}{"\n"}{end}')"
-  [[ -n "${nodes}" ]] || die "The cluster reports no nodes, so the policies cannot block them. Nothing was changed. Check: kubectl get nodes -o wide"
+  [[ -n "${nodes}" ]] || die "The cluster reports no nodes, so the policies cannot block them. Nothing was changed. Check: ${kubectl} get nodes -o wide"
   blocked_cidrs=""
   while read -r node addresses; do
     cidrs="$(tr ' ' '\n' <<< "${addresses}" | sed -nE "s/^(InternalIP|ExternalIP)=(${ipv4})\$/\2\/32/p")"
-    [[ -n "${cidrs}" ]] || die "Node ${node} has no IPv4 address, so the policies cannot block it. Nothing was changed. Check its InternalIP and ExternalIP with: kubectl get nodes -o wide. Then rerun the install."
+    [[ -n "${cidrs}" ]] || die "Node ${node} has no IPv4 address, so the policies cannot block it. Nothing was changed. Check its InternalIP and ExternalIP with: ${kubectl} get nodes -o wide. Then rerun the install."
     blocked_cidrs+="${cidrs}"$'\n'
   done <<< "${nodes}"
 
@@ -151,13 +163,13 @@ recipe_read_blocked_addresses() {
   api_re="^${ipv4}( ${ipv4})*\|[0-9]+( [0-9]+)*\$"
   api_service="$(read_object -n default get service kubernetes -o 'jsonpath={.spec.clusterIP}|{.spec.ports[*].port}')"
   [[ "${api_service}" =~ ${api_re} ]] ||
-    die "The kubernetes service has no IPv4 address or no port, so $1. Nothing was changed. Check: kubectl -n default get service kubernetes"
+    die "The kubernetes service has no IPv4 address or no port, so $1. Nothing was changed. Check: ${kubectl} -n default get service kubernetes"
   api_slices="$(read_object -n default get endpointslices -l kubernetes.io/service-name=kubernetes \
     -o 'jsonpath={range .items[?(@.addressType=="IPv4")]}{.endpoints[*].addresses[*]}|{.ports[*].port}{"\n"}{end}')"
   api_egress=""
   while read -r target; do
     [[ "${target}" =~ ${api_re} ]] ||
-      die "The kubernetes service has no IPv4 endpoint or no endpoint port, so $1. Nothing was changed. Check: kubectl -n default get endpointslices -l kubernetes.io/service-name=kubernetes"
+      die "The kubernetes service has no IPv4 endpoint or no endpoint port, so $1. Nothing was changed. Check: ${kubectl} -n default get endpointslices -l kubernetes.io/service-name=kubernetes"
     to="" ports=""
     for address in ${target%|*}; do
       to+=", {ipBlock: {cidr: ${address}/32}}"

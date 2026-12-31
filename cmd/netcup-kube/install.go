@@ -29,6 +29,8 @@ dedicated install script.
 --env-file <file> selects one deployment by its KUBECONFIG and NETCUP_KUBE_CONTEXT.
 The target is fixed at the start. Copy the kubeconfig and start the SSH tunnel first.
 
+--dry-run shows a preview and changes nothing in the cluster. A recipe without a preview refuses it.
+
 A recipe never changes Caddy. For a host, it prints the 'dns' command that you can run next.
 
 Available recipes:
@@ -38,14 +40,16 @@ Available recipes:
   sealed-secrets           Install Sealed Secrets (encrypt secrets for Git)
   redisinsight             Install RedisInsight (Redis GUI)
   kube-prometheus-stack    Install Grafana + Prometheus + Alertmanager
-  dashboard                Install Kubernetes Dashboard (official web UI)
-  llm-proxy                Install llm-proxy (Helm chart; Secret-backed config)
+  g-way                    Install g-way (Helm chart; Secret-backed config; alias: llm-proxy)
   market-signals           Install or update a copy of Market Signals (Tailscale access)
   metoro                   Install Metoro eBPF monitoring + OTLP collector
   openclaw                 Install OpenClaw with kernel-level network monitoring
   gha-runners              Install self-hosted GitHub Actions runners (ARC scale set)
   cloudroom                Install a self-hosted Cloudroom Core with Claude Code (Tailscale access)
   claude-pod               Install a pod with Claude Code Remote Control servers for one Claude login
+  stalwart                 Install a Stalwart mail, calendar and contacts server (--node, --backup-node and --host required)
+  watch                    Install cluster-watch (Prometheus metrics: which workload talks to which target)
+  cluster-backup           Copy the K3s snapshots and the server token to a second node, encrypted (--node, --backup-node and --recipient-cert required)
 
 Examples:
   netcup-kube install argo-cd --help
@@ -72,6 +76,9 @@ Examples:
 		}
 
 		recipe, recipeArgs := args[0], args[1:]
+		if recipe == "g-way" {
+			recipe = "llm-proxy" // g-way continues llm-proxy; the folder keeps the old name.
+		}
 
 		// Find project root
 		projectRoot, err := findProjectRoot()

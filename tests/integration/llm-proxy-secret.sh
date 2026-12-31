@@ -26,11 +26,14 @@ cat > "${fixture}/kubectl" << 'STUB'
 # In the path list of `install`, the last file is the selected kubeconfig.
 printf '%s %s\n' "${KUBECONFIG##*:}" "$*" >> "${STUB_LOG}"
 case "$*" in
+  'config current-context') echo smoke ;;
   'get secret smoke-app --namespace smoke-ns --ignore-not-found=true -o json')
     # Return the static fake kubectl protocol response for this fixture.
     kubectl_response='{"apiVersion":"v1","kind":"Secret","metadata":{"name":"smoke-app","namespace":"smoke-ns","resourceVersion":"1"},"data":{"MANAGEMENT_TOKEN":"dA==","ENCRYPTION_KEY":"aw=="}}'
     printf '%s\n' "${kubectl_response}"
     ;;
+  'get deployment '*) echo deployment.apps/smoke ;;
+  'get statefulset '*) echo statefulset.apps/smoke ;;
   'create namespace '*) echo 'kind: Namespace' ;;
   'apply -f -' | 'create -f -' | 'replace -f -')
     payload="$(cat)"
@@ -48,15 +51,16 @@ STUB
 cat > "${fixture}/helm" << 'STUB'
 #!/usr/bin/env bash
 printf 'helm %s\n' "$*" >> "${STUB_LOG}"
-exit 0
+# No release exists yet, so the recipe does not skip an install step.
+[[ "$1" != status ]]
 STUB
 chmod +x "${fixture}/kubectl" "${fixture}/helm"
 
-for entry in cli direct; do
+for entry in g-way llm-proxy direct; do
   for form in true false 1 t T TRUE True ""; do
     : > "${STUB_LOG}"
-    if [[ "${entry}" == cli ]]; then
-      DRY_RUN="${form}" bin/netcup-kube install llm-proxy --env-file "${fixture}/target.env" \
+    if [[ "${entry}" != direct ]]; then
+      DRY_RUN="${form}" bin/netcup-kube install "${entry}" --env-file "${fixture}/target.env" \
         --namespace smoke-ns --secret-name smoke-app --db-driver sqlite --create-secret > "${fixture}/output" 2>&1
     else
       DRY_RUN="${form}" bash scripts/recipes/llm-proxy/install.sh \
@@ -80,6 +84,21 @@ for entry in cli direct; do
     fi
   done
 done
+
+# A dry run with the dedicated MySQL (the default driver), the dedicated Redis and the restart.
+: > "${STUB_LOG}"
+DRY_RUN=true bash scripts/recipes/llm-proxy/install.sh \
+  --namespace smoke-ns --secret-name smoke-app --create-secret --enable-redis --restart > "${fixture}/output" 2>&1
+for step in 'helm upgrade --install llm-proxy-mysql' 'helm upgrade --install llm-proxy-redis-events' \
+  'helm upgrade --install llm-proxy-redis-cache' 'helm upgrade --install llm-proxy' \
+  'k rollout restart -n smoke-ns deployment.apps/smoke' 'k rollout restart -n smoke-ns statefulset.apps/smoke'; do
+  grep -qF "[DRY_RUN] ${step} " "${fixture}/output"
+done
+# Only reads and the local list of Helm repositories are allowed.
+if grep -Ev "^${fixture}/kubeconfig (get |config current-context$|create namespace smoke-ns --dry-run=client )|^helm (status|repo (list|add|update)) ?" "${STUB_LOG}"; then
+  echo 'Dry-run with MySQL, Redis and restart made a writing call' >&2
+  exit 1
+fi
 
 # Exercise file decoding through the real CLI before recipe environment forwarding.
 for quote in "'" '"'; do
@@ -158,4 +177,11 @@ if CONFIRM=false bash scripts/recipes/llm-proxy/install.sh --uninstall > "${fixt
   exit 1
 fi
 grep -q 'CONFIRM=true' "${fixture}/output"
+: > "${STUB_LOG}"
+DRY_RUN=true CONFIRM=true bash scripts/recipes/llm-proxy/install.sh --uninstall > "${fixture}/output" 2>&1
+grep -q '^\[DRY_RUN\] helm uninstall llm-proxy ' "${fixture}/output"
+if [[ "$(cat "${STUB_LOG}")" != "${fixture}/kubeconfig config current-context" ]]; then
+  echo 'Dry-run uninstall made another call than the read of the context' >&2
+  exit 1
+fi
 echo 'llm-proxy Secret entry-point smoke passed'

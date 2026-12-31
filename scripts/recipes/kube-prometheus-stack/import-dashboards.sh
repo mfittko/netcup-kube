@@ -8,6 +8,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPTS_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPTS_DIR}/lib/common.sh"
+# shellcheck disable=SC1091
+source "${SCRIPTS_DIR}/recipes/lib.sh"
 
 usage() {
   cat << 'EOF'
@@ -60,6 +62,8 @@ while [[ $# -gt 0 ]]; do
   esac
   shift || true
 done
+
+kubectl="$(recipe_kubectl_command)"
 
 log "Importing Grafana dashboards into namespace: ${NAMESPACE}"
 
@@ -214,9 +218,9 @@ echo "Access Grafana:"
 if [[ -n "${GRAFANA_HOST}" ]]; then
   echo "  URL: https://${GRAFANA_HOST}/"
 else
-  echo "  Port-forward: kubectl port-forward -n ${NAMESPACE} svc/kube-prometheus-stack-grafana 3000:80"
+  echo "  Port-forward: ${kubectl} port-forward -n ${NAMESPACE} svc/kube-prometheus-stack-grafana 3000:80"
 fi
 echo "  Username: admin"
 echo
 echo "The password was set during installation. To retrieve it:"
-echo "  kubectl get secret -n monitoring kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' | base64 -d && echo"
+echo "  ${kubectl} get secret -n ${NAMESPACE} kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' | base64 -d && echo"

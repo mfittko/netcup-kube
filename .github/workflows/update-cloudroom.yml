@@ -19,7 +19,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       # A manual run can start from another branch, but the pull request must contain only the new pins.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: main
       - name: Update the pins

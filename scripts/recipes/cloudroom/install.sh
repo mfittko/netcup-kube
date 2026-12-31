@@ -6,7 +6,7 @@ SCRIPTS_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPTS_DIR}/lib/common.sh"
 # shellcheck disable=SC1091
-source "${SCRIPTS_DIR}/recipes/lib.sh"
+RECIPE_HAS_DRY_RUN=true source "${SCRIPTS_DIR}/recipes/lib.sh"
 
 usage() {
   cat << 'EOF'
@@ -94,6 +94,7 @@ done
 require_form --namespace "${NAMESPACE}" '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$' "a lowercase DNS label, for example cloudroom"
 require_form --storage "${STORAGE}" '^[1-9][0-9]*(Mi|Gi|Ti)$' "a whole number with Mi, Gi or Ti, for example 20Gi"
 [[ -z "${NODE}" ]] || require_node_form
+kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
   recipe_confirm_or_die "Uninstall Cloudroom from namespace ${NAMESPACE} (the PVC, the Secrets and the namespace stay)"
@@ -103,9 +104,9 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   exit_if_dry_run
   log "Cloudroom is uninstalled. The PVC and the Secrets stay, and a new install uses them again."
   echo "Delete the history, the sign-ins, the token and the auth key (this cannot be undone):"
-  echo "  kubectl -n ${NAMESPACE} delete pvc/cloudroom secret/cloudroom-token secret/cloudroom-tailscale"
+  echo "  ${kubectl} -n ${NAMESPACE} delete pvc/cloudroom secret/cloudroom-token secret/cloudroom-tailscale"
   echo "Delete the namespace too, if nothing else uses it:"
-  echo "  kubectl delete namespace ${NAMESPACE}"
+  echo "  ${kubectl} delete namespace ${NAMESPACE}"
   exit 0
 fi
 
@@ -121,7 +122,7 @@ node_addresses="$(read_object get nodes \
 # Only IPv4: the policy allows no IPv6 egress, and the values go into YAML and sed.
 node_cidrs="$(sed -nE 's/^(InternalIP|ExternalIP)=(([0-9]{1,3}\.){3}[0-9]{1,3})$/\2\/32/p' <<< "${node_addresses}" | LC_ALL=C sort -u)"
 [[ -n "${node_cidrs}" ]] ||
-  die "No node has an IPv4 address, so the NetworkPolicy cannot block the nodes. Nothing was changed. Check the InternalIP and ExternalIP addresses with: kubectl get nodes -o wide. Then rerun the install."
+  die "No node has an IPv4 address, so the NetworkPolicy cannot block the nodes. Nothing was changed. Check the InternalIP and ExternalIP addresses with: ${kubectl} get nodes -o wide. Then rerun the install."
 
 [[ -n "${authkey_secret}" || -n "${AUTHKEY}" ]] ||
   die "The first install needs a Tailscale auth key. Set TS_AUTHKEY or pass --ts-authkey-file <path>."
@@ -129,7 +130,7 @@ node_cidrs="$(sed -nE 's/^(InternalIP|ExternalIP)=(([0-9]{1,3}\.){3}[0-9]{1,3})$
 node_edit='/__NODE__/d'
 if [[ -n "${NODE}" ]]; then
   node="$(read_object get node "${NODE}" -o name)"
-  [[ -n "${node}" ]] || die "Node ${NODE} does not exist. List the nodes with: kubectl get nodes"
+  [[ -n "${node}" ]] || die "Node ${NODE} does not exist. List the nodes with: ${kubectl} get nodes"
   [[ -z "${pvc_node}" || "${pvc_node}" == "${NODE}" ]] ||
     die "The PVC cloudroom is on node ${pvc_node}. Moving the pod to ${NODE} requires a data migration. Use --node ${pvc_node}."
   node_edit="s|__NODE__|${NODE}|"
@@ -171,22 +172,27 @@ run k apply -f - <<< "${manifests}"
 log "Waiting for Cloudroom to be ready"
 run k -n "${NAMESPACE}" rollout status deployment/cloudroom --timeout=600s ||
   die "Cloudroom is not ready. A large history can take longer to load, and the Tailscale login can fail, for example with an expired auth key. Check the pod, then rerun the install:
-  kubectl -n ${NAMESPACE} describe pod -l app=cloudroom
-  kubectl -n ${NAMESPACE} logs deployment/cloudroom --all-containers"
+  ${kubectl} -n ${NAMESPACE} describe pod -l app=cloudroom
+  ${kubectl} -n ${NAMESPACE} logs deployment/cloudroom --all-containers"
 
 exit_if_dry_run
 log "Cloudroom is ready."
+app_command=""
+# The app command accepts one kubeconfig file. For a path list, ${kubectl} starts with KUBECONFIG=<list>.
+[[ "${kubectl}" == KUBECONFIG=* ]] || app_command="
+     On macOS, this command copies it to the clipboard instead:
+     netcup-kube app secret cloudroom token${kubectl#kubectl} --namespace ${NAMESPACE}"
 cat << EOF
 
 Next steps:
   1. Get the tailnet URL:
-     kubectl -n ${NAMESPACE} exec deployment/cloudroom -c tailscale -- tailscale --socket=/tmp/tailscaled.sock serve status
+     ${kubectl} -n ${NAMESPACE} exec deployment/cloudroom -c tailscale -- tailscale --socket=/tmp/tailscaled.sock serve status
      If it shows no URL, turn on MagicDNS and HTTPS certificates for the tailnet. Read the sidecar log:
-     kubectl -n ${NAMESPACE} logs deployment/cloudroom -c tailscale
+     ${kubectl} -n ${NAMESPACE} logs deployment/cloudroom -c tailscale
   2. Sign in to Claude Code:
-     kubectl -n ${NAMESPACE} exec -it deployment/cloudroom -c cloudroom -- claude auth login
+     ${kubectl} -n ${NAMESPACE} exec -it deployment/cloudroom -c cloudroom -- claude auth login
   3. Read the token:
-     kubectl -n ${NAMESPACE} get secret cloudroom-token -o jsonpath='{.data.CLOUDROOM_TOKEN}' | base64 -d
+     ${kubectl} -n ${NAMESPACE} get secret cloudroom-token -o jsonpath='{.data.CLOUDROOM_TOKEN}' | base64 -d${app_command}
   4. In the Cloudroom desktop app, open Settings, Cloudroom account, Connect your own Core.
      Enter the tailnet URL and the token.
 EOF

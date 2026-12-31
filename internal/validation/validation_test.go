@@ -263,14 +263,14 @@ func TestHostname(t *testing.T) {
 		},
 		{
 			name:    "valid subdomain",
-			field:   "DASH_HOST",
+			field:   "BASE_DOMAIN",
 			value:   "kube.example.com",
 			wantErr: false,
 		},
 		{
 			name:    "valid multi-level subdomain",
-			field:   "DASH_HOST",
-			value:   "dashboard.kube.example.com",
+			field:   "BASE_DOMAIN",
+			value:   "app.kube.example.com",
 			wantErr: false,
 		},
 		{

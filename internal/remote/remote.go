@@ -220,7 +220,7 @@ func RemoteBuildAndUpload(client Client, cfg *Config, projectRoot string, opts G
 
 	// Check for local go toolchain
 	if _, err := lookPath("go"); err != nil {
-		return fmt.Errorf("missing local 'go' toolchain. Install Go 1.23+ and retry")
+		return fmt.Errorf("missing local 'go' toolchain. Install Go 1.26+ and retry")
 	}
 
 	// Detect remote architecture

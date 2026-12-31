@@ -1,5 +1,7 @@
 *
 !Dockerfile.netcup-claw
+!Dockerfile.cluster-watch
+!watch/**
 !go.mod
 !go.sum
 !cmd/netcup-claw/**
