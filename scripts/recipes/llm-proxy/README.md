@@ -247,6 +247,8 @@ Read [Changes for clients](#changes-for-clients) first.
    --chart-version <version> --image-repo ghcr.io/mfittko/g-way --image-tag <version>
    ```
 
+   An installation with its own image keeps `--image-repo` and `--image-tag` with the active values from step 1. It adds only `--chart-version` with the version of the installed chart, which the column `CHART` of `helm list` in step 1 shows after `llm-proxy-`.
+
    Then run the check of this step again. Continue with step 6 only if it prints `1`. Step 9 stays necessary after the update, because the admin cookies of 0.1.4 contain the token.
 
 6. Only for an installation with the dispatcher: check that Redis has version 7.0 or newer. For the platform Redis, use the pod `redis-master-0` in the namespace `platform`, also when the release has another namespace.
@@ -357,7 +359,7 @@ Run the recipe with the old version, the old image address and all options from 
 netcup-kube install g-way --chart-version 0.1.4 --image-repo ghcr.io/mfittko/g-way --image-tag 0.1.4 --host g-way.example.com --admin-host g-way-admin.example.com --enable-redis
 ```
 
-Pass all three version and image options, because the old versions have another image address. For 0.2.0, replace the version in both places.
+Pass all three version and image options, because the old versions have another image address. For 0.2.0, replace the version in both places. An installation with its own image passes `--chart-version` with the old chart version, `--image-repo` with its own image address and `--image-tag` with its own old image tag.
 
 If the dispatcher runs, run the `XPENDING` command again after the way back. An event that was in delivery when the dispatcher of 0.3.0 stopped can stay pending. The old version claims such an event only when no new event arrives. If the count does not return to `0`, pause the traffic until it does.
 
