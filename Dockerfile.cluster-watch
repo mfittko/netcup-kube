@@ -1,0 +1,20 @@
+# Build stage
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS builder
+
+WORKDIR /build
+
+ARG TARGETOS
+ARG TARGETARCH
+
+# No go.sum and no download: the program uses only the standard library.
+COPY go.mod ./
+COPY watch ./watch
+
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -ldflags="-s -w" -o cluster-watch ./watch
+
+# Runtime stage
+FROM scratch
+
+COPY --from=builder /build/cluster-watch /cluster-watch
+
+ENTRYPOINT ["/cluster-watch"]

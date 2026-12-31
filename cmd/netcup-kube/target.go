@@ -117,11 +117,8 @@ func init() {
 	rootCmd.AddCommand(targetCmd)
 }
 
-func resolveTarget(check bool) (*target.Target, error) {
+func newTargetResolver() (target.Resolver, error) {
 	cwd, err := os.Getwd()
-	if err != nil {
-		return nil, err
-	}
 	core, _ := findProjectRoot() // only the legacy path uses it; empty disables core candidates
 	return target.Resolver{
 		Cwd:            cwd,
@@ -129,7 +126,15 @@ func resolveTarget(check bool) (*target.Target, error) {
 		NodeKubeconfig: serverKubeconfigPath,
 		Environ:        os.Environ(),
 		Kubectl:        "kubectl",
-	}.Resolve(target.Selection{
+	}, err
+}
+
+func resolveTarget(check bool) (*target.Target, error) {
+	resolver, err := newTargetResolver()
+	if err != nil {
+		return nil, err
+	}
+	return resolver.Resolve(target.Selection{
 		EnvFile:    targetEnvFile.value,
 		Kubeconfig: targetKubeconfig.value,
 		Context:    targetContext.value,

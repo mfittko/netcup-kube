@@ -123,72 +123,14 @@ EOF
   run systemctl enable --now caddy
 }
 
-caddy_load_or_create_dashboard_basicauth() {
-  [[ "${DASH_ENABLE:-false}" == "true" ]] || return 0
-  if [[ -z "${DASH_BASICAUTH:-}" ]]; then
-    DASH_BASICAUTH="$(is_tty && prompt "Protect dashboard with Caddy Basic Auth?" "true" || echo "false")"
-  fi
-  DASH_BASICAUTH="$(bool_norm "${DASH_BASICAUTH}")"
-  [[ "${DASH_BASICAUTH}" == "true" ]] || return 0
-
-  # If an auth file already exists, default to reusing it. On a TTY, offer to regenerate.
-  # This prevents confusion where users "set a password" but an old hash is still in effect.
-  if [[ -z "${DASH_AUTH_HASH:-}" && -z "${DASH_AUTH_PASS:-}" && -f "${DASH_AUTH_FILE}" ]]; then
-    if [[ "$(bool_norm "${DASH_AUTH_REGEN:-false}")" == "true" ]]; then
-      rm -f "${DASH_AUTH_FILE}" || true
-    elif is_tty; then
-      local reuse
-      reuse="$(prompt "Reuse existing dashboard basic auth from ${DASH_AUTH_FILE}? (set DASH_AUTH_REGEN=true to force regen)" "true")"
-      reuse="$(bool_norm "${reuse}")"
-      if [[ "${reuse}" != "true" ]]; then
-        rm -f "${DASH_AUTH_FILE}" || true
-      fi
-    fi
-  fi
-
-  if [[ -z "${DASH_AUTH_HASH:-}" && -f "${DASH_AUTH_FILE}" ]]; then
-    local line
-    line="$(head -n1 "${DASH_AUTH_FILE}" 2> /dev/null || true)"
-    if [[ "$line" == *":"* ]]; then
-      DASH_AUTH_USER="${line%%:*}"
-      DASH_AUTH_HASH="${line#*:}"
-    else
-      DASH_AUTH_USER="${line}"
-      DASH_AUTH_HASH="$(sed -n '2p' "${DASH_AUTH_FILE}" 2> /dev/null || true)"
-    fi
-  fi
-
-  if [[ -z "${DASH_AUTH_HASH:-}" ]]; then
-    if [[ -z "${DASH_AUTH_PASS:-}" ]]; then
-      local p1 p2
-      p1="$(prompt_secret "Caddy Basic Auth password for ${DASH_AUTH_USER} (protects https://${DASH_HOST}/)")"
-      [[ -n "${p1}" ]] || die "Dashboard basic auth enabled but no password provided"
-      if is_tty; then
-        p2="$(prompt_secret "Confirm Caddy Basic Auth password for ${DASH_AUTH_USER}")"
-        [[ "${p1}" == "${p2}" ]] || die "Passwords did not match"
-      fi
-      DASH_AUTH_PASS="${p1}"
-    fi
-    [[ -n "${DASH_AUTH_PASS}" ]] || die "Dashboard basic auth enabled but no password provided"
-    DASH_AUTH_HASH="/usr/local/bin/caddy hash-password --plaintext "
-    DASH_AUTH_HASH="$(${DASH_AUTH_HASH} "${DASH_AUTH_PASS}")"
-    write_file "${DASH_AUTH_FILE}" "0600" "${DASH_AUTH_USER}:${DASH_AUTH_HASH}
-"
-  fi
-}
-
 caddy_write_caddyfile() {
   [[ "${EDGE_PROXY:-}" == "caddy" ]] || return 0
   [[ -n "${EDGE_UPSTREAM:-}" ]] || EDGE_UPSTREAM="http://127.0.0.1:${TRAEFIK_NODEPORT_HTTP}"
   if [[ "${CADDY_CERT_MODE}" == "dns01_wildcard" ]]; then
     [[ -n "${BASE_DOMAIN:-}" ]] || die "CADDY_CERT_MODE=dns01_wildcard requires BASE_DOMAIN"
-    [[ -n "${DASH_HOST:-}" ]] || DASH_HOST="${DASH_SUBDOMAIN}.${BASE_DOMAIN}"
   else
     # http01 mode can serve multiple unrelated domains; BASE_DOMAIN is optional.
     [[ -n "${CADDY_HTTP01_HOSTS:-}" ]] || die "CADDY_CERT_MODE=http01 requires CADDY_HTTP01_HOSTS"
-    if [[ -z "${DASH_HOST:-}" && -n "${BASE_DOMAIN:-}" ]]; then
-      DASH_HOST="${DASH_SUBDOMAIN}.${BASE_DOMAIN}"
-    fi
   fi
 
   # Hosts served by Caddy.
@@ -243,17 +185,7 @@ ${site_hosts} {
     propagation_delay ${CADDY_DNS_PROPAGATION_DELAY}
   }
 
-$(if [[ "${DASH_ENABLE:-false}" == "true" && "${DASH_BASICAUTH:-false}" == "true" ]]; then
-        cat << EOR
-  @kube host ${DASH_HOST}
-  handle @kube {
-    basicauth {
-      ${DASH_AUTH_USER} ${DASH_AUTH_HASH}
-    }
-    reverse_proxy ${EDGE_UPSTREAM}
-  }
-EOR
-      fi)
+
 
   handle {
     reverse_proxy ${EDGE_UPSTREAM}
@@ -268,17 +200,7 @@ ${global_email_block}
 
 ${site_hosts} {
 
-$(if [[ "${DASH_ENABLE:-false}" == "true" && "${DASH_BASICAUTH:-false}" == "true" ]]; then
-        cat << EOR
-  @kube host ${DASH_HOST}
-  handle @kube {
-    basicauth {
-      ${DASH_AUTH_USER} ${DASH_AUTH_HASH}
-    }
-    reverse_proxy ${EDGE_UPSTREAM}
-  }
-EOR
-      fi)
+
 
   handle {
     reverse_proxy ${EDGE_UPSTREAM}
@@ -287,6 +209,102 @@ EOR
 EOF
     )"
   fi
+}
+
+# caddy_site_label_line <file>: prints the number of the first line after the comments and the global options.
+# It prints the number of a line in the global options when quoted text there can hide a brace.
+caddy_site_label_line() {
+  awk '
+    {
+      line = $0
+      gsub(/\r/, " ", line)
+      gsub(/(^|[[:space:]])("([^"\\]|\\.)*"|`[^`]*`)/, " Q", line)
+      sub(/(^|[[:space:]])#.*/, "", line)
+      count = split(line, token, " ")
+    }
+    count == 0 { next }
+    !depth && (done || token[1] != "{") { print NR; exit }
+    line ~ /["`]|<</ { print NR; exit }
+    {
+      for (i = 1; i <= count; i++) {
+        if (token[i] == "{") depth++
+        if (token[i] == "}") depth--
+        if (!depth && i < count) { print NR; exit }
+      }
+      done = !depth
+    }
+  ' "$1"
+}
+
+# caddy_add_domains <names>: adds names to the host list of the first site. Every other byte of the file stays.
+caddy_add_domains() {
+  local file=/etc/caddy/Caddyfile
+  local -x LC_ALL=C
+  [[ "$1" =~ ^${DNS_NAME_RE}([[:blank:]]*[,|][[:blank:]]*${DNS_NAME_RE})*$ ]] ||
+    die "--add-domains must be a comma-separated list of lowercase DNS names without a port, for example a.example.com,b.example.com"
+  [[ -f "${file}" ]] || die "Cannot --add-domains: Caddyfile not found at ${file} (run 'dns --type edge-http --domains' first)"
+  # The new file would replace the link.
+  [[ ! -L "${file}" ]] || die "Cannot --add-domains: ${file} is a symbolic link. Edit its target by hand."
+  ! grep -q "dns netcup" "${file}" || die "Caddy is currently in wildcard DNS-01 mode; --add-domains requires edge-http mode"
+
+  local before number line
+  before="$(cksum < "${file}")"
+  number="$(caddy_site_label_line "${file}")"
+  [[ -n "${number}" ]] || die "No site label found in ${file}. Nothing was changed."
+  line="$(sed -n "${number}p" "${file}")"
+  # Caddy reads "import" at the start of a line as a directive. The second match sets BASH_REMATCH.
+  [[ ! "${line}" =~ ^[[:blank:]]*import[[:blank:]] &&
+    "${line}" =~ ^[[:blank:]]*(${DNS_NAME_RE}(([[:blank:]]*,[[:blank:]]*|[[:blank:]]+)${DNS_NAME_RE})*)[[:blank:]]+\{[[:space:]]*$ ]] ||
+    die "Line ${number} of ${file} has a form that --add-domains does not support. It changes only a site label on one line with plain host names, for example 'a.example.com, b.example.com {'. Nothing was changed. Edit the file by hand."
+
+  local -a current wanted
+  IFS=$', \t' read -ra current <<< "${BASH_REMATCH[1]}"
+  IFS=$',| \t' read -ra wanted <<< "$1"
+  local hosts=" ${current[*]} " added="" host
+  for host in "${wanted[@]}"; do
+    [[ "${hosts}" != *" ${host} "* ]] || continue
+    hosts+="${host} "
+    added+=", ${host}"
+  done
+  log "Hosts of the first site:${hosts% }"
+  [[ -n "${added}" ]] || log "All names are already in the list. The file stays as it is."
+
+  confirm_dangerous_or_die "This will change the host list in ${file} and reload Caddy"
+  if [[ "${DRY_RUN:-false}" == "true" ]]; then
+    log "[DRY_RUN] Skipping the change of ${file} and the reload of Caddy"
+    return 0
+  fi
+
+  if [[ -n "${added}" ]]; then
+    local new after
+    new="$(mktemp "${file}.XXXXXX")"
+    # shellcheck disable=SC2064 # The local variable is gone when the trap runs.
+    trap "rm -f '${new}'" EXIT
+    cp -p "${file}" "${new}" # keeps mode and owner
+    sed "${number}s/[[:blank:]][[:blank:]]*{[[:space:]]*\$/${added}&/" "${file}" > "${new}"
+    (
+      # The service reads the same file.
+      if [[ -f /etc/caddy/netcup.env ]]; then
+        set -a
+        # shellcheck disable=SC1091
+        source /etc/caddy/netcup.env || exit 1
+        set +a
+      fi
+      /usr/local/bin/caddy validate --adapter caddyfile --config "${new}"
+    ) || die "Caddy refused the new Caddyfile. ${file} is unchanged."
+    [[ "$(cksum < "${file}")" == "${before}" ]] || die "${file} changed during the run. The host list is unchanged. Run the command again."
+    cp -pT --remove-destination "${file}" "${file}.bak" # replaces a link and fails on a directory
+    after="$(cksum < "${new}")"
+    mv -f "${new}" "${file}"
+  fi
+
+  log "Reloading Caddy"
+  systemctl reload caddy && return 0
+  [[ -n "${added}" ]] || die "Could not reload Caddy. A reload needs a running Caddy: check 'systemctl status caddy'."
+  [[ "$(cksum < "${file}")" == "${after}" ]] ||
+    die "Could not reload Caddy. ${file} changed during the reload and was not restored. Compare it with ${file}.bak. A reload needs a running Caddy: check 'systemctl status caddy'."
+  mv -f "${file}.bak" "${file}" || die "Could not reload Caddy and could not restore ${file}. Move ${file}.bak to ${file} by hand."
+  die "Could not reload Caddy. The previous Caddyfile is back in place. A reload needs a running Caddy: check 'systemctl status caddy'."
 }
 
 caddy_setup() {
@@ -314,7 +332,6 @@ caddy_setup() {
     fi
   fi
 
-  caddy_load_or_create_dashboard_basicauth
   caddy_write_caddyfile
   caddy_install_systemd_unit
 

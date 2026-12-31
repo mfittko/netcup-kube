@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Only the line of a recipe that loads recipes/lib.sh declares a preview, never the environment.
+unset RECIPE_HAS_DRY_RUN
+
 # Detect SCRIPTS_DIR for sourcing recipes.conf
 COMMON_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMMON_SCRIPTS_DIR="$(cd "${COMMON_SCRIPT_DIR}/.." && pwd)"
@@ -181,6 +184,11 @@ validate_cidr_loose() {
   [[ -z "$c" ]] && return 0
   [[ "$c" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[1-2][0-9]|3[0-2])$ ]]
 }
+
+# Lowercase DNS name, for `dns --add-domains` and the host options of recipes.
+DNS_LABEL_RE='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+# shellcheck disable=SC2034 # Used by the scripts that source this file.
+DNS_NAME_RE="${DNS_LABEL_RE}(\\.${DNS_LABEL_RE})*"
 
 # Kubernetes helpers
 kcfg() { echo "/etc/rancher/k3s/k3s.yaml"; }

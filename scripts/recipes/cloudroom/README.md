@@ -28,7 +28,7 @@ Flags take precedence over the environment.
 
 The commands in this README use the default namespace. If you installed with `--namespace`, replace `cloudroom` after each `kubectl -n`, and pass the same `--namespace` to every later `netcup-kube install cloudroom` command, including `--uninstall`.
 
-If you use `CLOUDROOM_NODE` or `CLOUDROOM_REMOTE_CONTROL_DIR`, set it in `config/netcup-kube.env`, so that reruns keep the node selection and the Remote Control folder. The CLI reads this file only when you run the command from the repository root. From any other directory, pass `--env-file <path>`. Otherwise the install ignores these settings without a warning. The volume ties the pod to its first node. The installer refuses a node that does not exist, and a node that differs from the node of the existing PVC. To move the pod, migrate the data of the PVC to the new node first.
+If you use `CLOUDROOM_NODE` or `CLOUDROOM_REMOTE_CONTROL_DIR`, set it in `config/netcup-kube.env`, so that reruns keep the node selection and the Remote Control folder. The CLI reads this file only when you run the command from the repository root. From any other directory, pass `--env-file <path>`. Otherwise the install ignores these settings without a warning. This file must also set `KUBECONFIG`, relative to its own directory. The volume ties the pod to its first node. The installer refuses a node that does not exist, and a node that differs from the node of the existing PVC. To move the pod, migrate the data of the PVC to the new node first.
 
 A rerun is safe. It keeps the token, the PVC and the sign-ins. After an interrupted install, run the same command again.
 

@@ -7,18 +7,18 @@ SCRIPTS_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPTS_DIR}/lib/common.sh"
 # shellcheck disable=SC1091
-source "${SCRIPTS_DIR}/recipes/lib.sh"
+RECIPE_HAS_DRY_RUN=true source "${SCRIPTS_DIR}/recipes/lib.sh"
 
 usage() {
   cat << 'EOF'
 
-Install llm-proxy on the cluster using the official OCI Helm chart from ghcr.io.
+Install g-way (formerly llm-proxy) on the cluster using the official OCI Helm chart from ghcr.io.
 
 By default, uses the published OCI chart. For development/testing, you can use
 a local chart directory or clone from a specific Git ref.
 
 Usage:
-  netcup-kube install llm-proxy [options]
+  netcup-kube install g-way [options]    (alias: llm-proxy)
 
 Options:
   --namespace <name>         Namespace to install into (default: platform).
@@ -27,13 +27,16 @@ Options:
   --create-secret            Create/Update the Kubernetes Secret from provided env/flags (default: false).
   --restart                  Restart llm-proxy workloads after install/upgrade (rollout restart) (default: false).
   --db-driver <name>         Database driver: sqlite|postgres|mysql (default: mysql, a dedicated release).
-  --chart-version <ver>      OCI chart version to install (default: latest available).
+  --chart-version <X.Y.Z>    One g-way version for the OCI chart and the image tag
+                             (default: CHART_VERSION_LLM_PROXY in scripts/recipes/recipes.conf).
+                             With a local chart or a Git clone, it changes only the image tag.
+                             A version up to 0.2.0 also needs --image-repo ghcr.io/mfittko/g-way.
   --use-oci                  Use OCI Helm chart from ghcr.io (default: true).
   --chart-dir <path>         Local path to the llm-proxy chart directory (disables OCI).
   --git-url <url>            Git URL to clone llm-proxy from (default: https://github.com/mfittko/g-way.git).
   --git-ref <ref>            Git ref/branch to use when cloning (default: main).
-  --image-repo <repo>        Override image.repository.
-  --image-tag <tag>          Override image.tag.
+  --image-repo <repo>        Override image.repository. A fork also needs --image-tag.
+  --image-tag <tag>          Override only the image tag (default: the chart version).
   --management-token <tok>   MANAGEMENT_TOKEN value (WARNING: may leak via shell history).
   --database-url <url>       DATABASE_URL value (WARNING: may leak via shell history).
   --use-platform-postgres    If a Postgres install exists in the platform namespace, use it automatically (default: true).
@@ -43,11 +46,14 @@ Options:
   --enable-redis             Enable dedicated Redis for event bus + HTTP cache (AUTH disabled; insecure).
   --allow-insecure-redis-no-auth  Allow installing dedicated Redis with AUTH disabled (default: false).
   --force-redis-upgrade      Force upgrading the dedicated Redis release even if it already exists (default: false).
-  --enable-metrics           Enable Prometheus metrics endpoint and ServiceMonitor (default: false).
+  --enable-metrics           Add a ServiceMonitor when the Prometheus Operator is present (default: false).
+                             The metrics page is always on, because values.yaml enables it.
   --enable-dispatcher        Enable the llm-proxy dispatcher workload (file backend) (default: false).
   --enable-redis-dashboard   Enable the chart's Redis metrics Grafana dashboard ConfigMap (default: false).
-  --host <hostname>          Enable Ingress for llm-proxy and set the primary hostname.
-  --admin-host <hostname>    Enable Ingress for llm-proxy admin UI and set the admin hostname.
+  --host <a,b,c>             Enable Ingress for llm-proxy and serve it at each of these names (lowercase, without a port).
+                             Only the paths /v1 and /health are public. Use a port-forward for /manage. See the recipe README.
+  --admin-host <a,b,c>       Enable Ingress for llm-proxy admin UI and serve it at each of these names.
+                             To change a name, first pass the new and the old name. See the recipe README.
   --uninstall                Uninstall llm-proxy (Helm release in the namespace).
   -h, --help                 Show this help.
 
@@ -55,7 +61,8 @@ Environment:
   KUBECONFIG                 Kubeconfig to use. If not set, defaults to /etc/rancher/k3s/k3s.yaml (on the node).
 
                              When running locally via `bin/netcup-kube install ...`, the kubeconfig defaults to
-                             ./config/k3s.yaml and is fetched automatically via scp if missing.
+                             ./config/k3s.yaml. A missing kubeconfig refuses. Copy it first:
+                             scp <user>@<host>:/etc/rancher/k3s/k3s.yaml <file>
   CONFIRM=true               Required for non-interactive destructive actions.
   LLM_PROXY_CHART_VERSION    Alternative to --chart-version.
   LLM_PROXY_USE_OCI          true|false (default: true) - use OCI chart from ghcr.io.
@@ -74,7 +81,7 @@ Environment:
   LLM_PROXY_USE_PLATFORM_REDIS     true|false (default: false)
   LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH true|false (default: false)
   LLM_PROXY_FORCE_REDIS_UPGRADE true|false (default: false)
-  LLM_PROXY_ENABLE_METRICS   true|false (default: false) - enable Prometheus metrics.
+  LLM_PROXY_ENABLE_METRICS   true|false (default: false) - add a ServiceMonitor. false only omits it, the metrics page stays on.
   LLM_PROXY_ENABLE_DISPATCHER true|false (default: false) - enable dispatcher workload.
   LLM_PROXY_ENABLE_REDIS_DASHBOARD true|false (default: false) - enable Redis metrics Grafana dashboard (chart-provided).
   LLM_PROXY_CPU_REQUEST      Optional CPU request override for llm-proxy workload (e.g. 50m).
@@ -93,7 +100,10 @@ Notes:
     when it does not require a password.
   - Redis (dedicated): installing dedicated Redis with AUTH disabled is insecure and must be explicitly enabled with
     --enable-redis (preferred) or --allow-insecure-redis-no-auth / LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH=true.
-  - Prometheus: When enabled, configures ServiceMonitor (if Prometheus Operator is available) and service annotations.
+  - Prometheus: The metrics page and the service annotations are always on. --enable-metrics adds only the ServiceMonitor.
+  - --host and --admin-host do not change Caddy. The recipe prints one command to run next for all names:
+    netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <a,b,c>
+    The dns command changes only the host list of Caddy. Read the printed notes first.
 EOF
 }
 
@@ -357,6 +367,26 @@ if [[ "${UNINSTALL}" != "true" ]]; then
 fi
 recipe_check_kubeconfig "${DRY_RUN}"
 need_cmd helm
+if [[ "${UNINSTALL}" != "true" ]]; then
+  host_list_form="a comma-separated list of lowercase DNS names without a port, for example a.example.com,b.example.com"
+  [[ -z "${HOSTNAME_MAIN}" ]] || require_form --host "${HOSTNAME_MAIN}" "^${DNS_NAME_RE}(,${DNS_NAME_RE})*\$" "${host_list_form}"
+  [[ -z "${HOSTNAME_ADMIN}" ]] || require_form --admin-host "${HOSTNAME_ADMIN}" "^${DNS_NAME_RE}(,${DNS_NAME_RE})*\$" "${host_list_form}"
+  CHART_VERSION="${CHART_VERSION:-${CHART_VERSION_LLM_PROXY}}"
+  # Helm would also accept a range, and a range is no image tag.
+  require_form --chart-version "${CHART_VERSION}" '^[0-9]+\.[0-9]+\.[0-9]+$' "one version of the form X.Y.Z, for example 0.3.0"
+  # Without a tag, the chart uses its appVersion, for example v0.2.0. No image has a tag with a "v".
+  IMAGE_TAG="${IMAGE_TAG:-${CHART_VERSION}}"
+  if [[ -n "${DB_DRIVER}" ]]; then
+    DB_DRIVER="$(printf '%s' "${DB_DRIVER}" | tr '[:upper:]' '[:lower:]')"
+    case "${DB_DRIVER}" in
+      sqlite | postgres | mysql) ;;
+      *)
+        die "Invalid --db-driver/LLM_PROXY_DB_DRIVER value: '${DB_DRIVER}' (expected sqlite|postgres|mysql)"
+        ;;
+    esac
+  fi
+fi
+kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
   recipe_confirm_or_die "Uninstall llm-proxy (Helm release '${RELEASE}') and its dedicated MySQL and Redis instances from namespace ${NAMESPACE}"
@@ -377,16 +407,6 @@ log "Temporary measure: forcing image.pullPolicy=Always (until automated patch r
 recipe_ensure_namespace "${NAMESPACE}"
 
 PLATFORM_NS="${NAMESPACE_PLATFORM}"
-
-if [[ -n "${DB_DRIVER}" ]]; then
-  DB_DRIVER="$(printf '%s' "${DB_DRIVER}" | tr '[:upper:]' '[:lower:]')"
-  case "${DB_DRIVER}" in
-    sqlite | postgres | mysql) ;;
-    *)
-      die "Invalid --db-driver/LLM_PROXY_DB_DRIVER value: '${DB_DRIVER}' (expected sqlite|postgres|mysql)"
-      ;;
-  esac
-fi
 
 # If MySQL is explicitly selected, do not auto-configure platform Postgres.
 if [[ "${DB_DRIVER}" == "mysql" ]]; then
@@ -617,11 +637,7 @@ fi
 if [[ "${USE_OCI}" == "true" ]]; then
   CHART_SOURCE="oci://ghcr.io/mfittko/charts/llm-proxy"
   log "Using OCI Helm chart from: ${CHART_SOURCE}"
-  if [[ -n "${CHART_VERSION}" ]]; then
-    log "Chart version: ${CHART_VERSION}"
-  else
-    log "Chart version: latest available"
-  fi
+  log "Chart version: ${CHART_VERSION}"
 else
   if [[ -z "${CHART_DIR}" ]]; then
     need_cmd git
@@ -644,6 +660,7 @@ else
   CHART_SOURCE="${CHART_DIR}"
   log "Using local Helm chart from: ${CHART_SOURCE}"
 fi
+log "Image tag: ${IMAGE_TAG}"
 
 app_database_url="${DATABASE_URL}"
 if [[ "${CREATE_SECRET}" != "true" ]]; then
@@ -695,7 +712,7 @@ if [[ "${ENABLE_DISPATCHER}" == "true" ]]; then
   )
 fi
 
-if [[ -n "${CHART_VERSION}" && "${USE_OCI}" == "true" ]]; then
+if [[ "${USE_OCI}" == "true" ]]; then
   HELM_ARGS+=(--version "${CHART_VERSION}")
 fi
 
@@ -751,9 +768,7 @@ if [[ -n "${IMAGE_REPO}" ]]; then
   HELM_ARGS+=(--set "image.repository=${IMAGE_REPO}")
 fi
 
-if [[ -n "${IMAGE_TAG}" ]]; then
-  HELM_ARGS+=(--set "image.tag=${IMAGE_TAG}")
-fi
+HELM_ARGS+=(--set "image.tag=${IMAGE_TAG}")
 
 if [[ -n "${CPU_REQUEST}" ]]; then
   HELM_ARGS+=(--set-string "resources.requests.cpu=${CPU_REQUEST}")
@@ -771,23 +786,26 @@ if [[ -n "${MEMORY_LIMIT}" ]]; then
   HELM_ARGS+=(--set-string "resources.limits.memory=${MEMORY_LIMIT}")
 fi
 
-if [[ -n "${HOSTNAME_MAIN}" ]]; then
-  HELM_ARGS+=(
-    --set "ingress.enabled=true"
-    --set-string "ingress.hosts[0].host=${HOSTNAME_MAIN}"
-    --set-string "ingress.hosts[0].paths[0].path=/"
-    --set-string "ingress.hosts[0].paths[0].pathType=Prefix"
-  )
-fi
-
-if [[ -n "${HOSTNAME_ADMIN}" ]]; then
-  HELM_ARGS+=(
-    --set "admin.ingress.enabled=true"
-    --set-string "admin.ingress.hosts[0].host=${HOSTNAME_ADMIN}"
-    --set-string "admin.ingress.hosts[0].paths[0].path=/"
-    --set-string "admin.ingress.hosts[0].paths[0].pathType=Prefix"
-  )
-fi
+# add_ingress_hosts <chart key> <comma-separated names> <path>...
+add_ingress_hosts() {
+  [[ -n "$2" ]] || return 0
+  local key="$1" i j names paths
+  IFS=, read -ra names <<< "$2"
+  paths=("${@:3}")
+  HELM_ARGS+=(--set "${key}.enabled=true")
+  for i in "${!names[@]}"; do
+    HELM_ARGS+=(--set-string "${key}.hosts[${i}].host=${names[i]}")
+    for j in "${!paths[@]}"; do
+      HELM_ARGS+=(
+        --set-string "${key}.hosts[${i}].paths[${j}].path=${paths[j]}"
+        --set-string "${key}.hosts[${i}].paths[${j}].pathType=Prefix"
+      )
+    done
+  done
+}
+# g-way serves /metrics without a login and /manage on the same port, so its public names get no other path.
+add_ingress_hosts ingress "${HOSTNAME_MAIN}" /v1 /health
+add_ingress_hosts admin.ingress "${HOSTNAME_ADMIN}" /
 
 log "Installing/Upgrading llm-proxy via Helm"
 run helm "${HELM_ARGS[@]}"
@@ -809,10 +827,11 @@ fi
 
 echo
 log "llm-proxy installed successfully."
+recipe_maybe_add_edge_http_domain "${HOSTNAME_MAIN}${HOSTNAME_MAIN:+${HOSTNAME_ADMIN:+,}}${HOSTNAME_ADMIN}"
 echo
 echo "Inspect resources:"
-echo "  kubectl get all -n ${NAMESPACE} -l app.kubernetes.io/instance=${RELEASE}"
+echo "  ${kubectl} get all -n ${NAMESPACE} -l app.kubernetes.io/instance=${RELEASE}"
 echo
 echo "Port-forward (default service name depends on chart fullname):"
-echo "  kubectl get svc -n ${NAMESPACE} | grep -i llm-proxy"
-echo "  kubectl port-forward -n ${NAMESPACE} svc/${RELEASE} 8080:8080  # or svc/${RELEASE}-llm-proxy"
+echo "  ${kubectl} get svc -n ${NAMESPACE} | grep -i llm-proxy"
+echo "  ${kubectl} port-forward -n ${NAMESPACE} svc/${RELEASE} 8080:8080  # or svc/${RELEASE}-llm-proxy"

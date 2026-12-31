@@ -87,7 +87,6 @@ func createSmokeEnvFile() (string, error) {
 DRY_RUN_WRITE_FILES=false
 ENABLE_UFW=false
 EDGE_PROXY=none
-DASH_ENABLE=false
 CONFIRM=true
 `
 

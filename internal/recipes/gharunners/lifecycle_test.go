@@ -89,7 +89,7 @@ func uninstall() step {
 	return step{command: "helm", args: "uninstall app --namespace arc-runners --wait --timeout 5m"}
 }
 func cleanup() []step {
-	return []step{{command: "kubectl", args: "delete --ignore-not-found=true daemonset gha-app-prepull --namespace arc-runners"}, {command: "kubectl", args: "delete --ignore-not-found=true secret gha-app-github --namespace arc-runners"}}
+	return []step{{command: "kubectl", args: "delete --ignore-not-found=true daemonset gha-app-prepull --namespace arc-runners"}, {command: "kubectl", args: "delete --ignore-not-found=true configmap gha-app-hook --namespace arc-runners"}, {command: "kubectl", args: "delete --ignore-not-found=true secret gha-app-github --namespace arc-runners"}}
 }
 func checkError(t *testing.T, err error, want string) {
 	t.Helper()
@@ -445,7 +445,7 @@ func TestUninstallRetainsCredentials(t *testing.T) {
 }
 
 func TestUninstallOrder(t *testing.T) {
-	for _, fail := range []int{-1, 0, 1} {
+	for _, fail := range []int{-1, 0, 1, 2} {
 		t.Run(string(rune('1'+fail)), func(t *testing.T) {
 			steps := []step{list(listed), values(ownedValues), uninstall(), runnerSet("")}
 			deletes := cleanup()
@@ -487,7 +487,7 @@ func TestUninstallDryRun(t *testing.T) {
 				if tc.present {
 					want = "[DRY_RUN] helm uninstall app --namespace arc-runners --wait --timeout 5m\n"
 				}
-				want += "[DRY_RUN] kubectl delete --ignore-not-found=true daemonset gha-app-prepull --namespace arc-runners\n[DRY_RUN] kubectl delete --ignore-not-found=true secret gha-app-github --namespace arc-runners\n"
+				want += "[DRY_RUN] kubectl delete --ignore-not-found=true daemonset gha-app-prepull --namespace arc-runners\n[DRY_RUN] kubectl delete --ignore-not-found=true configmap gha-app-hook --namespace arc-runners\n[DRY_RUN] kubectl delete --ignore-not-found=true secret gha-app-github --namespace arc-runners\n"
 			}
 			if out.String() != want {
 				t.Fatalf("preview %q, want %q", out.String(), want)

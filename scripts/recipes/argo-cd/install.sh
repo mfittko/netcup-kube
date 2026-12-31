@@ -27,7 +27,9 @@ Environment:
 Notes:
   - This installs Argo CD from the upstream "stable" install.yaml.
   - If you terminate TLS at Caddy (recommended in this repo), Argo CD is configured with server.insecure=true.
-  - If you pass --host and are running on the server, it will auto-append to Caddy edge-http domains.
+  - --host does not change Caddy. The recipe prints the command to run next:
+    netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <fqdn>
+    The dns command changes only the host list of Caddy. Read the printed notes first.
 EOF
 }
 
@@ -68,6 +70,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "${ARGO_NS}" ]] || die "--namespace is required"
+kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
   recipe_confirm_or_die "Uninstall Argo CD resources from namespace ${ARGO_NS}"
@@ -86,14 +89,6 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   log "Uninstall requested. Note: namespace '${ARGO_NS}' was not deleted."
   exit 0
 fi
-
-KUBECONFIG="${KUBECONFIG:-}"
-if [[ -z "${KUBECONFIG}" ]]; then
-  if [[ -f "/etc/rancher/k3s/k3s.yaml" ]]; then
-    KUBECONFIG="/etc/rancher/k3s/k3s.yaml"
-  fi
-fi
-[[ -n "${KUBECONFIG}" ]] || die "KUBECONFIG not set and /etc/rancher/k3s/k3s.yaml not found"
 
 log "Installing Argo CD into namespace: ${ARGO_NS}"
 
@@ -142,7 +137,7 @@ log "Initial admin password"
 echo "  The initial admin password is stored in the 'argocd-initial-admin-secret' Secret"
 echo "  in the '${ARGO_NS}' namespace (if it has not been rotated or the secret deleted)."
 echo "  For authorized cluster admins, you can retrieve it manually with:"
-echo "    kubectl -n ${ARGO_NS} get secret argocd-initial-admin-secret \\"
+echo "    ${kubectl} -n ${ARGO_NS} get secret argocd-initial-admin-secret \\"
 echo "      -o jsonpath='{.data.password}' | base64 -d; echo"
 
 cat << EOF
@@ -150,9 +145,8 @@ cat << EOF
 Next steps
 ----------
 - UI (port-forward):
-    kubectl -n ${ARGO_NS} port-forward svc/argocd-server 8080:443
+    ${kubectl} -n ${ARGO_NS} port-forward svc/argocd-server 8080:443
     Then open: https://localhost:8080  (accept self-signed cert)
 
 - If you exposed via --host, ensure the domain resolves to the node IP and is in your Caddy edge-http list.
-    From laptop: bin/netcup-kube remote run dns --type edge-http --add-domains "${ARGO_HOST:-cd.example.com}"
 EOF

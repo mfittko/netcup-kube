@@ -1,0 +1,49 @@
+name: Renovate
+
+on:
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch:
+
+concurrency: renovate
+
+# The job works only with the token of the GitHub app.
+permissions: {}
+
+jobs:
+  renovate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: renovate
+    steps:
+      - name: Check the key of the GitHub app
+        env:
+          KEY: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+        run: |
+          if [[ -z "${KEY}" ]]; then
+            echo "::error::The secret RENOVATE_APP_PRIVATE_KEY is missing in the environment renovate. Guide: docs/dependency-updates.md"
+            exit 1
+          fi
+      - name: Create a token of the GitHub app
+        id: token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ vars.RENOVATE_APP_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+          permission-workflows: write
+          permission-statuses: write
+          permission-checks: read
+          permission-vulnerability-alerts: read
+      - name: Run Renovate
+        env:
+          # renovate: datasource=docker depName=docker.io/renovate/renovate
+          RENOVATE_IMAGE: docker.io/renovate/renovate:45.60.2@sha256:696c7da27d3238a921d286eb2fa153394c90b94f6be636151b0426cd2b4198f8
+          RENOVATE_TOKEN: ${{ steps.token.outputs.token }}
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          # A run by hand ignores the weekly schedule.
+          RENOVATE_FORCE: ${{ github.event_name == 'workflow_dispatch' && '{"schedule":[]}' || '{}' }}
+        run: docker run --rm -e RENOVATE_TOKEN -e RENOVATE_REPOSITORIES -e RENOVATE_FORCE "${RENOVATE_IMAGE}"
