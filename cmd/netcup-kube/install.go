@@ -29,6 +29,8 @@ dedicated install script.
 --env-file <file> selects one deployment by its KUBECONFIG and NETCUP_KUBE_CONTEXT.
 The target is fixed at the start. Copy the kubeconfig and start the SSH tunnel first.
 
+--dry-run shows a preview and changes nothing in the cluster. A recipe without a preview refuses it.
+
 A recipe never changes Caddy. For a host, it prints the 'dns' command that you can run next.
 
 Available recipes:
