@@ -12,6 +12,8 @@ By default, the recipe expects a Kubernetes Secret in the target namespace:
 - Name: `<release>-secrets` (default: `llm-proxy-secrets`)
 - Keys: `MANAGEMENT_TOKEN` and `ENCRYPTION_KEY` (required), `DATABASE_URL` (optional)
 
+`MANAGEMENT_TOKEN` needs at least 16 characters. Otherwise g-way does not start.
+
 Create it in advance (recommended):
 
 ```bash
@@ -245,9 +247,9 @@ Read [Changes for clients](#changes-for-clients) first.
    --chart-version <version> --image-repo ghcr.io/mfittko/g-way --image-tag <version>
    ```
 
-   Then continue with step 6. Step 9 stays necessary after the update, because the admin cookies of 0.1.4 contain the token.
+   Then run the check of this step again. Continue with step 6 only if it prints `1`. Step 9 stays necessary after the update, because the admin cookies of 0.1.4 contain the token.
 
-6. Only for an installation with the dispatcher: check that Redis has version 7.0 or newer. For the platform Redis, use the pod `redis-master-0`.
+6. Only for an installation with the dispatcher: check that Redis has version 7.0 or newer. For the platform Redis, use the pod `redis-master-0` in the namespace `platform`, also when the release has another namespace.
 
    ```bash
    kubectl -n platform exec llm-proxy-redis-events-master-0 -c redis -- redis-cli INFO server | grep redis_version
@@ -295,7 +297,9 @@ Read [Changes for clients](#changes-for-clients) first.
    unset LLM_PROXY_MANAGEMENT_TOKEN
    ```
 
-   Run the checksum command again. The checksum must be the same as before. All admins sign in again with the new token.
+   Run the checksum command again. The checksum must be the same as before.
+
+   Run the check of step 5 again too. The recipe keeps the old token when the pasted value is empty, and it accepts a token that is too short. If the check prints `0`, repeat this step with another token. If it prints `1`, all admins sign in again with the new token. If g-way refuses the new token, the old one is still active. Then repeat this step.
 
 Delete the backup when you no longer need it.
 
@@ -341,7 +345,7 @@ The metrics page inside the cluster now shows requests, durations and tokens by 
 
 ### Way back
 
-If the dispatcher runs, first wait until no event is pending. The first line of the output must be `0`. For the platform Redis, use the pod `redis-master-0`.
+If the dispatcher runs, first wait until no event is pending. The first line of the output must be `0`. For the platform Redis, use the pod `redis-master-0` in the namespace `platform`, also when the release has another namespace.
 
 ```bash
 kubectl -n platform exec llm-proxy-redis-events-master-0 -c redis -- redis-cli XPENDING llm-proxy-events llm-proxy-dispatchers
