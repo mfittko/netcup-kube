@@ -637,6 +637,7 @@ func TestKubercControl(t *testing.T) {
 		{name: "v1 unknown kind", kuberc: "prefs", view: `{"kind":"Other","apiVersion":"kubectl.config.k8s.io/v1"}`, wantErr: true},
 		{name: "v1 unknown top-level key", kuberc: "prefs", view: v1(view(`,"overrides":{"server":"SECRET"}`)), wantErr: true},
 		{name: "unknown version v2", kuberc: "prefs", view: `{"kind":"Preference","apiVersion":"kubectl.config.k8s.io/v2"}`, wantErr: true},
+		{name: "unsupported version v1alpha1", kuberc: "prefs", view: `{"kind":"Preference","apiVersion":"kubectl.config.k8s.io/v1alpha1"}`, wantErr: true},
 		{name: "unknown apiVersion", kuberc: "prefs", view: `{"kind":"Preference","apiVersion":"example.com/v9"}`, wantErr: true},
 		{name: "unknown kind", kuberc: "prefs", view: `{"kind":"Other","apiVersion":"kubectl.config.k8s.io/v1beta1"}`, wantErr: true},
 		{name: "unknown top-level key", kuberc: "prefs", view: view(`,"overrides":{"server":"SECRET"}`), wantErr: true},
