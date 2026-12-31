@@ -254,7 +254,7 @@ Examples:
   netcup-kube remote install --config ./deploy/b.env argo-cd --host cd.example.com
   netcup-kube remote install --config ./config/netcup-kube.env --env-file ./env/redis.env redis --namespace platform --storage 20Gi
   netcup-kube remote install --branch main --pull postgres --uninstall
-  netcup-kube remote install --no-tty dashboard`,
+  netcup-kube remote install --no-tty redis`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Manual flag parsing since DisableFlagParsing is enabled
 		var (

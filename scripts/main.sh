@@ -12,8 +12,6 @@ source "${SCRIPT_DIR}/modules/nat.sh"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/modules/k3s.sh"
 # shellcheck disable=SC1091
-source "${SCRIPT_DIR}/modules/dashboard.sh"
-# shellcheck disable=SC1091
 source "${SCRIPT_DIR}/modules/caddy.sh"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/modules/ufw.sh"
@@ -80,15 +78,6 @@ NETCUP_DNS_API_KEY="${NETCUP_DNS_API_KEY:-}"
 NETCUP_DNS_API_PASSWORD="${NETCUP_DNS_API_PASSWORD:-}"
 NETCUP_ENVFILE="${NETCUP_ENVFILE:-/etc/caddy/netcup.env}"
 
-DASH_ENABLE="${DASH_ENABLE:-}"
-DASH_SUBDOMAIN="${DASH_SUBDOMAIN:-kube}"
-DASH_HOST="${DASH_HOST:-}"
-DASH_BASICAUTH="${DASH_BASICAUTH:-}"
-DASH_AUTH_USER="${DASH_AUTH_USER:-admin}"
-DASH_AUTH_PASS="${DASH_AUTH_PASS:-}"
-DASH_AUTH_HASH="${DASH_AUTH_HASH:-}"
-DASH_AUTH_FILE="${DASH_AUTH_FILE:-/etc/caddy/dashboard.basicauth}"
-
 TRAEFIK_NODEPORT_HTTP="${TRAEFIK_NODEPORT_HTTP:-30080}"
 TRAEFIK_NODEPORT_HTTPS="${TRAEFIK_NODEPORT_HTTPS:-30443}"
 
@@ -149,41 +138,18 @@ resolve_inputs() {
       [[ -n "${BASE_DOMAIN}" ]] || die "BASE_DOMAIN required for EDGE_PROXY=caddy with dns01_wildcard"
     else
       # http01 mode: prompt for explicit hosts if not provided
-      if [[ -z "${CADDY_HTTP01_HOSTS:-}" ]]; then
-        # Fallback: if BASE_DOMAIN and DASH_HOST are set, use DASH_HOST as default
-        local default_host=""
-        if [[ -n "${DASH_HOST:-}" ]]; then
-          default_host="${DASH_HOST}"
-        elif [[ -n "${BASE_DOMAIN:-}" ]]; then
-          default_host="${DASH_SUBDOMAIN}.${BASE_DOMAIN}"
-        fi
-        CADDY_HTTP01_HOSTS="$(prompt "HTTP-01 hostnames (space-separated)" "${default_host}")"
-      fi
+      [[ -n "${CADDY_HTTP01_HOSTS:-}" ]] || CADDY_HTTP01_HOSTS="$(prompt "HTTP-01 hostnames (space-separated)" "")"
       [[ -n "${CADDY_HTTP01_HOSTS}" ]] || die "CADDY_CERT_MODE=http01 requires CADDY_HTTP01_HOSTS"
       # BASE_DOMAIN is optional for http01 (can serve unrelated domains)
     fi
 
     [[ -n "${ACME_EMAIL}" ]] || ACME_EMAIL="$(prompt "ACME email (recommended)" "")"
-
-    if [[ -z "${DASH_ENABLE}" ]]; then
-      DASH_ENABLE="$(is_tty && prompt "Install Kubernetes Dashboard (Helm)?" "false" || echo "false")"
-    fi
-    DASH_ENABLE="$(bool_norm "${DASH_ENABLE}")"
-    if [[ -z "${DASH_HOST}" && -n "${BASE_DOMAIN}" ]]; then
-      DASH_HOST="${DASH_SUBDOMAIN}.${BASE_DOMAIN}"
-    fi
-  else
-    # On join nodes, default dashboard install to false and avoid prompting unless
-    # the user explicitly set DASH_ENABLE.
-    if [[ -z "${DASH_ENABLE}" ]]; then
-      if [[ "${MODE}" == "join" ]]; then
-        DASH_ENABLE="false"
-      else
-        DASH_ENABLE="$(is_tty && prompt "Install Kubernetes Dashboard (Helm)?" "false" || echo "false")"
-      fi
-    fi
-    DASH_ENABLE="$(bool_norm "${DASH_ENABLE}")"
   fi
+}
+
+warn_dashboard_removed() {
+  [[ "$(bool_norm "${DASH_ENABLE:-}")" == "true" ]] || return 0
+  log "WARN: DASH_ENABLE has no effect, because netcup-kube no longer installs the Kubernetes Dashboard. An installed dashboard stays in the cluster, and a new Caddyfile has no password for it. Removal steps: docs/cli-contract.md, section 'Remove an installed Kubernetes Dashboard'."
 }
 
 # =========================
@@ -194,6 +160,7 @@ cmd_bootstrap() {
   if [[ "${MODE}" == "join" ]]; then
     k3s_refuse_server_unit_on_join
   fi
+  warn_dashboard_removed
 
   log "Installing base packages"
   system_pkg_install
@@ -247,10 +214,6 @@ cmd_bootstrap() {
     traefik_wait_ready
   fi
 
-  if [[ "${DASH_ENABLE}" == "true" ]]; then
-    dashboard_install
-  fi
-
   if [[ "${EDGE_PROXY}" == "caddy" ]]; then
     caddy_setup
   fi
@@ -285,16 +248,6 @@ cmd_bootstrap() {
     echo "  cert mode: ${CADDY_CERT_MODE}"
     [[ "${CADDY_CERT_MODE}" == "dns01_wildcard" ]] && echo "  netcup env: ${NETCUP_ENVFILE} (0600)"
   fi
-  if [[ "${DASH_ENABLE}" == "true" ]]; then
-    echo
-    echo "dashboard:"
-    echo "  host: ${DASH_HOST}"
-    echo "  url:  https://${DASH_HOST}/"
-    if [[ "${EDGE_PROXY}" == "caddy" && "${DASH_BASICAUTH}" == "true" ]]; then
-      echo "  caddy basic auth: enabled (user: ${DASH_AUTH_USER})"
-    fi
-    echo "  note: after basic auth, Dashboard requires Kubernetes auth (token/kubeconfig) as usual"
-  fi
   echo
   echo "Join token (on this server):"
   echo "  sudo cat /var/lib/rancher/k3s/server/node-token"
@@ -315,63 +268,6 @@ confirm_dangerous_or_die() {
   [[ "${CONFIRM:-false}" == "true" ]] || die "Non-interactive run requires CONFIRM=true. Refusing: ${msg}"
 }
 
-cmd_edge_http() {
-  require_root
-  # This command only (re)configures Caddy. Force MODE to avoid accidentally
-  # inheriting MODE=join from the environment and confusing follow-up output.
-  MODE="bootstrap"
-
-  if [[ "${1:-}" == "-h" || "${1:-}" == "--help" || "${1:-}" == "help" ]]; then
-    cat << EOF
-Usage: $(basename "$0") http [HOST...]
-
-Configure Caddy for HTTP-01 certificates for explicit hostnames (no wildcard).
-
-Arguments:
-  HOST...   Space-separated hostnames to serve. If omitted, defaults to the dashboard host
-           (kube.<BASE_DOMAIN> by default).
-
-Notes:
-  - This overwrites /etc/caddy/Caddyfile and restarts Caddy.
-  - Use CONFIRM=true for non-interactive runs.
-EOF
-    return 0
-  fi
-
-  # Safe guard: this command rewrites the host Caddy config.
-  confirm_dangerous_or_die "This will overwrite /etc/caddy/Caddyfile and restart Caddy"
-
-  EDGE_PROXY="caddy"
-  CADDY_CERT_MODE="http01"
-
-  # Determine hosts to serve. Arguments are treated as hostnames.
-  # If none provided, default to the dashboard host.
-  if [[ $# -gt 0 ]]; then
-    CADDY_HTTP01_HOSTS="$*"
-  fi
-
-  # Resolve minimal required inputs.
-  [[ -n "${NODE_IP}" ]] || NODE_IP="$(infer_node_ip)"
-  [[ -n "${EDGE_UPSTREAM}" ]] || EDGE_UPSTREAM="http://127.0.0.1:${TRAEFIK_NODEPORT_HTTP}"
-  [[ -n "${BASE_DOMAIN}" ]] || BASE_DOMAIN="$(prompt "Base domain (e.g. example.com)" "")"
-  [[ -n "${BASE_DOMAIN}" ]] || die "BASE_DOMAIN required"
-  [[ -n "${DASH_HOST}" ]] || DASH_HOST="${DASH_SUBDOMAIN}.${BASE_DOMAIN}"
-
-  # If no explicit hosts were provided, default to the dashboard host.
-  [[ -n "${CADDY_HTTP01_HOSTS:-}" ]] || CADDY_HTTP01_HOSTS="${DASH_HOST}"
-
-  # Keep the existing dashboard auth UX if Dashboard is enabled (or defaults to enabled on TTY).
-  # This command is "configure edge TLS via Caddy". Do not auto-enable the dashboard here;
-  # users who want it can set DASH_ENABLE=true (and optionally --dash-host).
-  if [[ -z "${DASH_ENABLE}" ]]; then
-    DASH_ENABLE="false"
-  fi
-  DASH_ENABLE="$(bool_norm "${DASH_ENABLE}")"
-
-  # Configure Caddy only (no k3s changes).
-  caddy_setup
-}
-
 cmd_dns() {
   require_root
   MODE="bootstrap"
@@ -381,7 +277,6 @@ cmd_dns() {
   local add_domains # unset without --add-domains
   local plan_hosts=""
   local base_domain_arg=""
-  local dash_host_arg=""
   local do_show="false"
   local show_format="human" # human|csv
 
@@ -403,9 +298,8 @@ Options:
   --type <wildcard|edge-http>   Certificate mode (default: wildcard)
   --domains "<a,b,c>"           Required when --type edge-http (comma-separated hostnames; '|' also accepted)
   --add-domains "<a,b,c>"       Add names to the host list of the first site and reload Caddy (only for --type edge-http;
-                                '|' also accepted; not with --domains, --base-domain or --dash-host)
+                                '|' also accepted; not with --domains or --base-domain)
   --base-domain <domain>        Base domain (required for wildcard; optional for edge-http)
-  --dash-host <host>            Dashboard host (optional; for edge-http default is first host)
   --show                       Print the currently configured domains from /etc/caddy/Caddyfile and exit
   --format <human|csv>          Output format for --show (default: human)
 
@@ -445,12 +339,8 @@ EOF
       --base-domain=*)
         base_domain_arg="${1#*=}"
         ;;
-      --dash-host)
-        shift
-        dash_host_arg="${1:-}"
-        ;;
-      --dash-host=*)
-        dash_host_arg="${1#*=}"
+      --dash-host | --dash-host=*)
+        die "--dash-host is no longer supported, because netcup-kube no longer installs the Kubernetes Dashboard. Name the host in --domains."
         ;;
       --show)
         do_show="true"
@@ -528,14 +418,13 @@ EOF
   if [[ -n "${add_domains+set}" ]]; then
     [[ "${type}" == "edge-http" ]] || die "--add-domains is only supported with --type edge-http"
     [[ -z "${domains}" ]] || die "Cannot use both --domains and --add-domains (use one or the other)"
-    [[ -z "${base_domain_arg}${dash_host_arg}" ]] || die "--add-domains changes only the host list and does not accept --base-domain or --dash-host"
+    [[ -z "${base_domain_arg}" ]] || die "--add-domains changes only the host list and does not accept --base-domain"
     caddy_add_domains "${add_domains}"
     return 0
   fi
 
   EDGE_PROXY="caddy"
   [[ -n "${base_domain_arg}" ]] && BASE_DOMAIN="${base_domain_arg}"
-  [[ -n "${dash_host_arg}" ]] && DASH_HOST="${dash_host_arg}"
   case "${type}" in
     "" | wildcard)
       CADDY_CERT_MODE="dns01_wildcard"
@@ -560,12 +449,12 @@ Will configure edge TLS via Caddy:
 EOF
   if [[ "${CADDY_CERT_MODE}" == "http01" ]]; then
     echo "  - hosts: ${CADDY_HTTP01_HOSTS}"
-    [[ -n "${DASH_HOST:-}" ]] && echo "  - dash host: ${DASH_HOST}"
   else
     echo "  - hosts: wildcard for BASE_DOMAIN (apex + *)"
     [[ -n "${BASE_DOMAIN:-}" ]] && echo "  - base domain: ${BASE_DOMAIN}"
   fi
   echo
+  warn_dashboard_removed
 
   confirm_dangerous_or_die "This will overwrite /etc/caddy/Caddyfile and restart Caddy"
 
@@ -574,23 +463,6 @@ EOF
   if [[ "${CADDY_CERT_MODE}" == "dns01_wildcard" ]]; then
     [[ -n "${BASE_DOMAIN}" ]] || BASE_DOMAIN="$(prompt "Base domain (e.g. example.com)" "")"
     [[ -n "${BASE_DOMAIN}" ]] || die "BASE_DOMAIN required"
-    [[ -n "${DASH_HOST}" ]] || DASH_HOST="${DASH_SUBDOMAIN}.${BASE_DOMAIN}"
-  else
-    # For http01, BASE_DOMAIN is optional (multiple unrelated domains are supported).
-    # If the user wants the dashboard on a specific host, they can pass --dash-host.
-    # Otherwise, if dashboard is enabled, we will default to the first http01 host later.
-    if [[ -z "${DASH_HOST:-}" && -n "${BASE_DOMAIN:-}" ]]; then
-      DASH_HOST="${DASH_SUBDOMAIN}.${BASE_DOMAIN}"
-    fi
-  fi
-
-  if [[ -z "${DASH_ENABLE}" ]]; then
-    DASH_ENABLE="$(is_tty && prompt "Install Kubernetes Dashboard (Helm)?" "false" || echo "false")"
-  fi
-  DASH_ENABLE="$(bool_norm "${DASH_ENABLE}")"
-
-  if [[ "${DASH_ENABLE}" == "true" && -z "${DASH_HOST:-}" && "${CADDY_CERT_MODE}" == "http01" ]]; then
-    DASH_HOST="${CADDY_HTTP01_HOSTS%% *}"
   fi
 
   caddy_setup
@@ -656,7 +528,7 @@ SERVER_URL=${server_url}
 
 On the WORKER node, run:
 
-  sudo env SERVER_URL="${server_url}" TOKEN="${token}" ENABLE_UFW=false EDGE_PROXY=none DASH_ENABLE=false \\
+  sudo env SERVER_URL="${server_url}" TOKEN="${token}" ENABLE_UFW=false EDGE_PROXY=none \\
     ${self_bin} join
 
 Notes:
@@ -672,7 +544,7 @@ usage() {
 Usage: $(basename "$0") <command>
 
 Commands:
-  bootstrap        Install and configure k3s + Traefik NodePort + optional Caddy & Dashboard
+  bootstrap        Install and configure k3s + Traefik NodePort + optional Caddy
   join             Same as bootstrap but MODE=join (set SERVER_URL and TOKEN/TOKEN_FILE)
   dns              Configure edge TLS via Caddy (default DNS-01 wildcard; or --type edge-http)
   pair             Print a copy/paste join command (and optional UFW allow rule) for a worker node

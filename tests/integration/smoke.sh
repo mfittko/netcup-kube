@@ -23,7 +23,6 @@ export DRY_RUN=true
 export DRY_RUN_WRITE_FILES=true
 export ENABLE_UFW=false
 export EDGE_PROXY=none
-export DASH_ENABLE=false
 
 echo "==== Testing helper scripts ===="
 # Local helper sanity: ensure ssh command works
@@ -37,6 +36,7 @@ bash tests/integration/llm-proxy-secret.sh
 bash tests/integration/recipe-kubeconfig.sh
 bash tests/integration/printed-kubectl.sh
 bash tests/integration/caddy-add-domains.sh
+bash tests/integration/dashboard-removed.sh
 
 # metoro --client-service is interpolated into OTTL/YAML; unsafe values must be refused
 # before any kubectl/helm call (the guard runs right after argument parsing).

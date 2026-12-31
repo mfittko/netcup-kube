@@ -231,7 +231,7 @@ Leave K3s on the backup node installed. `k3s-agent-uninstall.sh` deletes the cop
 
    Delete only the objects of nodes that no longer exist: `k3s kubectl delete node <name>`.
 
-5. Write the settings of the first bootstrap to a file on your computer. Replace every address of the old server, for example in `NODE_IP`, `NODE_EXTERNAL_IP` and `TLS_SANS_EXTRA`, and set `DASH_ENABLE=false`. Then run:
+5. Write the settings of the first bootstrap to a file on your computer. Replace every address of the old server, for example in `NODE_IP`, `NODE_EXTERNAL_IP` and `TLS_SANS_EXTRA`. Then run:
 
    ```bash
    netcup-kube remote --host <new server> --user <user> run --env-file <settings file> bootstrap

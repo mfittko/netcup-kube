@@ -20,8 +20,8 @@ Agents
   - Clone repo to /home/<user>/netcup-kube.
 
 2) Cluster Bootstrap Agent
-- Purpose: Install k3s, force Traefik NodePort, and optionally configure Caddy and Dashboard.
-- Primary files: scripts/main.sh, scripts/modules/k3s.sh, scripts/modules/caddy.sh, scripts/modules/dashboard.sh
+- Purpose: Install k3s, force Traefik NodePort, and optionally configure Caddy.
+- Primary files: scripts/main.sh, scripts/modules/k3s.sh, scripts/modules/caddy.sh
 - Start prompt:
   - Require root; prepare kernel/sysctl, disable swap, ensure nftables backend.
   - Resolve inputs; prompt on TTY only; otherwise use env defaults.

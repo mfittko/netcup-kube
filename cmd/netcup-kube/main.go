@@ -149,11 +149,11 @@ func init() {
 
 var bootstrapCmd = &cobra.Command{
 	Use:   "bootstrap",
-	Short: "Install and configure k3s server + Traefik NodePort + optional Caddy & Dashboard",
+	Short: "Install and configure k3s server + Traefik NodePort + optional Caddy",
 	Long: `Bootstrap a k3s server node with production-ready configuration.
 
 This command installs k3s in server mode, configures Traefik to use NodePort,
-and optionally sets up Caddy for edge TLS and the Kubernetes Dashboard.
+and optionally sets up Caddy for edge TLS.
 
 Examples:
   sudo netcup-kube bootstrap
