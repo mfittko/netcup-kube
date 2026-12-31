@@ -32,7 +32,8 @@ RUN set -eu; \
 # Runtime stage
 FROM ${NODE_IMAGE}
 
-# Newer than the version that the pinned Core release names, so that dev-loops coordinators receive the results of their children.
+# Can be higher than the version that the pinned Core release names. Upstream tested only that one.
+# On 2.1.281, dev-loops coordinators did not receive the results of their children.
 ARG CLAUDE_CODE_VERSION=2.1.358
 # Matches the packageManager value of dev-loops.
 ARG BUN_VERSION=1.4.1
