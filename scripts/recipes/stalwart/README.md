@@ -314,7 +314,7 @@ Until you complete the next section, no backup exists and the job fails.
 8. [Test a restore](#test-a-restore).
 9. On the next day after 04:30 UTC, check the first daily backup. Read the log of the newest copy job with the commands in [Monitor the backup](#monitor-the-backup). The last line must start with `OK: the newest copy is` and name a backup from about 03:00 UTC. The name has the form `backup-<date>T<time>Z`.
 
-   If the backup is older, read the Stalwart log at 03:00 UTC. It needs [console logging](#console-logging). When Stalwart skipped the backup, the log contains `task-manager.task-scheduled` with `name = "backup"`, but no `task-manager.task-queued` with `type = "backup"`. Then repeat step 4, and check again on the next day.
+   If the backup is older, look at the lines from about 03:00 UTC in the Stalwart log. It needs [console logging](#console-logging). When Stalwart skipped the backup, the log contains `task-manager.task-scheduled` with `name = "backup"`, but no `task-manager.task-queued` with `type = "backup"`. Then repeat step 4, and check again on the next day.
 
 The network between the nodes is not encrypted, so the job refuses a backup that Stalwart wrote without a key. It then fails until this backup is gone. Set the key as above, and delete the folder with the name from the log of the job:
 
@@ -513,7 +513,7 @@ Nothing starts the mail server on another node. You rebuild it by hand from the 
 
      Set up a new cluster only without such a copy. The backup node must leave the old cluster before it can join the new one, and this deletes the copies on it. Complete step 1 first.
 
-3. Choose the nodes. The recipe needs two different nodes, so add one if only one is left. If the old backup node becomes the mail node, another node must become the backup node. In a cluster that still has the old claim, [change the backup node](#change-the-backup-node) in the same step, with the new names for `--node` and `--backup-node`.
+3. Choose the nodes. The recipe needs two different nodes, so add one if only one is left. If the old backup node becomes the mail node, another node must become the backup node. In a cluster that still has the old claim, now run only the delete commands of [Change the backup node](#change-the-backup-node), which are the lines above its install command. The install with the new names for `--node` and `--backup-node` follows in step 4.
 4. Prepare the netcup firewall and the reverse DNS entry of the new mail node as in the [prerequisites](#prerequisites), but do not change the A record yet. If the new node has the address of the lost one, the A record already points to it. In that case, keep inbound TCP 25 closed in the netcup firewall until the restore is done.
 
    Then [install](#install) the recipe, and stop the server directly after it:
@@ -522,7 +522,7 @@ Nothing starts the mail server on another node. You rebuild it by hand from the 
    kubectl -n stalwart scale statefulset/stalwart --replicas=0
    ```
 
-   An empty server refuses incoming mail for good, and a stopped one lets the sending servers try again later. A rerun of the install starts the server again, so repeat the command after each rerun.
+   An empty server refuses incoming mail for good, and a stopped one lets the sending servers try again later. A rerun of the install starts the server again, so repeat the command after each rerun. Skip the next steps that the install prints, except the Caddy command, which step 5 uses.
 5. Run the [restore](#restore). It also brings back the settings, the accounts and the encryption key, and it starts the server. Then set the A record to the address of the new node, and open inbound TCP 25 if it is closed. When the A record resolves to the new address, add the host to Caddy with the command that the install printed.
 6. Sign in with the permanent administrator, and [remove the recovery administrator](#remove-the-recovery-administrator) of the new install.
 7. Start one backup and one copy job by hand, as in the steps 5 to 7 of [Set up the backup](#set-up-the-backup). Delete the saved files only after that.
