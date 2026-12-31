@@ -176,7 +176,7 @@ For other names, pass `--namespace` and `--release` in every recipe run: steps 7
 
 Read [Changes for clients](#changes-for-clients) first.
 
-If `helm -n platform list` shows the release `llm-proxy-redis-events`, the dedicated Redis still comes from the Bitnami chart. The first run of the recipe with `--enable-redis` then also moves the gateway to new Redis servers. Read [Move the dedicated Redis from the Bitnami chart](#move-the-dedicated-redis-from-the-bitnami-chart) before that run, and do its check of the events first.
+If `redis.external.addr` in the output of step 1 contains `-redis-events-master`, g-way still uses the dedicated Redis from the Bitnami chart. The first run of the recipe with `--enable-redis` then also moves the gateway to new Redis servers. Read [Move the dedicated Redis from the Bitnami chart](#move-the-dedicated-redis-from-the-bitnami-chart) before that run, and do its check of the events first.
 
 1. Read the active settings. Each run sets the complete state, so a setting that you do not pass returns to its default.
 
@@ -353,7 +353,9 @@ If the dispatcher runs, first wait until no event is pending. The first line of 
 kubectl -n platform exec llm-proxy-redis-events-0 -c redis -- redis-cli XPENDING llm-proxy-events llm-proxy-dispatchers
 ```
 
-This way back changes only g-way. The dedicated Redis servers stay.
+If the update also moved the dedicated Redis, open events can still be in the old server `llm-proxy-redis-events-master-0`, and the new server answers `NOGROUP` when no dispatcher started there. In this case, do the check in step 1 of [the move](#move-the-dedicated-redis-from-the-bitnami-chart) on the old server before and after this way back. Step 4 there says how to deliver an open event.
+
+This way back changes only the version of g-way. With `--enable-redis`, g-way uses the new Redis servers, also after a move. To return to the old servers, use the [way back to the Bitnami releases](#way-back-to-the-bitnami-releases).
 
 Run the recipe with the old version, the old image address and all options from step 1:
 

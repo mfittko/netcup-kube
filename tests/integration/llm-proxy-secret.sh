@@ -203,6 +203,36 @@ for name in events cache; do
 '
   has "${name}" '            runAsUser: 59000
 '
+  # The Service finds the pod, and the ServiceMonitor finds the Service and its port for the metrics.
+  has "${name}" "
+  labels:
+    app: llm-proxy-redis-${name}
+  annotations:
+    prometheus.io/scrape: \"true\"
+    prometheus.io/port: \"9121\"
+spec:
+  selector:
+    app: llm-proxy-redis-${name}
+  ports:
+    - {name: redis, port: 6379, targetPort: 6379}
+    - {name: metrics, port: 9121, targetPort: 9121}
+"
+  has "${name}" "
+  selector:
+    matchLabels:
+      app: llm-proxy-redis-${name}
+  template:
+    metadata:
+      labels:
+        app: llm-proxy-redis-${name}
+"
+  has "${name}" "
+  selector:
+    matchLabels:
+      app: llm-proxy-redis-${name}
+  endpoints:
+    - port: metrics
+"
   for line in 'allowPrivilegeEscalation: false' 'readOnlyRootFilesystem: true' 'drop: \[ALL\]' 'image: .*'; do
     [[ "$(server "${name}" | grep -c "^ *${line}\$")" == 2 ]] || fail "${name}: not both containers have ${line}"
   done
