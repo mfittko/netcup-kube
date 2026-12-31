@@ -159,4 +159,11 @@ if CONFIRM=false bash scripts/recipes/llm-proxy/install.sh --uninstall > "${fixt
   exit 1
 fi
 grep -q 'CONFIRM=true' "${fixture}/output"
+: > "${STUB_LOG}"
+DRY_RUN=true CONFIRM=true bash scripts/recipes/llm-proxy/install.sh --uninstall > "${fixture}/output" 2>&1
+grep -q '^\[DRY_RUN\] helm uninstall llm-proxy ' "${fixture}/output"
+if [[ "$(cat "${STUB_LOG}")" != "${fixture}/kubeconfig config current-context" ]]; then
+  echo 'Dry-run uninstall made another call than the read of the context' >&2
+  exit 1
+fi
 echo 'llm-proxy Secret entry-point smoke passed'

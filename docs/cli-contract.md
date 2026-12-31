@@ -229,6 +229,8 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 - `install` never copies a kubeconfig and never starts a tunnel. Run `scp <user>@<host>:/etc/rancher/k3s/k3s.yaml <file>` and `netcup-kube ssh tunnel start --env-file <file>` yourself.
 - The recipe gets `KUBECONFIG=<private file>:<source kubeconfig>`. The private file (mode 0600) fixes the context, the namespace, the server and the CA for the whole run. It holds no user entry, and a `proxy-url` with userinfo refuses. It is removed after success, failure and `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGQUIT`; these signals are forwarded to the recipe. After a forwarded signal, `install` prints a message, waits without a time limit until every remaining process of the recipe has ended, and then removes the file.
 - The variables of "Ambient isolation" below are removed from the recipe environment, also when the env file sets them. This includes `EDGE_*` and `CADDY_*`, with and without `--env-file`. `KUBERC` is controlled as described under "Kubectl calls".
+- `--dry-run` or `DRY_RUN=true` shows a preview for `cloudroom`, `cluster-backup`, `g-way`, `gha-runners`, `market-signals`, `stalwart` and `watch`. The preview can read the cluster and write local files, for example the list of Helm repositories. It writes nothing to the cluster.
+- Every other recipe has no preview. With `--dry-run` or `DRY_RUN=true`, it refuses an install and an uninstall with a nonzero exit code before the first call of `kubectl` or `helm`. This also applies to `remote install` and to a recipe script that is started directly. `--help` still works when it is the first option of the recipe. `remote install` runs the checkout of the server, and an older checkout does not refuse.
 - The exit code of the recipe is kept. A recipe that a signal ends gives 128 plus the signal number.
 - A recipe script that is started directly uses `KUBECONFIG`, else `/etc/rancher/k3s/k3s.yaml`, for `kubectl` and `helm`. It ignores `HELM_KUBE*` and `HELM_NAMESPACE`.
 - A recipe that prints `kubectl` commands reads the current context of the kubeconfig before its first cluster call. When it cannot read the context, it refuses an install or an uninstall without a change.
@@ -1040,7 +1042,7 @@ These elements define the public CLI contract and **must not change** without a 
 9. **Behavior Contracts**
    - TTY detection mechanism (stdin/stdout or `/dev/tty`)
    - Non-TTY mode returns defaults without prompting
-   - `DRY_RUN=true` logs commands without executing
+   - `DRY_RUN=true` logs commands without executing. A recipe without a preview refuses it
    - `netcup-kube remote run` forces TTY by default (unless `--no-tty`)
    - `netcup-kube install` fixes one cluster target per run and refuses when it cannot resolve it
 

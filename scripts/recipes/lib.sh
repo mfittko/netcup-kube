@@ -5,7 +5,17 @@ set -euo pipefail
 #
 # Expectations:
 # - Recipes already source `scripts/lib/common.sh` (for log/die/is_tty/prompt/k).
-# - Recipes set SCRIPTS_DIR to the repo's scripts/ directory.
+# - Recipes set SCRIPTS_DIR to the repo's scripts/ directory and SCRIPT_DIR to their own folder.
+# - A recipe whose dry run writes nothing to the cluster, for install and uninstall, loads this file with
+#   RECIPE_HAS_DRY_RUN=true source "${SCRIPTS_DIR}/recipes/lib.sh"
+
+if [[ "${DRY_RUN:-false}" == "true" && "${RECIPE_HAS_DRY_RUN:-}" != "true" ]]; then
+  # $1 is the first argument of the recipe. At a later place, --help can be the value of an option.
+  case "${1:-}" in
+    -h | --help | help) ;;
+    *) die "The recipe $(basename "${SCRIPT_DIR}") has no preview, so it refuses --dry-run and DRY_RUN=true. Nothing was changed. To see the options, pass --help as the first option. A run without --dry-run changes the cluster." ;;
+  esac
+fi
 
 # The default of k() in common.sh, exported so that helm uses the same cluster as kubectl.
 export KUBECONFIG="${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}"

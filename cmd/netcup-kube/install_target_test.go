@@ -330,7 +330,7 @@ func TestInstallIsolatesEdgeSettings(t *testing.T) {
 }
 
 // helperProbe calls the shared helper for FIXTURE_HOST, as a recipe does.
-const helperProbe = `exec bash -c 'SCRIPTS_DIR=$FIXTURE_SCRIPTS; . "$SCRIPTS_DIR/lib/common.sh"; . "$SCRIPTS_DIR/recipes/lib.sh"; recipe_maybe_add_edge_http_domain "$FIXTURE_HOST"'`
+const helperProbe = `exec bash -c 'SCRIPTS_DIR=$FIXTURE_SCRIPTS; . "$SCRIPTS_DIR/lib/common.sh"; RECIPE_HAS_DRY_RUN=true . "$SCRIPTS_DIR/recipes/lib.sh"; recipe_maybe_add_edge_http_domain "$FIXTURE_HOST"'`
 
 // newEdgeFixture records every start of ssh, scp, sudo, main.sh and the binary of the checkout. It
 // returns the path that replaces /etc/caddy/Caddyfile in lib.sh; the file does not exist yet.
