@@ -269,9 +269,9 @@ Leave K3s on the backup node installed. `k3s-agent-uninstall.sh` deletes the cop
    mkdir -p -m 700 /var/lib/rancher/k3s/storage
    ```
 
-   Then take one app after the other. An app can have several claims on the lost server. Create the directory of each of them with `mkdir -m 777 '<path>'`, and follow only the section of its README that restores the data. The app starts empty within a few minutes, and its backup job can then push out good backups.
+   Then take one app after the other. For Stalwart, read the next paragraph before you create a directory. An app can have several claims on the lost server. Create the directory of each of them with `mkdir -m 777 '<path>'`, and follow only the section of its README that restores the data. The app starts empty within a few minutes, and its backup job can then push out good backups.
 
-   Stalwart has the claims `stalwart` and `stalwart-backup` on the mail node. Its section is [Restore](../stalwart/README.md#restore). Skip the section about the loss of the mail node, because this guide replaces it.
+   For Stalwart, first run `k3s kubectl -n stalwart scale statefulset/stalwart --replicas=0`. An empty Stalwart would refuse incoming mail for good, and a stopped one lets the sending servers try again later. Then create the directories of its claims `stalwart` and `stalwart-backup`. After that, run the block in [Restore](../stalwart/README.md#restore). Its pod needs the directory of the claim `stalwart`, and the block scales Stalwart back to 1 at its end. Skip the section about the loss of the mail node, because this guide replaces it.
 
    For `cluster-backup`, create the directory of the claim `cluster-backup`. The new server has no snapshot before the next scheduled one, so run `k3s etcd-snapshot save` there. Then repeat [the first backup](#check-the-first-backup).
 9. When everything works, run `rm -r /root/restore` on the new server, and delete `cluster-restore` on your computer.
