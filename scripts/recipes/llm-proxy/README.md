@@ -198,6 +198,7 @@ If `redis.external.addr` in the output of step 1 contains `-redis-events-master`
    | `secrets.managementToken.existingSecret.name`, if it is not `<release>-secrets` | `--secret-name` |
    | `image.repository`, if it is neither `ghcr.io/mfittko/g-way` nor `ghcr.io/mfittko/gway` | `--image-repo` and `--image-tag` |
    | `resources`, if they differ from [values.yaml](values.yaml) | the variables in [Resource sizing](#resource-sizing-persistent--configurable) |
+   | the `resources` of the containers `redis` and `metrics` in `kubectl -n platform get statefulset llm-proxy-redis-events-master -o yaml` (after the move of the dedicated Redis: `llm-proxy-redis-events`), if they differ from the defaults in [Resource sizing](#resource-sizing-persistent--configurable) | the `LLM_PROXY_REDIS_*` variables in [Resource sizing](#resource-sizing-persistent--configurable) |
 
    Both image addresses are defaults of the recipe, the old one up to 0.2.0. Do not pass the old address in the update, because it has no image 0.3.0.
 
@@ -389,7 +390,7 @@ The commands below use the default names. For other names, replace the namespace
    kubectl -n platform exec llm-proxy-redis-events-master-0 -c redis -- redis-cli XREVRANGE llm-proxy-events + - COUNT 1
    ```
 
-2. Run the recipe with `--enable-redis` and all other options of your installation. Step 1 of [Update](#update) shows how to read them.
+2. Run the recipe with `--enable-redis` and all other options of your installation. Step 1 of [Update](#update) shows how to read them. If you changed the sizes of the old Redis servers, pass them again with the `LLM_PROXY_REDIS_*` variables. Otherwise the new servers start with the defaults.
 
 3. Check that g-way uses the new servers. The addresses must contain `llm-proxy-redis-events.` and `llm-proxy-redis-cache.` without `-master`.
 
