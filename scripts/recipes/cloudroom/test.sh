@@ -285,12 +285,12 @@ echo "skill $1"
 EOF
 cat > "${TMP}/core-bin/cloudroom" << 'EOF'
 #!/bin/sh
-echo "Core started with ${CLOUDROOM_TOKEN-no token}"
+echo "Core started with ${CLOUDROOM_TOKEN-no token}, $(command -v claude)"
 EOF
 # The Remote Control server fails at once. The second sleep stops the calling loop, so that the test finishes.
 cat > "${TMP}/core-bin/claude" << 'EOF'
 #!/bin/sh
-echo "$PWD: $* (${CLOUDROOM_TOKEN-no token}, input '$(cat)')" >> "${SERVER_LOG}"
+echo "$0 in $PWD: $* (${CLOUDROOM_TOKEN-no token}, input '$(cat)')" >> "${SERVER_LOG}"
 exit 1
 EOF
 cat > "${TMP}/core-bin/sleep" << 'EOF'
@@ -306,7 +306,7 @@ run_core() {
   : > "${SERVER_LOG}"
   OUT="$(HOME="${TMP}/$1/home" CLOUDROOM_STATE_DIR="${TMP}/$1/history" PATH="${TMP}/core-bin:${PATH}" \
     CLOUDROOM_TOKEN=token sh -c "$(script cloudroom)" 2>&1 <<< inherited)" || fail "the start script fails: $1"
-  [[ "${OUT}" == *"Core started with token"* ]] || fail "Core does not start: $1"
+  [[ "${OUT}" == *"Core started with token, ${TMP}/core-bin/claude"* ]] || fail "Core does not start with its token and PATH: $1"
 }
 expect_server_log() {
   if [[ "$(cat "${SERVER_LOG}")" != "$1" ]]; then fail "expected the server log '$1', got '$(cat "${SERVER_LOG}")'"; fi
@@ -338,13 +338,21 @@ done
 CLOUDROOM_REMOTE_CONTROL_DIR="" run_core absent
 expect_server_log ""
 folder="${TMP}/absent/code"
-server="${folder}: remote-control --name cloudroom --capacity 3 (no token, input '')"
-CLOUDROOM_REMOTE_CONTROL_DIR="${folder}" run_core absent
-expect_server_log "${server}
+home_bin="${TMP}/absent/home/.local/bin"
+# The server uses the claude of the image, or the version in the home if that exists.
+for bin in "${TMP}/core-bin" "${home_bin}"; do
+  if [[ "${bin}" == "${home_bin}" ]]; then
+    mkdir -p "${home_bin}"
+    cp "${TMP}/core-bin/claude" "${home_bin}/claude"
+  fi
+  server="${bin}/claude in ${folder}: remote-control --name cloudroom --capacity 3 (no token, input '')"
+  CLOUDROOM_REMOTE_CONTROL_DIR="${folder}" run_core absent
+  expect_server_log "${server}
 sleep 30
 ${server}
 sleep 30"
-[[ "${OUT}" == *"The next start is in 30 seconds"* ]] || fail "the log does not name the next start"
+  [[ "${OUT}" == *"The next start is in 30 seconds"* ]] || fail "the log does not name the next start"
+done
 CLOUDROOM_REMOTE_CONTROL_DIR="${TMP}/missing" run_core absent
 expect_server_log "sleep 30
 sleep 30"

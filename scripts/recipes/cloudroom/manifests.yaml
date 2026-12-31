@@ -139,12 +139,14 @@ spec:
                   fi
                 done
               done
-              # The optional Remote Control server. Its failures must not stop Core.
+              # The optional Remote Control server. Its failures must not stop Core. Like Core, it prefers the claude in
+              # the home to the claude of the image.
               if [ -n "$CLOUDROOM_REMOTE_CONTROL_DIR" ]; then
                 (
                   unset CLOUDROOM_TOKEN
                   while :; do
-                    (cd "$CLOUDROOM_REMOTE_CONTROL_DIR" && exec claude remote-control --name cloudroom --capacity 3) < /dev/null
+                    (cd "$CLOUDROOM_REMOTE_CONTROL_DIR" &&
+                      PATH="$HOME/.local/bin:$PATH" exec claude remote-control --name cloudroom --capacity 3) < /dev/null
                     echo "WARNING: Remote Control ended. The next start is in 30 seconds." >&2
                     sleep 30
                   done

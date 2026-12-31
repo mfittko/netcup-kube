@@ -92,8 +92,10 @@ First sign in to Claude Code, as the installer describes. The folder must exist 
 1. Give the two confirmations in an interactive run in the folder:
 
    ```bash
-   kubectl -n cloudroom exec -it deployment/cloudroom -c cloudroom -- sh -c 'cd /code/my-project && claude && claude remote-control'
+   kubectl -n cloudroom exec -it deployment/cloudroom -c cloudroom -- sh -c 'cd /code/my-project && PATH="$HOME/.local/bin:$PATH" && claude && claude remote-control'
    ```
+
+   The command and the server use the same Claude Code version: the one in `~/.local/bin` if it exists, else the version in the image.
 
    Claude Code asks whether you trust the folder. Confirm, then enter `/exit`. The second command asks whether to enable Remote Control. Confirm. If Claude Code asks for the spawn mode for the project, choose `same-dir`. Claude Code saves this answer, and the limits below assume that the sessions share the folder. Wait until the server runs, then press Ctrl+C. Claude Code stores both confirmations on the PVC, so they stay when the pod is replaced. A different folder needs its own trust confirmation.
 
@@ -149,7 +151,7 @@ The output must contain `"connected":false`. If the output contains `"connected"
 - The NetworkPolicy blocks egress to private, link-local and CGNAT addresses, and to the node addresses as of the last install. Rerun the install after you add a node or the address of a node changes. Until then, agents can reach a new public node address. Agents cannot open sites that the cluster itself hosts, because these sites use the node addresses.
 - The sidecar runs in userspace mode. It serves Core on port 443 and forwards every other port of its tailnet address to the same port on `127.0.0.1` in the pod. A port that an agent opens, for example for a development server, is therefore reachable from the tailnet without the Core token. The default tailnet policy allows all ports. Replace that rule in the tailnet policy, so that your devices can reach only TCP port 443 of this machine.
 - The `local-path` storage class does not enforce the PVC size. Agents can fill the disk of the node. Core pauses agents below 2 GB of free space.
-- The desktop app can install its own Claude Code version in the agent home (`~/.local/bin/claude`). Core prefers that version to the version in the image, and an image upgrade does not change it.
+- The desktop app can install its own Claude Code version in the agent home (`~/.local/bin/claude`). Core and the [Remote Control](#remote-control) server prefer that version to the version in the image, and an image upgrade does not change it.
 
 ## Backup
 
