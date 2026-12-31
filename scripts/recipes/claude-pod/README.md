@@ -7,8 +7,10 @@ The image is `ghcr.io/mfittko/dev-loops-pod`. The [README of the image](https://
 ## Install
 
 ```bash
-netcup-kube install claude-pod
+netcup-kube install claude-pod --env-file <deployment.env>
 ```
+
+`--env-file` selects the cluster. Pass the same file to every later `netcup-kube install claude-pod` command.
 
 | Option | Default | Effect |
 |---|---|---|
@@ -19,7 +21,7 @@ netcup-kube install claude-pod
 The options have no environment alternative. One install serves one Claude login. For a second login, install into a second namespace:
 
 ```bash
-netcup-kube install claude-pod --namespace <second namespace>
+netcup-kube install claude-pod --env-file <deployment.env> --namespace <second namespace>
 ```
 
 The `kubectl` commands in this README use the default namespace. If you installed with `--namespace`, replace `claude-pod` after each `kubectl -n`, and pass the same `--namespace` to every later `netcup-kube install claude-pod` command. The `kubectl` commands also use the current context of your shell. Select the cluster of the install first.
@@ -87,7 +89,7 @@ kubectl -n claude-pod logs deployment/claude-pod
 ## Uninstall
 
 ```bash
-netcup-kube install claude-pod --uninstall
+netcup-kube install claude-pod --env-file <deployment.env> --uninstall
 ```
 
 Without a TTY, set `CONFIRM=true`. The PVC and the namespace stay, and a new install uses them again. The command prints how to delete them.

@@ -6,7 +6,7 @@ SCRIPTS_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPTS_DIR}/lib/common.sh"
 # shellcheck disable=SC1091
-source "${SCRIPTS_DIR}/recipes/lib.sh"
+RECIPE_HAS_DRY_RUN=true source "${SCRIPTS_DIR}/recipes/lib.sh"
 
 usage() {
   cat << 'EOF'
@@ -76,6 +76,7 @@ done
 
 require_form --namespace "${NAMESPACE}" '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$' "a lowercase DNS label, for example claude-pod"
 require_form --storage "${STORAGE}" '^[1-9][0-9]*(Mi|Gi|Ti)$' "a whole number with Mi, Gi or Ti, for example 20Gi"
+kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
   recipe_confirm_or_die "Uninstall claude-pod from namespace ${NAMESPACE} (the PVC and the namespace stay)"
@@ -102,7 +103,7 @@ recipe_read_blocked_addresses "the policy could not block the API server"
 node_edit='/__NODE__/d'
 if [[ -n "${NODE}" ]]; then
   node="$(read_object get node "${NODE}" -o name)"
-  [[ -n "${node}" ]] || die "Node ${NODE} does not exist. List the nodes with: kubectl get nodes"
+  [[ -n "${node}" ]] || die "Node ${NODE} does not exist. List the nodes with: ${kubectl} get nodes"
   [[ -z "${pvc_node}" || "${pvc_node}" == "${NODE}" ]] ||
     die "The PVC claude-pod is on node ${pvc_node}. Moving the pod to ${NODE} requires a data migration. Use --node ${pvc_node}."
   node_edit="s|__NODE__|${NODE}|"
@@ -132,14 +133,14 @@ run k apply -f - <<< "${manifests#*$'\n---\n'}"
 log "Waiting for the installation of Claude Code in the pod"
 run k -n "${NAMESPACE}" rollout status deployment/claude-pod --timeout=600s ||
   die "claude-pod is not ready. The first start downloads Claude Code from the npm registry. Check the pod, then rerun the install:
-  kubectl -n ${NAMESPACE} describe pod -l app=claude-pod
-  kubectl -n ${NAMESPACE} logs deployment/claude-pod"
+  ${kubectl} -n ${NAMESPACE} describe pod -l app=claude-pod
+  ${kubectl} -n ${NAMESPACE} logs deployment/claude-pod"
 
 exit_if_dry_run
 log "Claude Code is installed. The sign-in comes next, once for each volume."
 cat << EOF
 
 Open a terminal in the pod:
-  kubectl -n ${NAMESPACE} exec -it deployment/claude-pod -- bash
+  ${kubectl} -n ${NAMESPACE} exec -it deployment/claude-pod -- bash
 Then follow the steps in scripts/recipes/claude-pod/README.md: sign in and add a repository.
 EOF

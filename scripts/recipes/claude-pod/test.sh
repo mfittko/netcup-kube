@@ -24,6 +24,7 @@ if [[ "$1" == -n ]]; then
 fi
 # The answers have the shape that kubectl prints for exactly these queries.
 case "${ns}|$*" in
+  "|config current-context") echo "my context" ;;
   "|create namespace "*" --dry-run=client -o yaml") printf 'kind: Namespace\nmetadata:\n  name: %s\n' "$3" ;;
   '|get nodes -o jsonpath={range .items[*]}{.metadata.name}{range .status.addresses[*]} {.type}={.address}{end}{"\n"}{end} --ignore-not-found') printf '%s' "${STUB_NODES}" ;;
   '|get node node-'[ab]' -o name --ignore-not-found') echo "node/$3" ;;
@@ -68,7 +69,9 @@ export PATH="${TMP}/bin:${PATH}" KUBECONFIG="${TMP}/kubeconfig"
 export STATE="${TMP}/state" CALLS="${TMP}/calls" WRITES="${TMP}/writes"
 export STUB_NODES=$'node-a InternalIP=192.0.2.10 ExternalIP=203.0.113.10 Hostname=192.0.2.99\nnode-b InternalIP=192.0.2.11 InternalIP=2001:db8::11\n'
 export STUB_SERVICE='10.43.0.1|443' STUB_SLICES=$'192.0.2.10 198.51.100.12|6443\n'
-unset DRY_RUN CONFIRM STUB_FAIL STUB_REJECT
+unset DRY_RUN CONFIRM STUB_FAIL STUB_REJECT NETCUP_KUBE_CONFIG_SOURCE
+# The start of each command that the install prints. It names the cluster of the run.
+kubectl="kubectl --kubeconfig ${TMP}/kubeconfig --context my\\ context"
 
 # is_tty also accepts an openable /dev/tty, so the installer runs in a new session without a terminal.
 if command -v setsid > /dev/null; then
@@ -119,13 +122,20 @@ for option in "--namespace|a lowercase DNS label" "--storage|a whole number with
   done
 done
 refuse "Unknown argument: --host" -- --host example.test
-refuse "Node node-c does not exist" -- --node node-c
+refuse "Node node-c does not exist. List the nodes with: ${kubectl} get nodes" -- --node node-c
+# Without the context, the printed commands could reach another cluster.
+for args in "" --uninstall; do
+  # shellcheck disable=SC2086 # The empty case passes no argument.
+  CONFIRM=true STUB_FAIL="config current-context" refuse "Could not read the current context of ${TMP}/kubeconfig. Nothing was changed." -- ${args}
+  [[ "$(cat "${CALLS}")" == "config current-context" ]] || fail "a cluster call after the failed read of the context: ${args}"
+done
 for read in "get nodes" "get service" "get endpointslices" "get pvc" "get node node-a"; do
   STUB_FAIL="${read}" refuse "Could not read the cluster state. Nothing was changed." -- --node node-a
 done
-STUB_NODES+=$'node-x InternalIP=2001:db8::9\n' refuse "Node node-x has no IPv4 address" --
-STUB_SERVICE="None|443" refuse "so the policy could not block the API server" --
-STUB_SLICES="" refuse "The kubernetes service has no IPv4 endpoint" --
+STUB_NODES="" refuse "The cluster reports no nodes, so the policies cannot block them. Nothing was changed. Check: ${kubectl} get nodes -o wide" --
+STUB_NODES+=$'node-x InternalIP=2001:db8::9\n' refuse "Node node-x has no IPv4 address, so the policies cannot block it. Nothing was changed. Check its InternalIP and ExternalIP with: ${kubectl} get nodes -o wide" --
+STUB_SERVICE="None|443" refuse "so the policy could not block the API server. Nothing was changed. Check: ${kubectl} -n default get service kubernetes" --
+STUB_SLICES="" refuse "so the policy could not block the API server. Nothing was changed. Check: ${kubectl} -n default get endpointslices" --
 
 # A dry run reads the cluster and writes nothing.
 for args in "" --uninstall; do
@@ -216,7 +226,7 @@ done
 first="$(sent claude-pod)"
 expect 0 "" --
 [[ "$(sent claude-pod)" == "${first}" ]] || fail "a rerun sends other objects"
-expect 0 "kubectl -n second exec -it deployment/claude-pod -- bash" -- --namespace=second
+expect 0 "  ${kubectl} -n second exec -it deployment/claude-pod -- bash" -- --namespace=second
 expect_writes "${installed/Namespace claude-pod/Namespace second}"
 [[ "$(sent claude-pod)" == "${first}" ]] || fail "the second install changes the first one"
 [[ "$(sent second)" == "${first//namespace: \"claude-pod\"/namespace: \"second\"}" ]] || fail "the second install differs in more than the namespace"
@@ -233,8 +243,8 @@ STUB_REJECT=NetworkPolicy expect 1 "stub: rejected NetworkPolicy" -- --namespace
 expect_writes "apply Namespace fourth"
 
 # A failed rollout is an error with the commands for the diagnosis.
-STUB_FAIL="rollout status" expect 1 "kubectl -n claude-pod logs deployment/claude-pod" --
-[[ "${OUT}" == *"kubectl -n claude-pod describe pod -l app=claude-pod"* && "${OUT}" != *"is installed"* ]] || fail "wrong output of a failed rollout"
+STUB_FAIL="rollout status" expect 1 "  ${kubectl} -n claude-pod logs deployment/claude-pod" --
+[[ "${OUT}" == *"  ${kubectl} -n claude-pod describe pod -l app=claude-pod"* && "${OUT}" != *"is installed"* ]] || fail "wrong output of a failed rollout"
 
 # Uninstall. The policy stays while the pod can still run.
 refuse "requires CONFIRM=true" -- --uninstall
@@ -244,7 +254,7 @@ STUB_FAIL="deployment/claude-pod" refuse "" -- --uninstall
 expect 0 "select the cluster of this install first" -- --uninstall --namespace second
 expect_writes "${delete} --cascade=foreground deployment/claude-pod -n second
 ${delete} networkpolicy/claude-pod -n second"
-[[ "${OUT}" == *"current context of your shell"*"kubectl -n second delete pvc/claude-pod"*"kubectl delete namespace second"* ]] || fail "wrong output of the uninstall"
+[[ "${OUT}" == *"current context of your shell"*"  kubectl -n second delete pvc/claude-pod"*"  kubectl delete namespace second"* ]] || fail "wrong output of the uninstall"
 
 if ((fails > 0)); then
   echo "${fails} check(s) failed"
