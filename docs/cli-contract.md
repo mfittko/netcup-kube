@@ -688,7 +688,7 @@ Keep this order. A new Caddyfile has no password for the dashboard, so change Ca
    kubectl get clusterrolebinding admin-user --output wide
    ```
 
-   Delete it only if its service account is `kubernetes-dashboard/admin-user`:
+   Delete it only if its service account is `admin-user` in the namespace of the dashboard, by default `kubernetes-dashboard/admin-user`:
 
    ```bash
    kubectl delete clusterrolebinding admin-user
