@@ -667,7 +667,7 @@ sudo CONFIRM=true BASE_DOMAIN=example.com netcup-kube dns
 
 The upstream project is archived and gets no security fixes. netcup-kube no longer installs the dashboard, and an update removes nothing from the cluster.
 
-- If `DASH_ENABLE` is true, `bootstrap`, `join` and `dns` print one warning and continue. The other `DASH_*` variables have no effect.
+- If `DASH_ENABLE` is true, `bootstrap`, `join` and `dns` print one warning and continue. `dns --help`, `dns --show` and `dns --add-domains` write no new Caddyfile and print no warning. The other `DASH_*` variables have no effect.
 - `dns --dash-host` refuses. Name the host in `--domains`.
 - `bootstrap` with `CADDY_CERT_MODE=http01` needs `CADDY_HTTP01_HOSTS`. It no longer uses `DASH_HOST` or `kube.<BASE_DOMAIN>` as the default host.
 
@@ -700,7 +700,7 @@ Keep this order. A new Caddyfile has no password for the dashboard, so change Ca
    sudo rm -f /etc/caddy/dashboard.basicauth
    ```
 
-4. Remove the host from Caddy on the server. The command writes the whole Caddyfile again, so set `ACME_EMAIL` and `EDGE_UPSTREAM` as before, and add sites from other sources again by hand.
+4. Remove the host from Caddy on the server. The command writes the whole Caddyfile again, so set `ACME_EMAIL` and `EDGE_UPSTREAM` as before, and add sites from other sources again by hand. In the HTTP-01 mode, if the dashboard host is the only host and the Caddyfile holds no other site, run `sudo systemctl disable --now caddy` instead of the `dns` command.
 
    ```bash
    sudo netcup-kube dns --show
