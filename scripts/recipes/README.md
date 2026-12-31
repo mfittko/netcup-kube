@@ -41,7 +41,7 @@ NAMESPACE=prod-db STORAGE=50Gi netcup-kube install postgres
 - **argo-cd**: GitOps continuous delivery
 - **sealed-secrets**: Encrypted secrets management
 - **redisinsight**: Redis GUI for development
-- **g-way** (alias: `llm-proxy`): Install g-way from its Helm chart (Secret-backed config; see [llm-proxy/README.md](llm-proxy/README.md))
+- **g-way** (alias: `llm-proxy`): Install g-way from its Helm chart (Secret-backed config; `--enable-redis` adds two own Redis servers; see [llm-proxy/README.md](llm-proxy/README.md))
 - **market-signals**: Market Signals with a database and daily backups (access through a separate Tailscale pod, no `--host`; see [market-signals/README.md](market-signals/README.md))
 - **metoro**: Metoro eBPF monitoring (exporter + node-agent) and in-cluster OTLP collector
 - **openclaw**: OpenClaw agent with mandatory kernel-level network monitoring

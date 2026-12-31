@@ -1,0 +1,145 @@
+# One Redis server without a password. install.sh applies this file for the events and for the cache. It replaces the
+# placeholders in double underscores, and it removes the marked lines for the server without the append-only file.
+# The label "app" keeps the objects outside the selectors of the Bitnami chart and of the g-way chart.
+apiVersion: v1
+kind: Service
+metadata:
+  name: __NAME__
+  namespace: "__NAMESPACE__"
+  labels:
+    app: __NAME__
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "9121"
+spec:
+  selector:
+    app: __NAME__
+  ports:
+    - {name: redis, port: 6379, targetPort: 6379}
+    - {name: metrics, port: 9121, targetPort: 9121}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: __NAME__
+  namespace: "__NAMESPACE__"
+spec:
+  serviceName: __NAME__
+  replicas: 1
+  selector:
+    matchLabels:
+      app: __NAME__
+  template:
+    metadata:
+      labels:
+        app: __NAME__
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9121"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: redis
+          image: __IMAGE_REDIS__
+          # The tag moves with each patch, so each start of the pod loads the newest one.
+          imagePullPolicy: Always
+          args:
+            - --appendonly
+            - "__APPENDONLY__"
+            # No snapshots.
+            - --save
+            - ""
+            # The Service exposes a server without a password to the pods of the cluster.
+            - --protected-mode
+            - "no"
+            - --rename-command
+            - FLUSHDB
+            - ""
+            - --rename-command
+            - FLUSHALL
+            - ""
+          ports:
+            - containerPort: 6379
+          securityContext:
+            runAsUser: 999
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          # A server that still loads the append-only file answers with an error. It is alive, but not ready.
+          livenessProbe:
+            exec:
+              command: [redis-cli, ping]
+            initialDelaySeconds: 20
+            periodSeconds: 5
+            timeoutSeconds: 6
+            failureThreshold: 5
+          readinessProbe:
+            exec:
+              command: [redis-cli, -e, ping]
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: "__CPU_REQUEST__"
+              memory: "__MEMORY_REQUEST__"
+            limits:
+              cpu: "__CPU_LIMIT__"
+              memory: "__MEMORY_LIMIT__"
+          volumeMounts: # removed for appendonly no
+            - {name: data, mountPath: /data} # removed for appendonly no
+        - name: metrics
+          image: __IMAGE_REDIS_EXPORTER__
+          ports:
+            - containerPort: 9121
+          securityContext:
+            runAsUser: 59000
+            runAsGroup: 59000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          livenessProbe:
+            httpGet: {path: /health, port: 9121}
+            initialDelaySeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 5
+          readinessProbe:
+            httpGet: {path: /health, port: 9121}
+          resources:
+            requests:
+              cpu: "__EXPORTER_CPU_REQUEST__"
+              memory: "__EXPORTER_MEMORY_REQUEST__"
+            limits:
+              cpu: "__EXPORTER_CPU_LIMIT__"
+              memory: "__EXPORTER_MEMORY_LIMIT__"
+  volumeClaimTemplates: # removed for appendonly no
+    - metadata: {name: data} # removed for appendonly no
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: "__STORAGE__"}}} # removed for appendonly no
+---
+# install.sh removes everything from here when the cluster does not know the kind ServiceMonitor.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: __NAME__-metrics
+  namespace: "__NAMESPACE__"
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app: __NAME__
+  endpoints:
+    - port: metrics
+      interval: 30s
+      relabelings:
+        # The Redis dashboard of the g-way chart selects this job.
+        - {action: replace, targetLabel: job, replacement: __NAME__-metrics}

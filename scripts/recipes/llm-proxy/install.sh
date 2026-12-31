@@ -43,9 +43,10 @@ Options:
   --force-mysql-upgrade      Force upgrading the dedicated MySQL release even if it already exists (default: false).
   --mysql-storage <size>     PVC size for dedicated MySQL (default: ${DEFAULT_STORAGE_MYSQL}).
   --use-platform-redis       Use an existing Redis install in the platform namespace when safe (default: false).
-  --enable-redis             Enable dedicated Redis for event bus + HTTP cache (AUTH disabled; insecure).
-  --allow-insecure-redis-no-auth  Allow installing dedicated Redis with AUTH disabled (default: false).
-  --force-redis-upgrade      Force upgrading the dedicated Redis release even if it already exists (default: false).
+  --enable-redis             Install two dedicated Redis servers for event bus + HTTP cache (AUTH disabled; insecure).
+                             The first run after a Bitnami installation starts with empty servers. See the recipe README.
+  --allow-insecure-redis-no-auth  The same as --enable-redis.
+  --force-redis-upgrade      Accepted without effect, because each run with --enable-redis applies the Redis servers.
   --enable-metrics           Add a ServiceMonitor when the Prometheus Operator is present (default: false).
                              The metrics page is always on, because values.yaml enables it.
   --enable-dispatcher        Enable the llm-proxy dispatcher workload (file backend) (default: false).
@@ -54,7 +55,7 @@ Options:
                              Only the paths /v1 and /health are public. Use a port-forward for /manage. See the recipe README.
   --admin-host <a,b,c>       Enable Ingress for llm-proxy admin UI and serve it at each of these names.
                              To change a name, first pass the new and the old name. See the recipe README.
-  --uninstall                Uninstall llm-proxy (Helm release in the namespace).
+  --uninstall                Uninstall llm-proxy with its dedicated MySQL and Redis servers. Their volumes stay.
   -h, --help                 Show this help.
 
 Environment:
@@ -80,7 +81,9 @@ Environment:
   LLM_PROXY_USE_PLATFORM_POSTGRES  true|false (default: true)
   LLM_PROXY_USE_PLATFORM_REDIS     true|false (default: false)
   LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH true|false (default: false)
-  LLM_PROXY_FORCE_REDIS_UPGRADE true|false (default: false)
+  LLM_PROXY_FORCE_REDIS_UPGRADE  Accepted without effect, like --force-redis-upgrade.
+  LLM_PROXY_REDIS_<value>    CPU_REQUEST, CPU_LIMIT, MEMORY_REQUEST or MEMORY_LIMIT of each dedicated Redis server.
+                             With EXPORTER_ in front of these names: the values of its metrics exporter.
   LLM_PROXY_ENABLE_METRICS   true|false (default: false) - add a ServiceMonitor. false only omits it, the metrics page stays on.
   LLM_PROXY_ENABLE_DISPATCHER true|false (default: false) - enable dispatcher workload.
   LLM_PROXY_ENABLE_REDIS_DASHBOARD true|false (default: false) - enable Redis metrics Grafana dashboard (chart-provided).
@@ -144,9 +147,8 @@ CPU_LIMIT="${LLM_PROXY_CPU_LIMIT:-}"
 MEMORY_REQUEST="${LLM_PROXY_MEMORY_REQUEST:-}"
 MEMORY_LIMIT="${LLM_PROXY_MEMORY_LIMIT:-}"
 
-# Dedicated Redis sizing (Bitnami chart).
+# Dedicated Redis sizing.
 # Redis is used for Streams (event bus) and can also be used for HTTP caching; both are latency-sensitive.
-# The Bitnami chart defaults are very small and can become a bottleneck quickly.
 DEFAULT_REDIS_CPU_REQUEST="${LLM_PROXY_REDIS_CPU_REQUEST:-250m}"
 DEFAULT_REDIS_CPU_LIMIT="${LLM_PROXY_REDIS_CPU_LIMIT:-1000m}"
 DEFAULT_REDIS_MEMORY_REQUEST="${LLM_PROXY_REDIS_MEMORY_REQUEST:-256Mi}"
@@ -385,6 +387,18 @@ if [[ "${UNINSTALL}" != "true" ]]; then
         ;;
     esac
   fi
+  if [[ "${ALLOW_INSECURE_REDIS_NO_AUTH}" == "true" && "${USE_PLATFORM_REDIS}" != "true" ]]; then
+    # Kubernetes accepts at most 52 characters for the name of a StatefulSet with a pod.
+    require_form --release "${RELEASE}" '^[a-z]([a-z0-9-]{0,37}[a-z0-9])?$' "a lowercase DNS label of at most 39 characters that starts with a letter, because --enable-redis adds a suffix"
+    require_form --namespace "${NAMESPACE}" "^${DNS_LABEL_RE}\$" "a lowercase DNS label, for example platform"
+    for name in CPU_REQUEST CPU_LIMIT MEMORY_REQUEST MEMORY_LIMIT \
+      EXPORTER_CPU_REQUEST EXPORTER_CPU_LIMIT EXPORTER_MEMORY_REQUEST EXPORTER_MEMORY_LIMIT; do
+      value="DEFAULT_REDIS_${name}"
+      require_form "LLM_PROXY_REDIS_${name}" "${!value}" '^[0-9]+(\.[0-9]+)?(m|[kMGTPE]|[KMGTPE]i)?$' "a Kubernetes quantity, for example 250m or 256Mi"
+    done
+  fi
+  [[ "${FORCE_REDIS_UPGRADE}" != "true" ]] ||
+    log "--force-redis-upgrade has no effect any more, because each run with --enable-redis applies the Redis servers."
 fi
 kubectl="$(recipe_kubectl_command)"
 
@@ -395,9 +409,13 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   run helm uninstall "${RELEASE}-mysql" --namespace "${NAMESPACE}" || true
   # Backwards compat: older recipe versions installed a single '${RELEASE}-redis'.
   run helm uninstall "${RELEASE}-redis" --namespace "${NAMESPACE}" || true
-  # Current recipe installs two dedicated Redis instances: one for events, one for cache.
+  # Older recipe versions installed the servers for the events and the cache with the Bitnami chart.
   run helm uninstall "${RELEASE}-redis-events" --namespace "${NAMESPACE}" || true
   run helm uninstall "${RELEASE}-redis-cache" --namespace "${NAMESPACE}" || true
+  # Without the Prometheus Operator, the cluster does not know this kind.
+  run recipe_kdelete servicemonitor "${RELEASE}-redis-events-metrics" "${RELEASE}-redis-cache-metrics" -n "${NAMESPACE}" || true
+  # The claim of the events server stays.
+  run recipe_kdelete statefulset,service "${RELEASE}-redis-events" "${RELEASE}-redis-cache" -n "${NAMESPACE}"
   exit 0
 fi
 
@@ -522,19 +540,34 @@ redis_events_addr=""
 redis_cache_url=""
 event_bus_backend="in-memory"
 
-redis_helm_monitoring_args=()
-if k get crd servicemonitors.monitoring.coreos.com > /dev/null 2>&1; then
-  redis_helm_monitoring_args+=(
-    --set "metrics.serviceMonitor.enabled=true"
-    --set-string "metrics.serviceMonitor.additionalLabels.release=kube-prometheus-stack"
-  )
-else
-  # Prometheus Operator not installed; rely on annotations-based scraping.
-  redis_helm_monitoring_args+=(
-    --set-string "metrics.service.annotations.prometheus\\.io/scrape=true"
-    --set-string "metrics.service.annotations.prometheus\\.io/port=9121"
-  )
-fi
+# apply_redis <name> <yes|no>: applies one server. With "yes", it keeps its data in an append-only file on a volume.
+apply_redis() {
+  local manifests
+  manifests="$(
+    sed \
+      -e "/# removed for appendonly $2\$/d" \
+      -e "s| # removed for appendonly no\$||" \
+      -e "s|__NAME__|$1|" \
+      -e "s|__APPENDONLY__|$2|" \
+      -e "s|__NAMESPACE__|${NAMESPACE}|" \
+      -e "s|__STORAGE__|${DEFAULT_STORAGE_REDIS}|" \
+      -e "s|__IMAGE_REDIS__|${IMAGE_REDIS}|" \
+      -e "s|__IMAGE_REDIS_EXPORTER__|${IMAGE_REDIS_EXPORTER}|" \
+      -e "s|__CPU_REQUEST__|${DEFAULT_REDIS_CPU_REQUEST}|" \
+      -e "s|__CPU_LIMIT__|${DEFAULT_REDIS_CPU_LIMIT}|" \
+      -e "s|__MEMORY_REQUEST__|${DEFAULT_REDIS_MEMORY_REQUEST}|" \
+      -e "s|__MEMORY_LIMIT__|${DEFAULT_REDIS_MEMORY_LIMIT}|" \
+      -e "s|__EXPORTER_CPU_REQUEST__|${DEFAULT_REDIS_EXPORTER_CPU_REQUEST}|" \
+      -e "s|__EXPORTER_CPU_LIMIT__|${DEFAULT_REDIS_EXPORTER_CPU_LIMIT}|" \
+      -e "s|__EXPORTER_MEMORY_REQUEST__|${DEFAULT_REDIS_EXPORTER_MEMORY_REQUEST}|" \
+      -e "s|__EXPORTER_MEMORY_LIMIT__|${DEFAULT_REDIS_EXPORTER_MEMORY_LIMIT}|" \
+      "${SCRIPT_DIR}/redis.yaml"
+  )"
+  # Without the Prometheus Operator, the annotations of the Service and the pod are the way to the metrics.
+  k get crd servicemonitors.monitoring.coreos.com > /dev/null 2>&1 ||
+    manifests="${manifests%%$'\n---\n# install.sh removes everything'*}"
+  run k apply -f - <<< "${manifests}"
+}
 
 if [[ "${USE_PLATFORM_REDIS}" == "true" ]]; then
   if k get svc redis-master -n "${PLATFORM_NS}" > /dev/null 2>&1; then
@@ -558,61 +591,22 @@ else
     log "No platform Redis selected; using in-memory event bus and no Redis HTTP cache by default."
     log "To install dedicated Redis with AUTH disabled (insecure), re-run with: --enable-redis"
   else
-    recipe_helm_repo_add "bitnami" "https://charts.bitnami.com/bitnami"
     log "Installing dedicated Redis (no AUTH, insecure) for llm-proxy into namespace: ${NAMESPACE}"
+    apply_redis "${RELEASE}-redis-events" yes
+    apply_redis "${RELEASE}-redis-cache" no
+    # The gateway keeps its old address until both servers answer.
+    for name in "${RELEASE}-redis-events" "${RELEASE}-redis-cache"; do
+      run k -n "${NAMESPACE}" rollout status "statefulset/${name}" --timeout=300s ||
+        die "${name} is not ready, so the gateway was not changed. Check the pod, then rerun the install:
+  ${kubectl} -n ${NAMESPACE} describe pod ${name}-0
+  ${kubectl} -n ${NAMESPACE} logs ${name}-0 -c redis
+Kubernetes does not replace a pod that never became ready. After you fix the cause, delete it:
+  ${kubectl} -n ${NAMESPACE} delete pod ${name}-0"
+    done
 
-    log "Installing/Upgrading dedicated Redis for events (Redis Streams event bus): ${RELEASE}-redis-events"
-    if helm status "${RELEASE}-redis-events" --namespace "${NAMESPACE}" > /dev/null 2>&1 && [[ "${FORCE_REDIS_UPGRADE}" != "true" ]]; then
-      log "Dedicated Redis events release '${RELEASE}-redis-events' already exists; skipping upgrade (use --force-redis-upgrade to force)."
-    else
-      run helm upgrade --install "${RELEASE}-redis-events" bitnami/redis \
-        --namespace "${NAMESPACE}" \
-        --version "${CHART_VERSION_REDIS}" \
-        --set architecture=standalone \
-        --set auth.enabled=false \
-        --set metrics.enabled=true \
-        --set master.persistence.enabled=true \
-        --set master.persistence.size="${DEFAULT_STORAGE_REDIS}" \
-        --set master.resources.requests.cpu="${DEFAULT_REDIS_CPU_REQUEST}" \
-        --set master.resources.requests.memory="${DEFAULT_REDIS_MEMORY_REQUEST}" \
-        --set master.resources.limits.cpu="${DEFAULT_REDIS_CPU_LIMIT}" \
-        --set master.resources.limits.memory="${DEFAULT_REDIS_MEMORY_LIMIT}" \
-        --set metrics.resources.requests.cpu="${DEFAULT_REDIS_EXPORTER_CPU_REQUEST}" \
-        --set metrics.resources.requests.memory="${DEFAULT_REDIS_EXPORTER_MEMORY_REQUEST}" \
-        --set metrics.resources.limits.cpu="${DEFAULT_REDIS_EXPORTER_CPU_LIMIT}" \
-        --set metrics.resources.limits.memory="${DEFAULT_REDIS_EXPORTER_MEMORY_LIMIT}" \
-        "${redis_helm_monitoring_args[@]}" \
-        --wait \
-        --timeout 5m
-    fi
-
-    log "Installing/Upgrading dedicated Redis for HTTP cache: ${RELEASE}-redis-cache"
-    if helm status "${RELEASE}-redis-cache" --namespace "${NAMESPACE}" > /dev/null 2>&1 && [[ "${FORCE_REDIS_UPGRADE}" != "true" ]]; then
-      log "Dedicated Redis cache release '${RELEASE}-redis-cache' already exists; skipping upgrade (use --force-redis-upgrade to force)."
-    else
-      run helm upgrade --install "${RELEASE}-redis-cache" bitnami/redis \
-        --namespace "${NAMESPACE}" \
-        --version "${CHART_VERSION_REDIS}" \
-        --set architecture=standalone \
-        --set auth.enabled=false \
-        --set metrics.enabled=true \
-        --set master.persistence.enabled=false \
-        --set master.resources.requests.cpu="${DEFAULT_REDIS_CPU_REQUEST}" \
-        --set master.resources.requests.memory="${DEFAULT_REDIS_MEMORY_REQUEST}" \
-        --set master.resources.limits.cpu="${DEFAULT_REDIS_CPU_LIMIT}" \
-        --set master.resources.limits.memory="${DEFAULT_REDIS_MEMORY_LIMIT}" \
-        --set metrics.resources.requests.cpu="${DEFAULT_REDIS_EXPORTER_CPU_REQUEST}" \
-        --set metrics.resources.requests.memory="${DEFAULT_REDIS_EXPORTER_MEMORY_REQUEST}" \
-        --set metrics.resources.limits.cpu="${DEFAULT_REDIS_EXPORTER_CPU_LIMIT}" \
-        --set metrics.resources.limits.memory="${DEFAULT_REDIS_EXPORTER_MEMORY_LIMIT}" \
-        "${redis_helm_monitoring_args[@]}" \
-        --wait \
-        --timeout 5m
-    fi
-
-    redis_events_addr="${RELEASE}-redis-events-master.${NAMESPACE}.svc.cluster.local:6379"
+    redis_events_addr="${RELEASE}-redis-events.${NAMESPACE}.svc.cluster.local:6379"
     event_bus_backend="redis-streams"
-    redis_cache_url="redis://${RELEASE}-redis-cache-master.${NAMESPACE}.svc.cluster.local:6379/0"
+    redis_cache_url="redis://${RELEASE}-redis-cache.${NAMESPACE}.svc.cluster.local:6379/0"
     log "Using dedicated Redis events (${RELEASE}-redis-events) for Redis Streams event bus"
     log "Using dedicated Redis cache (${RELEASE}-redis-cache) for Redis HTTP cache"
   fi

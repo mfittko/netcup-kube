@@ -89,6 +89,13 @@ netcup-kube install <recipe> [recipe-options]
     `--create-secret=false` validates required `MANAGEMENT_TOKEN` and `ENCRYPTION_KEY`
     without writes. Read errors refuse credential replacement.
   - Dry-run still reads the application Secret, with no credential generation or Secret writes.
+  - `--enable-redis` applies two Redis servers with the official image: `<release>-redis-events` with a volume and `<release>-redis-cache` without one.
+    The run waits up to 5 minutes for each server and stops before it changes the gateway when one is not ready.
+    It never changes a Redis release that an earlier version installed with the Bitnami chart. The new servers start empty.
+    With this option, a release name of more than 39 characters, a namespace that is no DNS label and a `LLM_PROXY_REDIS_*` value that is no quantity refuse before the first cluster call.
+  - `--force-redis-upgrade` is accepted, prints one line and has no other effect.
+  - `--uninstall` removes both servers and the old Redis releases. The volume of the events stays.
+  - Move, way back, patches and removal: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#move-the-dedicated-redis-from-the-bitnami-chart).
 - `sealed-secrets` — Install Sealed Secrets (encrypt secrets for Git)
 - `redisinsight` — Install RedisInsight (Redis GUI)
 - `kube-prometheus-stack` — Install or update Grafana + Prometheus + Alertmanager
