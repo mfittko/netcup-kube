@@ -226,12 +226,34 @@ If `redis.external.addr` in the output of step 1 of [Update](#update) contains `
 
 ### Move with the data
 
-The guide [Move From MySQL to PostgreSQL](https://github.com/mfittko/gway/blob/v0.6.0/docs/database/mysql-to-postgresql.md) of gway 0.6.0 copies the projects, the tokens and the audit events. Nobody has tested it with this recipe. Write a backup first, as in step 3 of [Update](#update). These points differ for an installation of the recipe:
+The guide [Move From MySQL to PostgreSQL](https://github.com/mfittko/gway/blob/v0.6.0/docs/database/mysql-to-postgresql.md) of gway 0.6.0 copies the projects, the tokens and the audit events. Nobody has tested it with this recipe. Clients cannot use gway during the move. Use this order, because a recipe run fails while the deployment is scaled to 0:
 
-- The `kubectl` commands need `-n platform`. The recipe runs 2 instances of gway.
-- The old MySQL pod keeps its password in a file. In the function `from_mysql` for the container, use the program `/opt/bitnami/mysql/bin/mysql`, the user `root`, the database `llmproxy` and `MYSQL_PWD="$(cat "$MYSQL_ROOT_PASSWORD_FILE")"`.
-- Steps 2 and 3 of the [move](#move-from-mysql-to-postgresql) above replace the Helm step of the guide. The run with `--create-secret` starts gway with PostgreSQL, and gway creates the tables. Then stop gway again, as the guide says. The old MySQL server stays.
-- The PostgreSQL server is the service `postgres`, with the user `app` and the database `app`. Its password is in the key `password` of the Secret `postgres`. With a port-forward to this service, the address for the import is `postgres://app@127.0.0.1:5432/app`.
+1. Make sure that gway 0.6.0 runs with MySQL, and write a backup as in step 3 of [Update](#update). Then do steps 2 and 3 of the [move](#move-from-mysql-to-postgresql) above. Leave out its step 4. gway creates its tables in PostgreSQL and refuses the existing tokens until the import. The old MySQL server stays.
+
+2. Stop gway:
+
+   ```bash
+   kubectl -n platform scale deployment/llm-proxy --replicas=0
+   kubectl -n platform get pods -l app.kubernetes.io/name=llm-proxy,app.kubernetes.io/instance=llm-proxy
+   ```
+
+   Repeat the second command until it shows no pod. For another release name, change only the value of `app.kubernetes.io/instance` in it.
+
+3. Do step 2 (export) and step 4 (import) of the guide. Leave out its steps 1 and 3. These points differ from the guide:
+
+   - The `kubectl` commands need `-n platform`.
+   - The old MySQL pod keeps its password in a file. In the function `from_mysql` for the container, use the program `/opt/bitnami/mysql/bin/mysql`, the user `root`, the database `llmproxy` and `MYSQL_PWD="$(cat "$MYSQL_ROOT_PASSWORD_FILE")"`.
+   - The PostgreSQL server is the service `postgres`, with the user `app` and the database `app`. Its password is in the key `password` of the Secret `postgres`. With a port-forward to this service, the address for the import is `postgres://app@127.0.0.1:5432/app`.
+
+4. Start gway with 2 instances. Do this also before the [way back to MySQL](#way-back-to-mysql).
+
+   ```bash
+   kubectl -n platform scale deployment/llm-proxy --replicas=2
+   ```
+
+   The guide shows `--replicas=1`. The recipe sets 2, and with any other value the next recipe run fails with a conflict in Helm.
+
+5. Do the checks in step 5 of the [move](#move-from-mysql-to-postgresql) above, with an existing token. If they succeed, delete the directory `gway-move` of the guide, because it contains secrets.
 
 ### Way back to MySQL
 
@@ -488,7 +510,7 @@ make build-go
 
 The `sed` command replaces the annotation key `kubectl.kubernetes.io/restartedAt` in that version. After a restart with `kubectl rollout restart` or `--restart`, `kubectl` owns this key, and the Helm step fails without the `sed` command.
 
-That version finds the old releases and keeps them. It changes only the addresses of gway. The new servers keep running without use.
+That version finds the old releases and keeps them. It changes the addresses of gway. It does not know the alert rules, so Helm removes them. The new servers keep running without use.
 
 ### Remove the old releases
 
