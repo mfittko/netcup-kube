@@ -188,6 +188,8 @@ LLM_PROXY_DATABASE_URL="${external}" db_refuses "${unused}" --db-driver sqlite
 STUB_URL="${mysql}" db_refuses "${wrong} postgres"
 STUB_URL="${external}" db_refuses "${wrong} mysql" --db-driver mysql
 LLM_PROXY_DATABASE_URL="${mysql}" db_refuses "${wrong} postgres" --create-secret
+grep -qF 'If the given URL is correct, pass its driver with --db-driver.' "${fixture}/output" ||
+  db_fail "the refusal of a given URL lacks --db-driver: $(cat "${fixture}/output")"
 for url in "${built}" "${external}"; do LLM_PROXY_DATABASE_URL="${url}" db_refuses "${wrong} mysql" --create-secret --db-driver mysql; done
 # With --create-secret, MySQL needs a given URL, also when the Secret has one.
 STUB_URL="${mysql}" db_refuses "${wrong} mysql" --create-secret --db-driver mysql

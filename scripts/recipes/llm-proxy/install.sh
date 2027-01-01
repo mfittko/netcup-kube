@@ -412,7 +412,7 @@ if [[ "${DB_DRIVER}" != "sqlite" ]]; then
     postgres:* | mysql: | mysql:postgres://* | mysql:postgresql://*)
       remedy="To keep the stored URL, pass its driver with --db-driver. To set a URL, pass --create-secret, for an external server with LLM_PROXY_DATABASE_URL."
       [[ "${CREATE_SECRET}" != "true" ]] ||
-        remedy="A run with --create-secret does not use the stored URL. Set LLM_PROXY_DATABASE_URL to a URL for the driver ${DB_DRIVER}."
+        remedy="A run with --create-secret does not use the stored URL. Set LLM_PROXY_DATABASE_URL to a URL for the driver ${DB_DRIVER}. If the given URL is correct, pass its driver with --db-driver."
       refuse_database "The database URL of the gateway is missing or belongs to another driver than ${DB_DRIVER}." "${remedy}"
       ;;
   esac
