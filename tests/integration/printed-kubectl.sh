@@ -67,24 +67,10 @@ done
 install llm-proxy --db-driver foo
 [[ "${rc}" == 1 && "${out}" == *"Invalid --db-driver/LLM_PROXY_DB_DRIVER value: 'foo'"* && ! -s "${CALLS}" ]] ||
   fail "llm-proxy: --db-driver is not refused first (exit ${rc}): ${out}"
-install redisinsight --host redis.example.com --auth-user ""
-[[ "${rc}" == 1 && "${out}" == *"--auth-user is required when auth is enabled"* && ! -s "${CALLS}" ]] ||
-  fail "redisinsight: an empty --auth-user is not refused first (exit ${rc}): ${out}"
-# Only an install with --host and BasicAuth needs the user.
-for option in --host= --no-auth --uninstall; do
-  install redisinsight --host redis.example.com --auth-user "" "${option}"
-  [[ "${rc}" == 1 && "${out}" == *"Could not read the current context"* ]] ||
-    fail "redisinsight: ${option} needs no --auth-user (exit ${rc}): ${out}"
-done
 
 STUB_CONTEXT="my context"
 kubectl="kubectl --kubeconfig ${KUBECONFIG} --context my\\ context"
 uninstall openclaw --namespace claw-2
 [[ "${rc}" == 0 && "${out}" == *"To remove namespace: ${kubectl} delete namespace claw-2"* ]] ||
   fail "openclaw: wrong command that deletes the namespace: ${out}"
-uninstall redisinsight --namespace tools-2
-[[ "${rc}" == 0 && "${out}" == *"cannot be undone"*$'\n'"  ${kubectl} -n tools-2 delete pvc/redisinsight-pvc"* ]] ||
-  fail "redisinsight: wrong command that deletes the kept PVC: ${out}"
-uninstall redisinsight --namespace tools-2 --delete-pvc
-[[ "${rc}" == 0 && "${out}" != *"${kubectl}"* ]] || fail "redisinsight: a command for the deleted PVC: ${out}"
 echo "  ✓ printed kubectl commands name the cluster of the run"

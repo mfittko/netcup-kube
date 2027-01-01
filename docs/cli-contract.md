@@ -90,7 +90,6 @@ netcup-kube install <recipe> [recipe-options]
     without writes. Read errors refuse credential replacement.
   - Dry-run still reads the application Secret, with no credential generation or Secret writes.
 - `sealed-secrets` — Install Sealed Secrets (encrypt secrets for Git)
-- `redisinsight` — Install RedisInsight (Redis GUI)
 - `kube-prometheus-stack` — Install or update Grafana + Prometheus + Alertmanager
   - The recipe stops before any change when the installed chart is newer than the pinned one, when a Helm operation is pending, and when it cannot read the release.
   - `--password <pass>` sets the Grafana password of a new installation. Without it, the chart generates one, and a rerun keeps the existing one. The option is refused when the Grafana Secret exists.
