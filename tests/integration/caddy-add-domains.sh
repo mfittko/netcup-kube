@@ -110,7 +110,7 @@ want="${content/app.example.com \{/app.example.com, new.example.com, more.exampl
 
 # Only the host list changes. The separators, the duplicates and the spaces of the option are normalized.
 write_caddyfile "${content}"
-ACME_EMAIL=ignored@example.com EDGE_UPSTREAM=http://ignored.example.com DASH_HOST=ignored.example.com DASH_ENABLE=true \
+ACME_EMAIL=ignored@example.com EDGE_UPSTREAM=http://ignored.example.com \
   add --add-domains 'new.example.com | kube.example.com, more.example.com,new.example.com'
 has_content "${want}"
 has_content "${want}" "${STUB_LOG}.validated"

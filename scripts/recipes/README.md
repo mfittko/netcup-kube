@@ -40,7 +40,6 @@ NAMESPACE=prod-db STORAGE=50Gi netcup-kube install postgres
 - **postgres**: PostgreSQL with Prometheus metrics
 - **argo-cd**: GitOps continuous delivery
 - **sealed-secrets**: Encrypted secrets management
-- **dashboard**: Kubernetes Dashboard
 - **redisinsight**: Redis GUI for development
 - **g-way** (alias: `llm-proxy`): Install g-way from its Helm chart (Secret-backed config; see [llm-proxy/README.md](llm-proxy/README.md))
 - **market-signals**: Market Signals with a database and daily backups (access through a separate Tailscale pod, no `--host`; see [market-signals/README.md](market-signals/README.md))

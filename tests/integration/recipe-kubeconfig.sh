@@ -12,7 +12,7 @@ STUB
 cp "${fixture}/kubectl" "${fixture}/helm"
 chmod +x "${fixture}/kubectl" "${fixture}/helm"
 
-env -u KUBECONFIG STUB_LOG="${fixture}/calls" PATH="${fixture}:${PATH}" \
+env -u KUBECONFIG DRY_RUN=false STUB_LOG="${fixture}/calls" PATH="${fixture}:${PATH}" \
   HELM_KUBEAPISERVER=https://a.example:6443 HELM_KUBECONTEXT=a HELM_NAMESPACE=a \
   bash scripts/recipes/sealed-secrets/install.sh > /dev/null
 calls="$(sort -u "${fixture}/calls")"

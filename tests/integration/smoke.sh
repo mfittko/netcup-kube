@@ -23,7 +23,6 @@ export DRY_RUN=true
 export DRY_RUN_WRITE_FILES=true
 export ENABLE_UFW=false
 export EDGE_PROXY=none
-export DASH_ENABLE=false
 
 echo "==== Testing helper scripts ===="
 # Local helper sanity: ensure ssh command works
@@ -35,14 +34,16 @@ echo "  ✓ netcup-kube ssh --help"
 echo "  ✓ netcup-kube install --help"
 bash tests/integration/llm-proxy-secret.sh
 bash tests/integration/recipe-kubeconfig.sh
+bash tests/integration/recipe-dry-run.sh
 bash tests/integration/printed-kubectl.sh
 bash tests/integration/caddy-add-domains.sh
+bash tests/integration/dashboard-removed.sh
 
 # metoro --client-service is interpolated into OTTL/YAML; unsafe values must be refused
 # before any kubectl/helm call (the guard runs right after argument parsing).
 for bad in 'a"b' $'a\nb' 'a b' '--uninstall' '-h' '--namespace'; do
   # Match the guard's own message: a later kubectl/helm failure must not count as a pass.
-  out="$(METORO_BEARER_TOKEN=dummy bash scripts/recipes/metoro/install.sh --client-service "$bad" 2>&1 || true)"
+  out="$(DRY_RUN=false METORO_BEARER_TOKEN=dummy bash scripts/recipes/metoro/install.sh --client-service "$bad" 2>&1 || true)"
   if [[ "$out" != *"Invalid --client-service"* ]]; then
     echo "Error: metoro recipe accepted unsafe --client-service value" >&2
     exit 1
@@ -50,15 +51,15 @@ for bad in 'a"b' $'a\nb' 'a b' '--uninstall' '-h' '--namespace'; do
 done
 # Safe values pass the guard; without a token the run stops at the token check, before any call.
 for good in 'my-svc' 'svc.v1:8080'; do
-  out="$(bash scripts/recipes/metoro/install.sh --client-service "$good" 2>&1 || true)"
-  if [[ "$out" == *"Invalid --client-service"* ]]; then
+  out="$(DRY_RUN=false METORO_BEARER_TOKEN="" bash scripts/recipes/metoro/install.sh --client-service "$good" 2>&1 || true)"
+  if [[ "$out" != *"Metoro token is required"* ]]; then
     echo "Error: metoro recipe refused safe --client-service value $good" >&2
     exit 1
   fi
 done
 # An empty value (flag last, or --client-service=) is refused before the token check and any call.
 for empty in '--client-service' '--client-service='; do
-  out="$(bash scripts/recipes/metoro/install.sh "$empty" 2>&1 || true)"
+  out="$(DRY_RUN=false bash scripts/recipes/metoro/install.sh "$empty" 2>&1 || true)"
   if [[ "$out" != *"--client-service requires a value"* ]]; then
     echo "Error: metoro recipe accepted empty value for $empty" >&2
     exit 1
@@ -83,7 +84,7 @@ exit 0
 STUB
 chmod +x "${stub_dir}/helm" "${stub_dir}/kubectl"
 sentinel="smoke-token-sentinel-$$"
-STUB_LOG="${stub_dir}" PATH="${stub_dir}:${PATH}" METORO_BEARER_TOKEN="${sentinel}" \
+DRY_RUN=false STUB_LOG="${stub_dir}" PATH="${stub_dir}:${PATH}" METORO_BEARER_TOKEN="${sentinel}" \
   bash scripts/recipes/metoro/install.sh > /dev/null 2>&1
 if grep -q "${sentinel}" "${stub_dir}/helm.argv"; then
   echo "Error: metoro token appears in helm argv" >&2
@@ -97,7 +98,7 @@ if ! grep -q "processors: \[batch\]$" <(grep -A2 "traces:" "${stub_dir}/kubectl.
   echo "Error: metoro default trace pipeline is not [batch]" >&2
   exit 1
 fi
-STUB_LOG="${stub_dir}" PATH="${stub_dir}:${PATH}" METORO_BEARER_TOKEN="${sentinel}" \
+DRY_RUN=false STUB_LOG="${stub_dir}" PATH="${stub_dir}:${PATH}" METORO_BEARER_TOKEN="${sentinel}" \
   bash scripts/recipes/metoro/install.sh --client-service /k8s/openclaw/openclaw > /dev/null 2>&1
 rm -rf "${stub_dir:?}"
 echo "  ✓ metoro render (token on stdin, default traces [batch])"

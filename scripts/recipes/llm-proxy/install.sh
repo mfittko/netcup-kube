@@ -7,7 +7,7 @@ SCRIPTS_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPTS_DIR}/lib/common.sh"
 # shellcheck disable=SC1091
-source "${SCRIPTS_DIR}/recipes/lib.sh"
+RECIPE_HAS_DRY_RUN=true source "${SCRIPTS_DIR}/recipes/lib.sh"
 
 usage() {
   cat << 'EOF'
@@ -30,6 +30,7 @@ Options:
   --chart-version <X.Y.Z>    One g-way version for the OCI chart and the image tag
                              (default: CHART_VERSION_LLM_PROXY in scripts/recipes/recipes.conf).
                              With a local chart or a Git clone, it changes only the image tag.
+                             A version up to 0.2.0 also needs --image-repo ghcr.io/mfittko/g-way.
   --use-oci                  Use OCI Helm chart from ghcr.io (default: true).
   --chart-dir <path>         Local path to the llm-proxy chart directory (disables OCI).
   --git-url <url>            Git URL to clone llm-proxy from (default: https://github.com/mfittko/g-way.git).
@@ -45,7 +46,8 @@ Options:
   --enable-redis             Enable dedicated Redis for event bus + HTTP cache (AUTH disabled; insecure).
   --allow-insecure-redis-no-auth  Allow installing dedicated Redis with AUTH disabled (default: false).
   --force-redis-upgrade      Force upgrading the dedicated Redis release even if it already exists (default: false).
-  --enable-metrics           Enable Prometheus metrics endpoint and ServiceMonitor (default: false).
+  --enable-metrics           Add a ServiceMonitor when the Prometheus Operator is present (default: false).
+                             The metrics page is always on, because values.yaml enables it.
   --enable-dispatcher        Enable the llm-proxy dispatcher workload (file backend) (default: false).
   --enable-redis-dashboard   Enable the chart's Redis metrics Grafana dashboard ConfigMap (default: false).
   --host <a,b,c>             Enable Ingress for llm-proxy and serve it at each of these names (lowercase, without a port).
@@ -79,7 +81,7 @@ Environment:
   LLM_PROXY_USE_PLATFORM_REDIS     true|false (default: false)
   LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH true|false (default: false)
   LLM_PROXY_FORCE_REDIS_UPGRADE true|false (default: false)
-  LLM_PROXY_ENABLE_METRICS   true|false (default: false) - enable Prometheus metrics.
+  LLM_PROXY_ENABLE_METRICS   true|false (default: false) - add a ServiceMonitor. false only omits it, the metrics page stays on.
   LLM_PROXY_ENABLE_DISPATCHER true|false (default: false) - enable dispatcher workload.
   LLM_PROXY_ENABLE_REDIS_DASHBOARD true|false (default: false) - enable Redis metrics Grafana dashboard (chart-provided).
   LLM_PROXY_CPU_REQUEST      Optional CPU request override for llm-proxy workload (e.g. 50m).
@@ -98,7 +100,7 @@ Notes:
     when it does not require a password.
   - Redis (dedicated): installing dedicated Redis with AUTH disabled is insecure and must be explicitly enabled with
     --enable-redis (preferred) or --allow-insecure-redis-no-auth / LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH=true.
-  - Prometheus: When enabled, configures ServiceMonitor (if Prometheus Operator is available) and service annotations.
+  - Prometheus: The metrics page and the service annotations are always on. --enable-metrics adds only the ServiceMonitor.
   - --host and --admin-host do not change Caddy. The recipe prints one command to run next for all names:
     netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <a,b,c>
     The dns command changes only the host list of Caddy. Read the printed notes first.
@@ -371,7 +373,7 @@ if [[ "${UNINSTALL}" != "true" ]]; then
   [[ -z "${HOSTNAME_ADMIN}" ]] || require_form --admin-host "${HOSTNAME_ADMIN}" "^${DNS_NAME_RE}(,${DNS_NAME_RE})*\$" "${host_list_form}"
   CHART_VERSION="${CHART_VERSION:-${CHART_VERSION_LLM_PROXY}}"
   # Helm would also accept a range, and a range is no image tag.
-  require_form --chart-version "${CHART_VERSION}" '^[0-9]+\.[0-9]+\.[0-9]+$' "one version of the form X.Y.Z, for example 0.2.0"
+  require_form --chart-version "${CHART_VERSION}" '^[0-9]+\.[0-9]+\.[0-9]+$' "one version of the form X.Y.Z, for example 0.3.0"
   # Without a tag, the chart uses its appVersion, for example v0.2.0. No image has a tag with a "v".
   IMAGE_TAG="${IMAGE_TAG:-${CHART_VERSION}}"
   if [[ -n "${DB_DRIVER}" ]]; then

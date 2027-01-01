@@ -48,7 +48,7 @@ netcup-kube <command> [options]
 ```
 
 **Commands:**
-- `bootstrap` — Install and configure k3s server + Traefik + optional Caddy & Dashboard
+- `bootstrap` — Install and configure k3s server + Traefik + optional Caddy
 - `join` — Join a k3s worker node to an existing cluster
 - `dns` — Configure edge TLS via Caddy
 - `pair` — Print copy/paste join command for worker nodes
@@ -98,7 +98,6 @@ netcup-kube install <recipe> [recipe-options]
   - Incomplete settings and values with an unaccepted form are refused before any cluster call. `ALERT_SMTP_PASSWORD_SECRET` names an existing Secret in the namespace of the recipe. The recipe stops before any change when the Secret or its key `password` is missing. The password is never in the Helm values, the output or the command arguments.
   - After a run with these settings, the output has one command that adds a test alert. The recipe itself sends no email.
   - Alert email, update and way back: [scripts/recipes/kube-prometheus-stack/README.md](../scripts/recipes/kube-prometheus-stack/README.md).
-- `dashboard` — Install Kubernetes Dashboard (official web UI)
 - `market-signals` — Install or update a copy of Market Signals (access through a separate Tailscale pod, options below)
 - `metoro` — Install Metoro eBPF monitoring + in-cluster OTLP collector (`METORO_BEARER_TOKEN`; `--client-service` for trace attribution)
 - `openclaw` — Install OpenClaw with mandatory kernel-level network monitoring
@@ -230,12 +229,14 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 - `install` never copies a kubeconfig and never starts a tunnel. Run `scp <user>@<host>:/etc/rancher/k3s/k3s.yaml <file>` and `netcup-kube ssh tunnel start --env-file <file>` yourself.
 - The recipe gets `KUBECONFIG=<private file>:<source kubeconfig>`. The private file (mode 0600) fixes the context, the namespace, the server and the CA for the whole run. It holds no user entry, and a `proxy-url` with userinfo refuses. It is removed after success, failure and `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGQUIT`; these signals are forwarded to the recipe. After a forwarded signal, `install` prints a message, waits without a time limit until every remaining process of the recipe has ended, and then removes the file.
 - The variables of "Ambient isolation" below are removed from the recipe environment, also when the env file sets them. This includes `EDGE_*` and `CADDY_*`, with and without `--env-file`. `KUBERC` is controlled as described under "Kubectl calls".
+- `--dry-run` or `DRY_RUN=true` shows a preview for `cloudroom`, `cluster-backup`, `g-way`, `gha-runners`, `market-signals`, `stalwart` and `watch`. The preview can read the cluster and write local files, for example the list of Helm repositories. It writes nothing to the cluster.
+- Every other recipe has no preview. With `--dry-run` or `DRY_RUN=true`, it refuses an install and an uninstall with a nonzero exit code before the first call of `kubectl` or `helm`. This also applies to `remote install` and to a recipe script that is started directly. `--help` still works when it is the first option of the recipe. `remote install` and `remote run -- install` run the checkout of the server, and an older checkout does not refuse.
 - The exit code of the recipe is kept. A recipe that a signal ends gives 128 plus the signal number.
 - A recipe script that is started directly uses `KUBECONFIG`, else `/etc/rancher/k3s/k3s.yaml`, for `kubectl` and `helm`. It ignores `HELM_KUBE*` and `HELM_NAMESPACE`.
 - A recipe that prints `kubectl` commands reads the current context of the kubeconfig before its first cluster call. When it cannot read the context, it refuses an install or an uninstall without a change.
 - `install` and the recipe scripts never change Caddy, on a client and on the server. `--host`, `--admin-host` of `g-way` and a host from the recipe environment, for example `OPENCLAW_HOST`, only configure the workload. They are accepted with and without `--env-file`.
 - `--host` and `--admin-host` of `g-way` accept a comma-separated list of lowercase DNS names without a port. Each name gets one Ingress rule. Any other nonempty value refuses before the first cluster change. To change a name, pass the new and the old name until the clients have moved: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#change-a-name).
-- `g-way` installs the version `CHART_VERSION_LLM_PROXY` of `recipes.conf` for the chart and the image tag. `--chart-version` or `LLM_PROXY_CHART_VERSION` changes both, and `--image-tag` changes only the image. With a local chart or a Git clone, `--chart-version` changes only the image tag. An empty version gives the pin. A version that is not of the form `X.Y.Z` refuses before the first cluster change. Update: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#update).
+- `g-way` installs the version `CHART_VERSION_LLM_PROXY` of `recipes.conf` for the chart and the image tag. `--chart-version` or `LLM_PROXY_CHART_VERSION` changes both, and `--image-tag` changes only the image. A version up to 0.2.0 also needs `--image-repo ghcr.io/mfittko/g-way`. With a local chart or a Git clone, `--chart-version` changes only the image tag. An empty version gives the pin. A version that is not of the form `X.Y.Z` refuses before the first cluster change. Update: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#update).
 - For each host, the recipe prints one command for the operator to run. `g-way` prints one command with all names of the run as `<host>`. `<bin>` is the running `netcup-kube`. For a script that is started directly, it is `NETCUP_KUBE_BIN`, else `bin/netcup-kube` of the checkout:
 
   | Case | Printed command |
@@ -527,7 +528,6 @@ The selection flags follow the rules of [`netcup-kube target`](#4-netcup-kube-ta
    - If `dns01_wildcard`: Base domain (required)
    - If `http01`: HTTP-01 hostnames (required)
    - ACME email (optional, recommended)
-   - Install Kubernetes Dashboard? (default: `false`)
 
 **Non-Interactive Behavior:**
 - All prompts return their default value
@@ -550,10 +550,9 @@ The selection flags follow the rules of [`netcup-kube target`](#4-netcup-kube-ta
 13. Run k3s installer
 14. Post-install checks (wait for k3s to be ready)
 15. Wait for Traefik to be ready
-16. If `DASH_ENABLE=true`: Install Kubernetes Dashboard
-17. If `EDGE_PROXY=caddy`: Setup Caddy
-18. If `ENABLE_UFW=true`: Apply UFW rules
-19. Print summary (node IP, kubeconfig location, Traefik ports, Caddy config, Dashboard URL, join token location)
+16. If `EDGE_PROXY=caddy`: Setup Caddy
+17. If `ENABLE_UFW=true`: Apply UFW rules
+18. Print summary (node IP, kubeconfig location, Traefik ports, Caddy config, join token location)
 
 **Environment Variables:** See [Environment Variables](#environment-variables) section.
 
@@ -575,8 +574,8 @@ The selection flags follow the rules of [`netcup-kube target`](#4-netcup-kube-ta
 **Behavior:**
 - Equivalent to `MODE=join netcup-kube bootstrap`
 - Refuses with a nonzero exit, before any change, when `k3s.service` (a K3s server) is enabled or active on the host; when the host is the intended worker and its K3s server is no longer needed, run `systemctl disable --now k3s`, then re-run `join`
-- Automatically sets `EDGE_PROXY=none` and `DASH_ENABLE=false` (unless explicitly overridden)
-- Skips dashboard and Caddy prompts
+- Automatically sets `EDGE_PROXY=none` (unless explicitly overridden)
+- Skips Caddy prompts
 - Does not configure NAT gateway or write Traefik manifest
 
 **Interactive Prompts (when TTY detected):**
@@ -597,9 +596,8 @@ netcup-kube dns [options]
 **Options:**
 - `--type <wildcard|edge-http>` — Certificate mode (default: `wildcard`)
 - `--domains "host1,host2,host3"` — Comma-separated hostnames (required for `edge-http`; also accepts pipe `|` as separator)
-- `--add-domains "host1,host2,host3"` — Add names to the host list of the first site (only for `edge-http`; also accepts pipe `|` as separator, with spaces around it). Refuses `--domains`, `--base-domain` and `--dash-host`
+- `--add-domains "host1,host2,host3"` — Add names to the host list of the first site (only for `edge-http`; also accepts pipe `|` as separator, with spaces around it). Refuses `--domains` and `--base-domain`
 - `--base-domain <domain>` — Base domain (required for `wildcard`; optional for `edge-http`)
-- `--dash-host <host>` — Dashboard host (optional)
 - `--show` — Print currently configured domains and exit
 - `--format <human|csv>` — Output format for `--show` (default: `human`)
 - `-h`, `--help` — Show help
@@ -623,7 +621,7 @@ netcup-kube dns [options]
   - Checks the new file with `caddy validate` and the variables of `/etc/caddy/netcup.env`. If the check fails, the live file is unchanged
   - Keeps the previous file as `/etc/caddy/Caddyfile.bak` and reloads Caddy. If the reload fails, the previous file is put back. If the live file changed during the failed reload, both files stay and the error names the backup. A reload needs a running Caddy
   - Changes no file when all names are in the list, and reloads Caddy
-  - Ignores `EDGE_UPSTREAM`, `ACME_EMAIL`, `DASH_*`, `CADDY_*` and the other environment settings of the edge proxy
+  - Ignores `EDGE_UPSTREAM`, `ACME_EMAIL`, `CADDY_*` and the other environment settings of the edge proxy
   - With `DRY_RUN=true`, writes nothing in `/etc/caddy`, also with `DRY_RUN_WRITE_FILES=true`, and does not reload Caddy
   - Fails if Caddyfile is in wildcard mode
 - **`--show` behavior:**
@@ -635,9 +633,7 @@ netcup-kube dns [options]
 
 **Interactive Prompts (when TTY detected):**
 1. Base domain (required for wildcard; optional for edge-http)
-2. Dashboard host (if `DASH_ENABLE=true` and not specified)
-3. Install Kubernetes Dashboard? (default: `false`)
-4. Confirmation: "This will overwrite /etc/caddy/Caddyfile and restart Caddy" (requires typing `yes`)
+2. Confirmation: "This will overwrite /etc/caddy/Caddyfile and restart Caddy" (requires typing `yes`)
 
 `--add-domains` shows only the confirmation "This will change the host list in /etc/caddy/Caddyfile and reload Caddy".
 
@@ -667,7 +663,56 @@ sudo CONFIRM=true BASE_DOMAIN=example.com netcup-kube dns
 **Migration: `--add-domains` changes only the host list**
 - Earlier versions wrote the whole Caddyfile again. The dashboard sign-in, the ACME address, `EDGE_UPSTREAM` and sites added by hand were lost when they were not passed again.
 - `remote run` runs the checkout of the server. Update an older checkout with `netcup-kube remote --config <file> git --branch <name> --pull` and `netcup-kube remote --config <file> build` before you use `--add-domains`.
-- `--base-domain`, `--dash-host`, empty entries, invalid names and unusual site labels now refuse. To set the dashboard host, use `--domains` or edit the file by hand.
+- `--base-domain`, empty entries, invalid names and unusual site labels now refuse.
+
+### Remove an installed Kubernetes Dashboard
+
+The upstream project is archived and gets no security fixes. netcup-kube no longer installs the dashboard, and an update removes nothing from the cluster.
+
+- If `DASH_ENABLE` is true, `bootstrap`, `join` and `dns` print one warning and continue. `dns --help`, `dns --show` and `dns --add-domains` write no new Caddyfile and print no warning. The other `DASH_*` variables have no effect.
+- `dns --dash-host` refuses. Name the host in `--domains`.
+- `bootstrap` with `CADDY_CERT_MODE=http01` needs `CADDY_HTTP01_HOSTS`. It no longer uses `DASH_HOST` or `kube.<BASE_DOMAIN>` as the default host.
+
+Keep this order. A new Caddyfile has no password for the dashboard, so change Caddy last.
+
+1. Remove the Helm release, the Traefik objects and the namespace. Run these commands where `helm` and `kubectl` reach the cluster. If you installed the recipe with `--namespace`, use that name. Keep the namespace if it holds other workloads.
+
+   ```bash
+   helm uninstall kubernetes-dashboard --namespace kubernetes-dashboard
+   kubectl delete serverstransport.traefik.io dashboard-insecure --namespace kubernetes-dashboard --ignore-not-found
+   kubectl delete ingress kubernetes-dashboard --namespace kubernetes-dashboard --ignore-not-found
+   kubectl delete namespace kubernetes-dashboard
+   ```
+
+2. Show the cluster role binding `admin-user`. The recipe told the operator to create it.
+
+   ```bash
+   kubectl get clusterrolebinding admin-user --output wide
+   ```
+
+   Delete it only if its service account is `admin-user` in the namespace of the dashboard, by default `kubernetes-dashboard/admin-user`:
+
+   ```bash
+   kubectl delete clusterrolebinding admin-user
+   ```
+
+3. Delete the password file on the server. If you set `DASH_AUTH_FILE`, use that path.
+
+   ```bash
+   sudo rm -f /etc/caddy/dashboard.basicauth
+   ```
+
+4. Remove the host from Caddy on the server. The command writes the whole Caddyfile again, so set `ACME_EMAIL` and `EDGE_UPSTREAM` as before, and add sites from other sources again by hand. In the HTTP-01 mode, if the dashboard host is the only host and the Caddyfile holds no other site, run `sudo systemctl disable --now caddy` instead of the `dns` command.
+
+   ```bash
+   sudo netcup-kube dns --show
+
+   # HTTP-01: name every host except the dashboard host
+   sudo ACME_EMAIL=ops@example.com netcup-kube dns --type edge-http --domains "app.example.com,demo.example.com"
+
+   # DNS-01 wildcard: the new file has no block for the dashboard host
+   sudo ACME_EMAIL=ops@example.com BASE_DOMAIN=example.com netcup-kube dns
+   ```
 
 ---
 
@@ -701,7 +746,7 @@ SERVER_URL=https://192.168.1.10:6443
 
 On the WORKER node, run:
 
-  sudo env SERVER_URL="https://192.168.1.10:6443" TOKEN="K10xxx...xxxxx" ENABLE_UFW=false EDGE_PROXY=none DASH_ENABLE=false \
+  sudo env SERVER_URL="https://192.168.1.10:6443" TOKEN="K10xxx...xxxxx" ENABLE_UFW=false EDGE_PROXY=none \
     netcup-kube join
 ```
 
@@ -790,20 +835,6 @@ netcup-kube --help
 | `NETCUP_DNS_API_PASSWORD` | (empty) | Netcup DNS API password | No |
 | `NETCUP_ENVFILE` | `/etc/caddy/netcup.env` | Path to write Netcup env file (mode 0600) | No |
 
-### Kubernetes Dashboard
-
-| Variable | Default | Description | Prompted? |
-|----------|---------|-------------|-----------|
-| `DASH_ENABLE` | (prompted) | Install Kubernetes Dashboard | Yes (TTY, if Caddy) |
-| `DASH_SUBDOMAIN` | `kube` | Dashboard subdomain | No |
-| `DASH_HOST` | `${DASH_SUBDOMAIN}.${BASE_DOMAIN}` | Dashboard full hostname | No |
-| `DASH_BASICAUTH` | (auto) | Enable Caddy basic auth for Dashboard | No |
-| `DASH_AUTH_USER` | `admin` | Basic auth username | No |
-| `DASH_AUTH_PASS` | (empty) | Basic auth password (prompted if needed) | Yes (if basic auth) |
-| `DASH_AUTH_HASH` | (empty) | Pre-hashed basic auth password | No |
-| `DASH_AUTH_FILE` | `/etc/caddy/dashboard.basicauth` | Basic auth file path | No |
-| `DASH_AUTH_REGEN` | `false` | Force regenerate basic auth hash | No |
-
 ### Traefik
 
 | Variable | Default | Description | Prompted? |
@@ -861,16 +892,7 @@ is_tty() {
 
 ### Conditional Logic Based on TTY
 
-**Example 1: Dashboard Install Prompt**
-```bash
-if [[ -z "${DASH_ENABLE}" ]]; then
-  DASH_ENABLE="$(is_tty && prompt "Install Kubernetes Dashboard?" "false" || echo "false")"
-fi
-```
-- **TTY:** Prompts user (default `false`)
-- **Non-TTY:** Sets to `false` without prompting
-
-**Example 2: Edge Proxy Selection**
+**Example: Edge Proxy Selection**
 ```bash
 if [[ -z "${EDGE_PROXY}" ]]; then
   if [[ "${MODE}" == "join" ]]; then
@@ -1020,7 +1042,7 @@ These elements define the public CLI contract and **must not change** without a 
 9. **Behavior Contracts**
    - TTY detection mechanism (stdin/stdout or `/dev/tty`)
    - Non-TTY mode returns defaults without prompting
-   - `DRY_RUN=true` logs commands without executing
+   - `DRY_RUN=true` logs commands without executing. A recipe without a preview refuses it
    - `netcup-kube remote run` forces TTY by default (unless `--no-tty`)
    - `netcup-kube install` fixes one cluster target per run and refuses when it cannot resolve it
 
@@ -1092,7 +1114,7 @@ To validate compatibility between bash and Go implementations:
 
 1. **Smoke Tests**
    - Run `make test` (existing integration tests)
-   - All commands must execute without error in `DRY_RUN=true` mode
+   - All commands must execute without error in `DRY_RUN=true` mode, except `install` of a recipe without a preview, which must refuse
 
 2. **Environment Variable Tests**
    - Test all environment variables individually

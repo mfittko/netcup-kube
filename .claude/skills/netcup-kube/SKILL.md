@@ -56,8 +56,9 @@ To find which workload talks to which target, query the metrics `watch_*` in Pro
 - Reading commands need no approval. Every change of the cluster, a server, Caddy or DNS needs an approval of the operator before you run it. Name the target and the effect when you ask.
 - `CONFIRM=true` only answers the prompt of a command. It is no approval. Set it only after the operator approved that command.
 - Many changing commands, for example `bootstrap` and `install`, start without a prompt.
-- `--dry-run` is a preview for `app stop` and `app start`. For `install`, it is a preview only for the recipes `cloudroom`, `cluster-backup`, `g-way`, `gha-runners`, `market-signals`, `stalwart` and `watch`. Other recipes can change the cluster with it.
-- `bootstrap`, `join` and `dns` can still change something with `--dry-run`, for example dashboard objects, the dashboard password file, or files when `DRY_RUN_WRITE_FILES=true`. That call needs an approval as well.
+- `--dry-run` is a preview for `app stop` and `app start`. For `install`, it is a preview only for the recipes `cloudroom`, `cluster-backup`, `g-way`, `gha-runners`, `market-signals`, `stalwart` and `watch`. Other recipes refuse it and change nothing. For their options, pass `--help` as the first option of the recipe.
+- `remote install` and `remote run -- install` run the recipes of the checkout on the server. In a checkout from before this refusal, the other recipes change the cluster with `--dry-run`. Update the checkout first.
+- `bootstrap`, `join` and `dns` still write files with `--dry-run` when `DRY_RUN_WRITE_FILES=true`. That call needs an approval as well.
 - `remote run` passes `--dry-run` to the server only after `--`. The other `remote` commands ignore it, except `remote install`.
 - Do not repeat a join token or a password in an answer, a file or a commit.
 - The recipe `cluster-backup` needs a key pair. The operator creates it and keeps the private key. Ask only for the file with the certificate, and never read or request the private key.

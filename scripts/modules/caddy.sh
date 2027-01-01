@@ -123,72 +123,14 @@ EOF
   run systemctl enable --now caddy
 }
 
-caddy_load_or_create_dashboard_basicauth() {
-  [[ "${DASH_ENABLE:-false}" == "true" ]] || return 0
-  if [[ -z "${DASH_BASICAUTH:-}" ]]; then
-    DASH_BASICAUTH="$(is_tty && prompt "Protect dashboard with Caddy Basic Auth?" "true" || echo "false")"
-  fi
-  DASH_BASICAUTH="$(bool_norm "${DASH_BASICAUTH}")"
-  [[ "${DASH_BASICAUTH}" == "true" ]] || return 0
-
-  # If an auth file already exists, default to reusing it. On a TTY, offer to regenerate.
-  # This prevents confusion where users "set a password" but an old hash is still in effect.
-  if [[ -z "${DASH_AUTH_HASH:-}" && -z "${DASH_AUTH_PASS:-}" && -f "${DASH_AUTH_FILE}" ]]; then
-    if [[ "$(bool_norm "${DASH_AUTH_REGEN:-false}")" == "true" ]]; then
-      rm -f "${DASH_AUTH_FILE}" || true
-    elif is_tty; then
-      local reuse
-      reuse="$(prompt "Reuse existing dashboard basic auth from ${DASH_AUTH_FILE}? (set DASH_AUTH_REGEN=true to force regen)" "true")"
-      reuse="$(bool_norm "${reuse}")"
-      if [[ "${reuse}" != "true" ]]; then
-        rm -f "${DASH_AUTH_FILE}" || true
-      fi
-    fi
-  fi
-
-  if [[ -z "${DASH_AUTH_HASH:-}" && -f "${DASH_AUTH_FILE}" ]]; then
-    local line
-    line="$(head -n1 "${DASH_AUTH_FILE}" 2> /dev/null || true)"
-    if [[ "$line" == *":"* ]]; then
-      DASH_AUTH_USER="${line%%:*}"
-      DASH_AUTH_HASH="${line#*:}"
-    else
-      DASH_AUTH_USER="${line}"
-      DASH_AUTH_HASH="$(sed -n '2p' "${DASH_AUTH_FILE}" 2> /dev/null || true)"
-    fi
-  fi
-
-  if [[ -z "${DASH_AUTH_HASH:-}" ]]; then
-    if [[ -z "${DASH_AUTH_PASS:-}" ]]; then
-      local p1 p2
-      p1="$(prompt_secret "Caddy Basic Auth password for ${DASH_AUTH_USER} (protects https://${DASH_HOST}/)")"
-      [[ -n "${p1}" ]] || die "Dashboard basic auth enabled but no password provided"
-      if is_tty; then
-        p2="$(prompt_secret "Confirm Caddy Basic Auth password for ${DASH_AUTH_USER}")"
-        [[ "${p1}" == "${p2}" ]] || die "Passwords did not match"
-      fi
-      DASH_AUTH_PASS="${p1}"
-    fi
-    [[ -n "${DASH_AUTH_PASS}" ]] || die "Dashboard basic auth enabled but no password provided"
-    DASH_AUTH_HASH="/usr/local/bin/caddy hash-password --plaintext "
-    DASH_AUTH_HASH="$(${DASH_AUTH_HASH} "${DASH_AUTH_PASS}")"
-    write_file "${DASH_AUTH_FILE}" "0600" "${DASH_AUTH_USER}:${DASH_AUTH_HASH}
-"
-  fi
-}
-
 caddy_write_caddyfile() {
   [[ "${EDGE_PROXY:-}" == "caddy" ]] || return 0
   [[ -n "${EDGE_UPSTREAM:-}" ]] || EDGE_UPSTREAM="http://127.0.0.1:${TRAEFIK_NODEPORT_HTTP}"
   if [[ "${CADDY_CERT_MODE}" == "dns01_wildcard" ]]; then
     [[ -n "${BASE_DOMAIN:-}" ]] || die "CADDY_CERT_MODE=dns01_wildcard requires BASE_DOMAIN"
-    [[ -n "${DASH_HOST:-}" ]] || DASH_HOST="${DASH_SUBDOMAIN}.${BASE_DOMAIN}"
   else
     # http01 mode can serve multiple unrelated domains; BASE_DOMAIN is optional.
     [[ -n "${CADDY_HTTP01_HOSTS:-}" ]] || die "CADDY_CERT_MODE=http01 requires CADDY_HTTP01_HOSTS"
-    if [[ -z "${DASH_HOST:-}" && -n "${BASE_DOMAIN:-}" ]]; then
-      DASH_HOST="${DASH_SUBDOMAIN}.${BASE_DOMAIN}"
-    fi
   fi
 
   # Hosts served by Caddy.
@@ -243,17 +185,7 @@ ${site_hosts} {
     propagation_delay ${CADDY_DNS_PROPAGATION_DELAY}
   }
 
-$(if [[ "${DASH_ENABLE:-false}" == "true" && "${DASH_BASICAUTH:-false}" == "true" ]]; then
-        cat << EOR
-  @kube host ${DASH_HOST}
-  handle @kube {
-    basicauth {
-      ${DASH_AUTH_USER} ${DASH_AUTH_HASH}
-    }
-    reverse_proxy ${EDGE_UPSTREAM}
-  }
-EOR
-      fi)
+
 
   handle {
     reverse_proxy ${EDGE_UPSTREAM}
@@ -268,17 +200,7 @@ ${global_email_block}
 
 ${site_hosts} {
 
-$(if [[ "${DASH_ENABLE:-false}" == "true" && "${DASH_BASICAUTH:-false}" == "true" ]]; then
-        cat << EOR
-  @kube host ${DASH_HOST}
-  handle @kube {
-    basicauth {
-      ${DASH_AUTH_USER} ${DASH_AUTH_HASH}
-    }
-    reverse_proxy ${EDGE_UPSTREAM}
-  }
-EOR
-      fi)
+
 
   handle {
     reverse_proxy ${EDGE_UPSTREAM}
@@ -410,7 +332,6 @@ caddy_setup() {
     fi
   fi
 
-  caddy_load_or_create_dashboard_basicauth
   caddy_write_caddyfile
   caddy_install_systemd_unit
 

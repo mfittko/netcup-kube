@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Only the line of a recipe that loads recipes/lib.sh declares a preview, never the environment.
+unset RECIPE_HAS_DRY_RUN
+
 # Detect SCRIPTS_DIR for sourcing recipes.conf
 COMMON_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMMON_SCRIPTS_DIR="$(cd "${COMMON_SCRIPT_DIR}/.." && pwd)"

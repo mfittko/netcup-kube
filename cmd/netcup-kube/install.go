@@ -29,6 +29,8 @@ dedicated install script.
 --env-file <file> selects one deployment by its KUBECONFIG and NETCUP_KUBE_CONTEXT.
 The target is fixed at the start. Copy the kubeconfig and start the SSH tunnel first.
 
+--dry-run shows a preview and changes nothing in the cluster. A recipe without a preview refuses it.
+
 A recipe never changes Caddy. For a host, it prints the 'dns' command that you can run next.
 
 Available recipes:
@@ -38,7 +40,6 @@ Available recipes:
   sealed-secrets           Install Sealed Secrets (encrypt secrets for Git)
   redisinsight             Install RedisInsight (Redis GUI)
   kube-prometheus-stack    Install Grafana + Prometheus + Alertmanager
-  dashboard                Install Kubernetes Dashboard (official web UI)
   g-way                    Install g-way (Helm chart; Secret-backed config; alias: llm-proxy)
   market-signals           Install or update a copy of Market Signals (Tailscale access)
   metoro                   Install Metoro eBPF monitoring + OTLP collector
