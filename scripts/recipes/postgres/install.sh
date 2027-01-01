@@ -28,6 +28,7 @@ Notes:
   - The server has the database app and its owner, the user app. All objects have the name postgres.
   - The Secret postgres holds the generated passwords: password (user app) and postgres-password (administrator).
     A rerun keeps them. Each run ends with a test login as the user app.
+  - Every pod can reach the database port. Only the namespace ${NAMESPACE_MONITORING} can reach the metrics port 9187.
   - Guide: scripts/recipes/postgres/README.md
 EOF
 }
@@ -83,7 +84,7 @@ monitor_crd="$(read_object get crd servicemonitors.monitoring.coreos.com -o name
 if [[ "${UNINSTALL}" == "true" ]]; then
   log "Uninstalling PostgreSQL from namespace: ${NAMESPACE}"
   [[ -z "${monitor_crd}" ]] || recipe_kdelete servicemonitor postgres -n "${NAMESPACE}"
-  recipe_kdelete statefulset,service,configmap postgres -n "${NAMESPACE}"
+  recipe_kdelete statefulset,service,configmap,networkpolicy postgres -n "${NAMESPACE}"
   log "PostgreSQL is removed. The claim data-postgres-0 and the Secret postgres stay, and a new installation uses them again."
   exit 0
 fi
@@ -119,6 +120,7 @@ recipe_ensure_namespace "${NAMESPACE}"
 manifests="$(
   sed \
     -e "s|__NAMESPACE__|${NAMESPACE}|" \
+    -e "s|__NAMESPACE_MONITORING__|${NAMESPACE_MONITORING}|" \
     -e "s|__STORAGE__|${STORAGE}|" \
     -e "s|__IMAGE_POSTGRES__|${IMAGE_POSTGRES}|" \
     -e "s|__IMAGE_POSTGRES_EXPORTER__|${IMAGE_POSTGRES_EXPORTER}|" \

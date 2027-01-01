@@ -81,6 +81,7 @@ netcup-kube install <recipe> [recipe-options]
 - `argo-cd` — Install Argo CD (GitOps continuous delivery tool)
 - `postgres` — Install one PostgreSQL server (official image) with a metrics exporter
   - All objects and the Secret have the name `postgres`, and the claim is `data-postgres-0`. The user `app` owns the database `app`.
+  - The NetworkPolicy `postgres` opens port 5432 to every pod, and the metrics port 9187 only to the namespace `NAMESPACE_MONITORING` of `recipes.conf`. `--uninstall` removes it.
   - The passwords are generated at the first installation, and a rerun keeps them. There is no option for a password.
   - `--storage` accepts a whole number with `Mi`, `Gi` or `Ti`, and `--namespace` a lowercase DNS label. Any other value refuses before the first cluster call.
   - When the claim exists without the Secret, when the Secret lacks one of its two passwords, or when a read fails, the recipe refuses before the first change.

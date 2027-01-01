@@ -25,6 +25,27 @@ data:
     CREATE ROLE app LOGIN PASSWORD :'password';
     CREATE DATABASE app OWNER app;
 ---
+# The exporter has no login. Only the namespace of the monitoring reaches its port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres
+  namespace: "__NAMESPACE__"
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - {protocol: TCP, port: 5432}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: "__NAMESPACE_MONITORING__"
+      ports:
+        - {protocol: TCP, port: 9187}
+---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:

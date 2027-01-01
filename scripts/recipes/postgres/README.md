@@ -15,6 +15,7 @@ The recipe waits up to 5 minutes until the server is ready. The output names the
 | Service | `postgres` | port 5432 for PostgreSQL, port 9187 for the metrics |
 | StatefulSet | `postgres` | the pod `postgres-0` with the containers `postgres` and `metrics` |
 | ConfigMap | `postgres` | the script of the first start, which creates the user `app` and its database `app` |
+| NetworkPolicy | `postgres` | port 5432 for every pod, port 9187 only for the namespace `monitoring` |
 | Secret | `postgres` | `password` for the user `app`, and `postgres-password` for the administrator `postgres` |
 | Claim | `data-postgres-0` | the data |
 | ServiceMonitor | `postgres` | only when the cluster has the Prometheus Operator |
@@ -43,6 +44,8 @@ Every pod of the cluster can reach the server and needs a password. Connections 
 kubectl -n platform port-forward svc/postgres 5432:5432
 psql -h 127.0.0.1 -U app -d app
 ```
+
+The metrics on port 9187 have no login, so only pods in the namespace `monitoring` can read them. If your Prometheus runs in another namespace, change `NAMESPACE_MONITORING` in [recipes.conf](../recipes.conf) and run the recipe again.
 
 ## Load a new minor release
 
@@ -80,7 +83,7 @@ The passwords stay the same, because the Secret stays.
 netcup-kube install postgres --uninstall
 ```
 
-This removes the server, the Service, the ConfigMap and the ServiceMonitor. The claim `data-postgres-0` and the Secret `postgres` stay, and a new installation uses them again. To delete the data and the passwords for good:
+This removes the server, the Service, the ConfigMap, the NetworkPolicy and the ServiceMonitor. The claim `data-postgres-0` and the Secret `postgres` stay, and a new installation uses them again. To delete the data and the passwords for good:
 
 ```bash
 kubectl -n platform delete pvc data-postgres-0

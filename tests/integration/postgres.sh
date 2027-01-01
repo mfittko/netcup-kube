@@ -98,6 +98,7 @@ STUB_OPERATOR=true ok
 [[ "$(objects)" == 'Secret postgres
 Service postgres
 ConfigMap postgres
+NetworkPolicy postgres
 StatefulSet postgres
 ServiceMonitor postgres' ]] || fail "unexpected objects: $(objects)"
 [[ "$(writes)" == 'kubectl apply -f -
@@ -167,6 +168,28 @@ has '
   endpoints:
     - port: metrics
 '
+# Every pod reaches the database, and only the monitoring reaches the exporter.
+has '
+kind: NetworkPolicy
+metadata:
+  name: postgres
+  namespace: "db"
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - {protocol: TCP, port: 5432}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: "monitoring"
+      ports:
+        - {protocol: TCP, port: 9187}
+---
+'
 [[ "${out}" == *'postgres.db.svc.cluster.local'* ]] || fail "the output does not name the server: ${out}"
 sed '1,/^kind: Secret$/d' "${APPLIED}" | sed '1,/^---$/d' > "${fixture}/first"
 
@@ -181,6 +204,7 @@ logged_in 9
 STUB_SECRET=true ok
 [[ "$(objects)" == 'Service postgres
 ConfigMap postgres
+NetworkPolicy postgres
 StatefulSet postgres' ]] || fail "unexpected objects without the operator: $(objects)"
 ok --storage=5Gi
 has 'requests: {storage: "5Gi"}'
@@ -234,9 +258,9 @@ refuses '--namespace must be ' --namespace 'a_b'
 # --uninstall keeps the claim and the Secret.
 STUB_OPERATOR=true ok --uninstall
 [[ "$(writes)" == 'kubectl delete --ignore-not-found=true servicemonitor postgres -n db
-kubectl delete --ignore-not-found=true statefulset,service,configmap postgres -n db' ]] || fail "unexpected uninstall: $(writes)"
+kubectl delete --ignore-not-found=true statefulset,service,configmap,networkpolicy postgres -n db' ]] || fail "unexpected uninstall: $(writes)"
 ok --uninstall
-[[ "$(writes)" == 'kubectl delete --ignore-not-found=true statefulset,service,configmap postgres -n db' ]] || fail "unexpected uninstall: $(writes)"
+[[ "$(writes)" == 'kubectl delete --ignore-not-found=true statefulset,service,configmap,networkpolicy postgres -n db' ]] || fail "unexpected uninstall: $(writes)"
 STUB_FAIL='get crd' refuses 'Could not read the cluster state. Nothing was changed.' --uninstall
 STUB_FAIL=statefulset recipe --uninstall
 [[ "${rc}" == 1 && "${out}" != *'The claim'* ]] || fail "the uninstall hides a failed delete: ${out}"
