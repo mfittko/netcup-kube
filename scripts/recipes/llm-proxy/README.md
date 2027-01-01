@@ -194,9 +194,12 @@ This way works as long as the old MySQL server exists. Run the recipe from the l
 ```bash
 git worktree add ../netcup-kube-mysql "$(git log --diff-filter=A --format=%H -- scripts/recipes/postgres/postgres.yaml)^"
 cd ../netcup-kube-mysql
+sed -i.bak 's|podAnnotations\..*/restartedAt|podAnnotations.netcup-kube/restartedAt|' scripts/recipes/llm-proxy/install.sh
 make build-go
 ./bin/netcup-kube install g-way --env-file <deployment.env> --create-secret --enable-redis
 ```
+
+The `sed` command replaces the annotation key `kubectl.kubernetes.io/restartedAt` in that version. After a restart with `kubectl rollout restart` or `--restart`, `kubectl` owns this key. Without the `sed` command, the Helm step then fails after the recipe has changed the Secret, and the next pod that starts gets a URL of the wrong driver.
 
 That version reads the password from the Secret `llm-proxy-mysql-auth` and writes the old URL into the Secret of g-way. Without `--create-secret`, g-way gets the driver `mysql` with the URL of PostgreSQL and does not start. First compare the chart of `llm-proxy-mysql` in `helm -n platform list` with `CHART_VERSION_MYSQL` in the `scripts/recipes/recipes.conf` of that version. If they differ, set `CHART_VERSION_MYSQL` there to the installed version. Otherwise, the run also updates the old MySQL server, and its new image can be missing in the registry.
 
@@ -497,6 +500,12 @@ make build-go
 ```
 
 If g-way uses PostgreSQL, that version needs more settings, because it does not know the server of the recipe `postgres` and installs MySQL by default. Before its run, export `LLM_PROXY_DATABASE_URL` with the stored URL as in step 9 of [Update](#update). Add `--create-secret --db-driver postgres` to the run, and unset the variable after it.
+
+Before this run with `--create-secret`, also replace the annotation key `kubectl.kubernetes.io/restartedAt` in that version. After a restart with `kubectl rollout restart` or `--restart`, `kubectl` owns this key. Without the `sed` command, the Helm step then fails after the recipe has changed the Secret.
+
+```bash
+sed -i.bak 's|podAnnotations\..*/restartedAt|podAnnotations.netcup-kube/restartedAt|' scripts/recipes/llm-proxy/install.sh
+```
 
 That version finds the old releases and keeps them. It changes only the addresses of g-way. The new servers keep running without use.
 

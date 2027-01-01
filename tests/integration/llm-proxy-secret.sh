@@ -18,6 +18,7 @@ export LLM_PROXY_ENABLE_METRICS=false
 export LLM_PROXY_MANAGEMENT_TOKEN=smoke-secret-sentinel
 export LLM_PROXY_ENCRYPTION_KEY=smoke-key-sentinel
 export NETCUP_KUBE_BIN="${PWD}/bin/netcup-kube"
+unset LLM_PROXY_DB_DRIVER LLM_PROXY_DATABASE_URL
 echo 'KUBECONFIG=kubeconfig' > "${fixture}/target.env"
 cat > "${fixture}/kubectl" << 'STUB'
 #!/usr/bin/env bash
