@@ -49,7 +49,7 @@ Options:
                              The first run after a Bitnami installation starts with empty servers. See the recipe README.
   --allow-insecure-redis-no-auth  The same as --enable-redis.
   --force-redis-upgrade      Accepted without effect, because each run with --enable-redis applies the Redis servers.
-  --enable-metrics           Add a ServiceMonitor when the Prometheus Operator is present (default: false).
+  --enable-metrics           Add a ServiceMonitor and the alert rules when the Prometheus Operator is present (default: false).
                              The metrics page is always on, because values.yaml enables it.
   --enable-dispatcher        Enable the gway dispatcher workload (file backend) (default: false).
   --enable-redis-dashboard   Enable the chart's Redis metrics Grafana dashboard ConfigMap (default: false).
@@ -83,7 +83,7 @@ Environment:
   LLM_PROXY_FORCE_REDIS_UPGRADE  Accepted without effect, like --force-redis-upgrade.
   LLM_PROXY_REDIS_<value>    CPU_REQUEST, CPU_LIMIT, MEMORY_REQUEST or MEMORY_LIMIT of each dedicated Redis server.
                              With EXPORTER_ in front of these names: the values of its metrics exporter.
-  LLM_PROXY_ENABLE_METRICS   true|false (default: false) - add a ServiceMonitor. false only omits it, the metrics page stays on.
+  LLM_PROXY_ENABLE_METRICS   true|false (default: false) - like --enable-metrics. false omits both objects, and the metrics page stays on.
   LLM_PROXY_ENABLE_DISPATCHER true|false (default: false) - enable dispatcher workload.
   LLM_PROXY_ENABLE_REDIS_DASHBOARD true|false (default: false) - enable Redis metrics Grafana dashboard (chart-provided).
   LLM_PROXY_CPU_REQUEST      Optional CPU request override for gway workload (e.g. 50m).
@@ -101,11 +101,12 @@ Notes:
     Guide: scripts/recipes/gway/README.md, section "Database".
   - Temporary: this recipe currently forces image.pullPolicy=Always to ensure republished image tags are pulled.
     Once automated patch releases (immutable tags) are in place, we should revert to the chart default (IfNotPresent).
-  - Redis (platform): gway currently does not support Redis AUTH for the event bus; platform Redis will only be used
+  - Redis (platform): this recipe does not pass a Redis password to gway; platform Redis will only be used
     when it does not require a password.
   - Redis (dedicated): installing dedicated Redis with AUTH disabled is insecure and must be explicitly enabled with
     --enable-redis (preferred) or --allow-insecure-redis-no-auth / LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH=true.
-  - Prometheus: The metrics page and the service annotations are always on. --enable-metrics adds only the ServiceMonitor.
+  - Prometheus: The metrics page and the service annotations are always on. --enable-metrics adds
+    the ServiceMonitor and the alert rules.
   - --host and --admin-host do not change Caddy. The recipe prints one command to run next for all names:
     netcup-kube remote --config <deployment.env> run -- dns --type edge-http --add-domains <a,b,c>
     The dns command changes only the host list of Caddy. Read the printed notes first.
@@ -454,7 +455,7 @@ log "Temporary measure: forcing image.pullPolicy=Always (until automated patch r
 recipe_ensure_namespace "${NAMESPACE}"
 
 # Redis (safe-by-default).
-# gway's event bus uses REDIS_ADDR without password support, so platform Redis can only be used when it has no AUTH.
+# The recipe does not pass a Redis password to gway, so platform Redis can only be used when it has no AUTH.
 # Dedicated Redis with AUTH disabled is insecure and must be explicitly enabled.
 redis_events_addr=""
 redis_cache_url=""
@@ -495,7 +496,7 @@ if [[ "${USE_PLATFORM_REDIS}" == "true" ]]; then
     # If the Bitnami Redis Secret exists, it implies AUTH is enabled (password required).
     if k get secret redis -n "${PLATFORM_NS}" > /dev/null 2>&1; then
       log "Detected platform Redis, but it appears to require AUTH (Secret 'redis' exists)."
-      log "gway does not support Redis AUTH for the event bus; using in-memory event bus."
+      log "This recipe does not pass a Redis password to gway; using in-memory event bus."
       event_bus_backend="in-memory"
     else
       # No Secret -> assume no auth. Enable Redis Streams event bus and Redis-backed HTTP cache.
@@ -658,10 +659,12 @@ if [[ "${ENABLE_METRICS}" == "true" ]]; then
 
   # Check if Prometheus Operator is available (kube-prometheus-stack)
   if k get crd servicemonitors.monitoring.coreos.com > /dev/null 2>&1; then
-    log "Prometheus Operator detected; enabling ServiceMonitor"
+    log "Prometheus Operator detected; enabling the ServiceMonitor and the alert rules"
     HELM_ARGS+=(
       --set "metrics.serviceMonitor.enabled=true"
       --set-string "metrics.serviceMonitor.labels.release=kube-prometheus-stack"
+      --set "metrics.prometheusRule.enabled=true"
+      --set-string "metrics.prometheusRule.labels.release=kube-prometheus-stack"
     )
   else
     log "Prometheus Operator not detected; using service annotations for scraping"

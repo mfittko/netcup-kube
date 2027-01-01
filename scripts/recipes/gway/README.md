@@ -80,13 +80,20 @@ To replace a name, see [Change a name](#change-a-name). For the paths that a nam
 
 ### Metrics
 
-Let `kube-prometheus-stack` collect the metrics. This adds a ServiceMonitor when the Prometheus Operator is present:
+Let `kube-prometheus-stack` collect the metrics. This adds a ServiceMonitor and two alert rules when the Prometheus Operator is present:
 
 ```bash
 CONFIRM=true \
 LLM_PROXY_ENABLE_METRICS=true \
 netcup-kube install gway
 ```
+
+| Alert | Condition |
+|---|---|
+| `LLMProxyErrors` | For 10 minutes, more than 10 percent of the requests have a 5xx status or end in the middle of the answer, with more than 5 such requests in 5 minutes. |
+| `LLMProxyProviderRefusesProject` | The provider answers more than half of the requests of one project with 401, 403 or 429, with more than 5 such requests in 15 minutes. Check the API key, the quota and the rate limit of the project at the provider. |
+
+To get the alerts by email, see [Alert email](../kube-prometheus-stack/README.md#alert-email).
 
 Enable the Redis metrics Grafana dashboard (chart-provided):
 
@@ -96,7 +103,7 @@ LLM_PROXY_ENABLE_REDIS_DASHBOARD=true \
 netcup-kube install gway
 ```
 
-Omit the ServiceMonitor (default). The metrics page and the scrape annotations of the service stay on, because [values.yaml](values.yaml) sets them:
+Omit the ServiceMonitor and the alert rules (default). The metrics page and the scrape annotations of the service stay on, because [values.yaml](values.yaml) sets them:
 
 ```bash
 CONFIRM=true \
@@ -141,21 +148,41 @@ Before the first change, the recipe checks the database settings. It refuses in 
 | `LLM_PROXY_DATABASE_URL` or `--database-url` is set without `--create-secret`, for each driver | Pass `--create-secret` to store this URL, or unset it to use the stored URL |
 | The cluster does not answer | Restore the access, then run the recipe again |
 
-While the PostgreSQL server restarts, gway answers 401 or 503 for some seconds.
+While the PostgreSQL server restarts, gway answers 503 on `/v1` and 500 on `/manage` and `/enroll` for some seconds.
 
 If the password of the PostgreSQL server changes, run the recipe again with `--create-secret`. `--uninstall` does not change the PostgreSQL server.
 
+### Read the stored database URL
+
+A run with `--create-secret` needs the URL again for an external database and for the old dedicated MySQL server. These lines read it from the Secret without printing it. The commands use the default names. For other names, see [Update](#update).
+
+```bash
+GWAY_URL_KEY="$(kubectl -n platform get deployment llm-proxy -o jsonpath='{.spec.template.spec.containers[*].env[?(@.name=="DATABASE_URL")].valueFrom.secretKeyRef.key}')"
+LLM_PROXY_DATABASE_URL="$(kubectl -n platform get secret llm-proxy-secrets -o jsonpath="{.data.${GWAY_URL_KEY:-DATABASE_URL}}" | base64 -d)"
+if [ -n "$LLM_PROXY_DATABASE_URL" ]; then
+  export LLM_PROXY_DATABASE_URL
+  echo "The database URL is set."
+else
+  unset LLM_PROXY_DATABASE_URL
+  echo "Stop: could not read the database URL. Restore the cluster access, then run these lines again." >&2
+fi
+```
+
+Continue only after the output `The database URL is set.` Without the URL, the recipe can move gway to the PostgreSQL server in the cluster. After the run of the recipe, run `unset LLM_PROXY_DATABASE_URL`.
+
 ## Move from MySQL to PostgreSQL
 
-Earlier versions of the recipe installed a dedicated MySQL server with the Bitnami chart, as the release `llm-proxy-mysql`. The recipe no longer installs or updates it. It keeps running until you remove it. Its pod starts only on a node that already has the image, because the image `8.4.5-debian-12-r0` no longer exists in the registry. Until the move, pass `--db-driver mysql` in every run of the recipe. In a run with `--create-secret`, also set `LLM_PROXY_DATABASE_URL`. Step 9 of [Update](#update) shows how to read the stored URL.
+gway 0.6.0 is the last version with MySQL. Later versions refuse `DB_DRIVER=mysql`. Do the [Update](#update) to 0.6.0 with `--db-driver mysql` first, and do the move before you install any later version.
 
-The move copies no data. You set up the projects and the tokens again, and the old tokens stop working in step 3. The commands use the default names. For other names, see [Update](#update).
+Earlier versions of the recipe installed a dedicated MySQL server with the Bitnami chart, as the release `llm-proxy-mysql`. The recipe no longer installs or updates it. It keeps running until you remove it. Its pod starts only on a node that already has the image, because the image `8.4.5-debian-12-r0` no longer exists in the registry. Until the move, pass `--db-driver mysql` in every run of the recipe. In a run with `--create-secret`, also set `LLM_PROXY_DATABASE_URL`, see [Read the stored database URL](#read-the-stored-database-url).
 
-If gway runs an older version than 0.3.0, do the [Update](#update) first. Have the API key of the provider for each project ready, because gway does not show a stored key in full.
+The steps below copy no data. You set up the projects and the tokens again, and the old tokens stop working in step 3. To keep the projects, the tokens and the audit events, see [Move with the data](#move-with-the-data). The commands use the default names. For other names, see [Update](#update).
+
+Have the API key of the provider for each project ready, because gway does not show a stored key in full.
 
 If `redis.external.addr` in the output of step 1 of [Update](#update) contains `-redis-events-master`, gway still uses the dedicated Redis from the Bitnami chart. Step 3 with `--enable-redis` then also moves gway to new Redis servers. Read [Move the dedicated Redis from the Bitnami chart](#move-the-dedicated-redis-from-the-bitnami-chart) before step 3, and do its check of the events first.
 
-1. Write a backup of the old MySQL server as in step 4 of [Update](#update). Note the name of each project and the settings of each token on the admin page.
+1. Write a backup of the old MySQL server as in step 3 of [Update](#update). Note the name of each project and the settings of each token on the admin page.
 
 2. Install the PostgreSQL server:
 
@@ -197,9 +224,18 @@ If `redis.external.addr` in the output of step 1 of [Update](#update) contains `
 
    Delete the backup when you no longer need it. The old URL stays in the key `DATABASE_URL` without use.
 
+### Move with the data
+
+The guide [Move From MySQL to PostgreSQL](https://github.com/mfittko/gway/blob/v0.6.0/docs/database/mysql-to-postgresql.md) of gway 0.6.0 copies the projects, the tokens and the audit events. Nobody has tested it with this recipe. Write a backup first, as in step 3 of [Update](#update). These points differ for an installation of the recipe:
+
+- The `kubectl` commands need `-n platform`. The recipe runs 2 instances of gway.
+- The old MySQL pod keeps its password in a file. In the function `from_mysql` for the container, use the program `/opt/bitnami/mysql/bin/mysql`, the user `root`, the database `llmproxy` and `MYSQL_PWD="$(cat "$MYSQL_ROOT_PASSWORD_FILE")"`.
+- Steps 2 and 3 of the [move](#move-from-mysql-to-postgresql) above replace the Helm step of the guide. The run with `--create-secret` starts gway with PostgreSQL, and gway creates the tables. Then stop gway again, as the guide says. The old MySQL server stays.
+- The PostgreSQL server is the service `postgres`, with the user `app` and the database `app`. Its password is in the key `password` of the Secret `postgres`. With a port-forward to this service, the address for the import is `postgres://app@127.0.0.1:5432/app`.
+
 ### Way back to MySQL
 
-This way works as long as the old MySQL server exists, because `DATABASE_URL` still holds its URL. Run the recipe with `--db-driver mysql`, without `--create-secret`, and with all other options of your installation:
+This way works as long as the old MySQL server exists, because `DATABASE_URL` still holds its URL. It needs gway 0.6.0 or older. Run the recipe with `--db-driver mysql`, without `--create-secret`, and with all other options of your installation:
 
 ```bash
 netcup-kube install gway --db-driver mysql --host gway.example.com --admin-host gway-admin.example.com --enable-redis
@@ -240,13 +276,13 @@ The old name keeps working while the clients move. Each run sets the complete li
 
 ## Update
 
-`CHART_VERSION_LLM_PROXY` in [recipes.conf](../recipes.conf) pins one gway version for the chart and the image. A run of the recipe updates the installation to this version. These steps describe the update from 0.1.4 or 0.2.0 to 0.3.0. There is no new database migration since 0.1.4.
+`CHART_VERSION_LLM_PROXY` in [recipes.conf](../recipes.conf) pins one gway version for the chart and the image. A run of the recipe updates the installation to this version. These steps describe the update from 0.3.0 to 0.6.0. They are not tested in a cluster yet. PostgreSQL gets no new migration. MySQL gets one, which gway runs at its start.
 
-The image moved to `ghcr.io/mfittko/gway` with 0.3.0. The versions 0.1.4 and 0.2.0 exist only at `ghcr.io/mfittko/g-way`, and the registry has no redirect.
+For an installation before 0.3.0, check out the commit 592f8fe, run `make build-go`, and follow the section Update of its README with `./bin/netcup-kube`. That recipe installs 0.3.0. Then continue here.
 
 The `kubectl` and `helm` commands use the current context of your shell. Make sure that it is the cluster that `netcup-kube install` selects. The commands use the default names.
 
-For other names, pass `--namespace` and `--release` in every recipe run: steps 7 and 9 and the way back. In the `kubectl` and `helm` commands, replace the namespace `platform` and the release `llm-proxy`, also in `llm-proxy-mysql-0`, `llm-proxy-redis-events-0` and `llm-proxy-secrets`. The pod `postgres-0` of the recipe `postgres` keeps its name, and its namespace is `platform`, also when gway has another namespace. The container of gway is always `llm-proxy`. The stream `llm-proxy-events` and the group `llm-proxy-dispatchers` keep their names. The deployment has the release name if that name contains `llm-proxy`. Otherwise it is `<release>-llm-proxy`.
+For other names, pass `--namespace` and `--release` in every recipe run: step 4 and the way back. In the `kubectl` and `helm` commands, replace the namespace `platform` and the release `llm-proxy`, also in `llm-proxy-mysql-0`, `llm-proxy-redis-events-0` and `llm-proxy-secrets`. The pod `postgres-0` of the recipe `postgres` keeps its name, and its namespace is `platform`, also when gway has another namespace. The container of gway is always `llm-proxy`. The stream `llm-proxy-events` and the group `llm-proxy-dispatchers` keep their names. The deployment has the release name if that name contains `llm-proxy`. Otherwise it is `<release>-llm-proxy`.
 
 Read [Changes for clients](#changes-for-clients) first.
 
@@ -269,23 +305,13 @@ If `redis.external.addr` in the output of step 1 contains `-redis-events-master`
    | `metrics.redisDashboard.enabled: true` | `--enable-redis-dashboard` |
    | `dispatcher.enabled: true` | `--enable-dispatcher` |
    | `secrets.managementToken.existingSecret.name`, if it is not `<release>-secrets` | `--secret-name` |
-   | `image.repository`, if it is neither `ghcr.io/mfittko/g-way` nor `ghcr.io/mfittko/gway` | `--image-repo` and `--image-tag` |
+   | `image.repository`, if it is not `ghcr.io/mfittko/gway` | `--image-repo` with this value, and `--image-tag` with your tag of the new version |
    | `resources`, if they differ from [values.yaml](values.yaml) | the variables in [Resource sizing](#resource-sizing-persistent--configurable) |
    | the `resources` of the containers `redis` and `metrics` in `kubectl -n platform get statefulset llm-proxy-redis-events-master -o yaml` (after the move of the dedicated Redis: `llm-proxy-redis-events`), if they differ from the defaults in [Resource sizing](#resource-sizing-persistent--configurable) | the `LLM_PROXY_REDIS_*` variables in [Resource sizing](#resource-sizing-persistent--configurable) |
 
-   Both image addresses are defaults of the recipe, the old one up to 0.2.0. Do not pass the old address in the update, because it has no image 0.3.0.
+   The update needs no `--create-secret`, and a run without it keeps the stored database URL.
 
-   A run without `--create-secret` keeps the stored database URL. In step 9, which uses `--create-secret`, every database except the server of the recipe `postgres` and `sqlite` also needs `LLM_PROXY_DATABASE_URL`. This includes the old dedicated MySQL server.
-
-2. Count the log lines that can contain a key or a token. Do this before the update, because the update deletes the logs of the old pods.
-
-   ```bash
-   kubectl -n platform logs -l app.kubernetes.io/instance=llm-proxy --all-containers --tail=-1 --max-log-requests=10 | grep -cE 'Validation error|Usage:'
-   ```
-
-   The count is valid only if `kubectl` prints no error. With the count 0, `grep` exits with 1. If the count is not 0, run the command with `grep -E` on your computer and read the lines. Replace each key or token that appears there. This check does not cover rotated log files on the node.
-
-3. Check that a copy of the encryption key exists outside the cluster. Since 0.2.0, gway with encrypted data does not start without the correct key. Run this line, then paste the copy and press Enter. The input is not shown.
+2. Check that a copy of the encryption key exists outside the cluster. gway with encrypted data does not start without the correct key, and a backup is of no use without it. Run this line, then paste the copy and press Enter. The input is not shown.
 
    ```bash
    read -rs KEY_COPY
@@ -299,7 +325,7 @@ If `redis.external.addr` in the output of step 1 contains `-redis-events-master`
    unset KEY_COPY
    ```
 
-4. Write a backup of the database to a new file that only you can read. For an external database, use the backup tool of that database.
+3. Write a backup of the database to a new file that only you can read. For an external database, use the backup tool of that database.
 
    For the server of the recipe `postgres`, which is the pod `postgres-0`:
 
@@ -319,41 +345,20 @@ If `redis.external.addr` in the output of step 1 contains `-redis-events-master`
 
    The backup is complete only if the command prints the line `-- PostgreSQL database dump complete` for PostgreSQL, or a line that starts with `-- Dump completed` for MySQL. If the file already exists, the command refuses and keeps it. Then use another file name. After any other failure, delete the new file and repeat this step.
 
-5. Check the management token. Version 0.3.0 does not start if the token has fewer than 16 characters or is the example value of upstream. The command prints `1` for a good token and `0` for a weak one. It never prints the token.
-
-   ```bash
-   kubectl -n platform get secret llm-proxy-secrets -o jsonpath='{.data.MANAGEMENT_TOKEN}' | base64 -d | grep -vxF replace_with_secure_random_token | grep -cE '.{16,}'
-   ```
-
-   The result is valid only if `kubectl` prints no error. If the result is `0`, replace the token before the update: do step 9 now, and add these options to its recipe run. They keep the version that runs today. `<version>` is the value of `image.tag` from step 1.
-
-   ```text
-   --chart-version <version> --image-repo ghcr.io/mfittko/g-way --image-tag <version>
-   ```
-
-   An installation with its own image keeps `--image-repo` and `--image-tag` with the active values from step 1. It adds only `--chart-version` with the version of the installed chart, which the column `CHART` of `helm list` in step 1 shows after `llm-proxy-`.
-
-   Then run the check of this step again. Continue with step 6 only if it prints `1`. Step 9 stays necessary after the update, because the admin cookies of 0.1.4 contain the token.
-
-6. Only for an installation with the dispatcher and the platform Redis: check that Redis has version 7.0 or newer. If it is older, upgrade it before step 7. With `--enable-redis`, the recipe installs a version that is new enough. The namespace is `platform`, also when the release has another namespace.
-
-   ```bash
-   kubectl -n platform exec redis-master-0 -c redis -- redis-cli INFO server | grep redis_version
-   ```
-
-7. Run the recipe with all options from step 1. The examples here and below are for PostgreSQL. With the old dedicated MySQL server, add `--db-driver mysql`. For example:
+4. Run the recipe with all options from step 1. The examples here and below are for PostgreSQL. With the old dedicated MySQL server, add `--db-driver mysql`. For example:
 
    ```bash
    netcup-kube install gway --host gway.example.com --admin-host gway-admin.example.com --enable-redis
    ```
 
-   The log names the chart version and the image tag. Then check that each deployment is ready and uses the new image:
+   The log names the chart version and the image tag. Then check that each deployment is ready and uses the new image. The answer of `/health` must contain the version `0.6.0`:
 
    ```bash
    kubectl -n platform get deployments -l app.kubernetes.io/instance=llm-proxy -o wide
+   curl -sS https://gway.example.com/health
    ```
 
-8. Read the encryption status. Use the deployment `llm-proxy`, because the admin deployment has no access to the database.
+5. Read the encryption status. Use the deployment `llm-proxy`, because the admin deployment has no access to the database.
 
    ```bash
    kubectl -n platform exec deploy/llm-proxy -c llm-proxy -- /app/bin/llm-proxy migrate encrypt-status
@@ -361,111 +366,75 @@ If `redis.external.addr` in the output of step 1 contains `-redis-events-master`
 
    If it reports plaintext, stop here and plan the encryption as its own step. `migrate encrypt` needs a stopped server.
 
-9. Replace the management token. Old admin cookies contain the old token. First read which key of the Secret holds the database URL of gway, and write down the checksum of this URL and the encryption key:
+6. Decide if you replace the tokens of the clients. Tokens from before 0.6.0 stay valid, but they have fewer random bits. Replace them if somebody else could read the database, a backup, a token list or the logs. First wait until the last old pod has ended, because an old pod still creates tokens of the old kind. This command must show only pods that started with the update:
 
    ```bash
-   GWAY_URL_KEY="$(kubectl -n platform get deployment llm-proxy -o jsonpath='{.spec.template.spec.containers[*].env[?(@.name=="DATABASE_URL")].valueFrom.secretKeyRef.key}')"
-   kubectl -n platform get secret llm-proxy-secrets -o jsonpath="{.data.${GWAY_URL_KEY:-DATABASE_URL}} {.data.ENCRYPTION_KEY}" | cksum
+   kubectl -n platform get pods -l app.kubernetes.io/instance=llm-proxy
    ```
 
-   Create a random token with at least 16 characters in your password manager. Run this line, then paste the token and press Enter:
-
-   ```bash
-   read -rs LLM_PROXY_MANAGEMENT_TOKEN
-   ```
-
-   For an external database and for the old dedicated MySQL server, also pass the stored database URL again. These lines use `GWAY_URL_KEY` from above:
-
-   ```bash
-   LLM_PROXY_DATABASE_URL="$(kubectl -n platform get secret llm-proxy-secrets -o jsonpath="{.data.${GWAY_URL_KEY:-DATABASE_URL}}" | base64 -d)"
-   if [ -n "$LLM_PROXY_DATABASE_URL" ]; then
-     export LLM_PROXY_DATABASE_URL
-     echo "The database URL is set."
-   else
-     unset LLM_PROXY_DATABASE_URL
-     echo "Stop: could not read the database URL. Restore the cluster access, then run these lines again." >&2
-   fi
-   ```
-
-   Continue only after the output `The database URL is set.` Without the URL, the recipe can move gway to the PostgreSQL server in the cluster.
-
-   Run the recipe with `--create-secret` and all options from step 1. `LLM_PROXY_ENCRYPTION_KEY` must not be set, because it would replace the key. The pods restart.
-
-   ```bash
-   export LLM_PROXY_MANAGEMENT_TOKEN
-   netcup-kube install gway --create-secret --host gway.example.com --admin-host gway-admin.example.com --enable-redis
-   unset LLM_PROXY_MANAGEMENT_TOKEN LLM_PROXY_DATABASE_URL
-   ```
-
-   Run both commands for the checksum again, because the key can change in this run. The checksum must be the same as before.
-
-   Run the check of step 5 again too. The recipe keeps the old token when the pasted value is empty, and it accepts a token that is too short. If the check prints `0`, repeat this step with another token. If it prints `1`, all admins sign in again with the new token. If gway refuses the new token, the old one is still active. Then repeat this step.
+   Then create the new tokens, give them to the clients, and revoke the old tokens. The guide of gway describes the risk: [Tokens From Earlier Versions](https://github.com/mfittko/gway/blob/v0.6.0/docs/security/encryption.md#tokens-from-earlier-versions).
 
 Delete the backup when you no longer need it.
 
 ### Changes for clients
 
-Version 0.3.0 changes this answer:
+These answers and requests change between 0.3.0 and 0.6.0. The [changelog of gway](https://github.com/mfittko/gway/blob/v0.6.0/CHANGELOG.md) lists all changes.
 
-- The answers of chat completions, completions, embeddings and responses arrive uncompressed. An ingress can compress them again.
+- gway checks the token before the path, the method, the parameters and the origin. A request with an invalid token to a denied path gets 401. Until now, it got 404 or 405.
+- During a database failure, `/v1` answers 503, and `/manage` and `/enroll` answer 500. Until now, `/v1` could answer 401, and `/manage` and `/enroll` could answer 404.
+- A POST request with `model` twice or in another letter case, for example `Model`, gets 400 with the code `param_not_allowed`.
+- The provider no longer gets the headers `OpenAI-Organization`, `OpenAI-Project`, `traceparent`, `tracestate` and `baggage` of the client. The provider key of the project alone selects who pays. If clients send the first two headers on purpose, store a key of the intended OpenAI project in gway before the update.
+- `GET /manage/tokens` accepts only the filter `projectId`. An empty value or another parameter gets 400.
+- `GET /manage/audit` accepts `start_time` and `end_time` only as full RFC 3339 times, for example `2026-01-31T12:00:00Z`. Another value gets 400.
 
-Version 0.2.0 changed these answers. They also apply to 0.3.0, and they are new for clients of 0.1.4:
+The audit page can show the address of a node or a proxy in place of the client. This happens when Traefik does not see the address of the client. The recipe does not change Traefik.
+
+### Allowed paths, models and body size
+
+These limits are the defaults of gway 0.3.0 and 0.6.0. The recipe has no option to change them. gway checks the token before all of them except the declared body size.
 
 - A request body above 10 MB gets 413.
-- A request of an inactive project gets 403. If gway cannot read the project state, the answer is 503 with the code `service_unavailable`. Version 0.1.4 did not check the state.
-- The paths `/v1/completions`, `/v1/edits`, `/v1/fine-tunes`, `/v1/files`, `/v1/images/generations` and `/v1/audio/transcriptions`, and all paths below them, get 404.
-- A path below an allowed path, for example `/v1/models/gpt-4o`, gets 404. The allowed exact paths are `/v1/chat/completions`, `/v1/embeddings`, `/v1/models` and `/v1/moderations`.
-- A POST request with a body that is not a JSON object gets 400 with the code `invalid_request_body`. Version 0.1.4 sent such a body to the provider.
-- A POST request for a model outside this list gets 400 with the code `param_not_allowed`: `gpt-4o`, `gpt-4o-*`, `gpt-4.1`, `gpt-4.1-*`, `gpt-5`, `gpt-5-*`, `o4-mini`, `omni-moderation-*` and `text-embedding-3-small`. For example, `gpt-5.1` and `text-embedding-3-large` are not in the list. Version 0.1.4 accepted every model.
+- A request of an inactive project gets 403. If gway cannot read the project state, the answer is 503 with the code `service_unavailable`.
+- The allowed exact paths are `/v1/chat/completions`, `/v1/embeddings`, `/v1/models` and `/v1/moderations`. Each other path gets 404, also a path below an allowed path, for example `/v1/models/gpt-4o`.
+- A POST request with a body that is not a JSON object gets 400 with the code `invalid_request_body`.
+- A POST request for a model outside this list gets 400 with the code `param_not_allowed`: `gpt-4o`, `gpt-4o-*`, `gpt-4.1`, `gpt-4.1-*`, `gpt-5`, `gpt-5-*`, `o4-mini`, `omni-moderation-*` and `text-embedding-3-small`. For example, `gpt-5.1` and `text-embedding-3-large` are not in the list.
 - A DELETE request gets 405.
 - A streamed chat completion ends with one more chunk, which has empty `choices`.
 
-The allowed paths and the model list are the defaults of 0.2.0 and 0.3.0. The recipe has no option to change them.
-
-Two settings need care up to 0.2.0, that is before the update and after a way back. Version 0.3.0 fixes both.
-
-- Clearing "Active" on the edit page of a token has no effect. Use "Revoke" in the token list.
-- Keep `HTTP_CACHE_STREAM_RESPONSES` off. The cache can store a stream that was cut and serve it again.
-
 ### Changes of the metrics
 
-The totals `llm_proxy_requests_total` and `llm_proxy_errors_total` rise with 0.3.0. They now also count streams, cache hits, denied requests and failed connections. Check alerts with fixed limits.
+The metrics page inside the cluster now also shows the name of each project and the estimated cost in US dollars by project and model, as `llm_proxy_estimated_cost_usd_total`. The Grafana dashboard shows the cost.
 
-The metrics page inside the cluster now shows requests, durations and tokens by project ID and model name. The recipe always turns this on, because [values.yaml](values.yaml) sets `metrics.enabled`. `LLM_PROXY_ENABLE_METRICS=false` only omits the ServiceMonitor. The page has no login. The public names do not serve it, because the recipe publishes only `/v1` and `/health`.
+The recipe always turns on the metrics by project and model, because [values.yaml](values.yaml) sets `metrics.enabled`. `LLM_PROXY_ENABLE_METRICS=false` only omits the ServiceMonitor and the alert rules. The page has no login. The public names do not serve it, because the recipe publishes only `/v1` and `/health`.
 
 ### If the update fails
 
 | State | Recovery |
 |---|---|
-| The new pods do not start | The old pods keep running. Read the log of a new pod. Check the encryption key, the management token and the image address first, then use the [way back](#way-back). |
+| The new pods do not start | The old pods keep running. Read the log of a new pod. Correct the cause, or use the [way back](#way-back). |
 | The recipe stops before the Helm step of gway | gway still runs the old version with the old Redis address. The Secret or the Redis servers can already be changed. After a refusal with "Nothing was changed", see [Database](#database). Correct the cause and run the recipe again. If a new Redis pod never became ready, delete it first. The recipe prints the command. |
 | Helm was interrupted, and the release is in `pending-upgrade` | Find the last revision with the status `deployed` in `helm -n platform history llm-proxy`. Run `helm -n platform rollback llm-proxy <revision>`, then run the recipe again. |
-| An app gets 400, 403, 404, 405, 413 or 503 after the update | Compare the request with [Changes for clients](#changes-for-clients). |
-| The new management token is lost before it is saved | Repeat step 9 with another token. Before the update, add the options from step 5 again. |
+| An app gets 400, 401, 403, 404, 405, 413 or 503 after the update | Compare the request with [Changes for clients](#changes-for-clients) and [Allowed paths, models and body size](#allowed-paths-models-and-body-size). |
 
 ### Way back
 
-If the dispatcher runs, first wait until no event is pending. The first line of the output must be `0`. For the platform Redis, use the pod `redis-master-0` in the namespace `platform`, also when the release has another namespace.
+This way back is not tested in a cluster yet. Run the recipe with the version 0.3.0 and all options from step 1:
 
 ```bash
-kubectl -n platform exec llm-proxy-redis-events-0 -c redis -- redis-cli XPENDING llm-proxy-events llm-proxy-dispatchers
+netcup-kube install gway --chart-version 0.3.0 --host gway.example.com --admin-host gway-admin.example.com --enable-redis
 ```
 
-If the update also moved the dedicated Redis, open events can still be in the old server `llm-proxy-redis-events-master-0`, and the new server answers `NOGROUP` when no dispatcher started there. In this case, do the check in step 1 of [the move](#move-the-dedicated-redis-from-the-bitnami-chart) on the old server before and after this way back. Step 4 there says how to deliver an open event.
+An installation with its own image also passes `--image-repo` and `--image-tag` with its old image tag.
+
+Then check the image of each deployment. `/health` is no evidence here, because 0.3.0 always reports the version `0.1.0`.
+
+```bash
+kubectl -n platform get deployments -l app.kubernetes.io/instance=llm-proxy -o wide
+```
+
+With PostgreSQL, the database needs no restore, because 0.6.0 has no new migration. With MySQL, the migration of 0.6.0 stays in the database, so keep the backup until 0.3.0 works. Tokens that 0.6.0 created keep working. Helm removes the alert rules, because the chart 0.3.0 does not have them. The estimated cost and the project names disappear from the metrics page. A later run without `--chart-version` updates the installation again.
 
 This way back changes only the version of gway. With `--enable-redis`, gway uses the new Redis servers, also after a move. To return to the old servers, use the [way back to the Bitnami releases](#way-back-to-the-bitnami-releases).
-
-Run the recipe with the old version, the old image address and all options from step 1:
-
-```bash
-netcup-kube install gway --chart-version 0.1.4 --image-repo ghcr.io/mfittko/g-way --image-tag 0.1.4 --host gway.example.com --admin-host gway-admin.example.com --enable-redis
-```
-
-Pass all three version and image options, because the old versions have another image address. For 0.2.0, replace the version in both places. An installation with its own image passes `--chart-version` with the old chart version, `--image-repo` with its own image address and `--image-tag` with its own old image tag.
-
-If the dispatcher runs, run the `XPENDING` command again after the way back. An event that was in delivery when the dispatcher of 0.3.0 stopped can stay pending. The old version claims such an event only when no new event arrives. If the count does not return to `0`, pause the traffic until it does.
-
-The database needs no restore, because the stored formats did not change. A local test ran 0.1.4 on a MySQL database that 0.3.0 had used. The same way back on PostgreSQL is not tested. Admins sign in again. The faults of the old version return. The images up to 0.2.0 have only the command `llm-proxy`, so change scripts that call `gway`. A later run without the three options updates the installation again.
 
 ## Move the dedicated Redis from the Bitnami chart
 
@@ -504,9 +473,9 @@ Until the old releases are removed, the Redis dashboard shows the old and the ne
 
 This way works as long as the old releases exist. If the dispatcher runs, pause the traffic and do the check of step 1 with the pod `llm-proxy-redis-events-0`.
 
-If gway uses PostgreSQL, the old version of the recipe needs more settings, because it does not know the server of the recipe `postgres` and installs MySQL by default. Before its run, set `GWAY_URL_KEY` and export `LLM_PROXY_DATABASE_URL` with the stored URL as in step 9 of [Update](#update), and continue only after the output that the URL is set. Add `--create-secret --db-driver postgres` to the run, and unset the variable after it. That version writes the URL into `DATABASE_URL` and replaces the old URL of MySQL there, so the [way back to MySQL](#way-back-to-mysql) ends.
+If gway uses PostgreSQL, the old version of the recipe needs more settings, because it does not know the server of the recipe `postgres` and installs MySQL by default. Before its run, export `LLM_PROXY_DATABASE_URL` as in [Read the stored database URL](#read-the-stored-database-url), and continue only after the output that the URL is set. Add `--create-secret --db-driver postgres` to the run, and unset the variable after it. That version writes the URL into `DATABASE_URL` and replaces the old URL of MySQL there, so the [way back to MySQL](#way-back-to-mysql) ends.
 
-Then run the recipe from the last version of this repository that uses the Bitnami chart, with `--enable-redis` and all other options of your installation:
+Then run the recipe from the last version of this repository that uses the Bitnami chart, with `--enable-redis` and all other options of your installation. It pins gway 0.3.0, so `--chart-version 0.6.0` keeps the current version:
 
 ```bash
 git worktree add ../netcup-kube-old "$(git log --diff-filter=A --format=%H -- scripts/recipes/llm-proxy/redis.yaml)^"
@@ -514,7 +483,7 @@ cd ../netcup-kube-old
 sed -i.bak 's|podAnnotations\..*/restartedAt|podAnnotations.netcup-kube/restartedAt|' scripts/recipes/llm-proxy/install.sh
 make build-go
 # If g-way uses PostgreSQL, add: --create-secret --db-driver postgres
-./bin/netcup-kube install g-way --env-file <deployment.env> --enable-redis
+./bin/netcup-kube install g-way --env-file <deployment.env> --enable-redis --chart-version 0.6.0
 ```
 
 The `sed` command replaces the annotation key `kubectl.kubernetes.io/restartedAt` in that version. After a restart with `kubectl rollout restart` or `--restart`, `kubectl` owns this key, and the Helm step fails without the `sed` command.
@@ -627,15 +596,15 @@ This recipe can use dependencies that other recipes installed in the namespace `
   - Prometheus metrics at `/metrics/prometheus` on the service inside the cluster
   - Service annotations for vanilla Prometheus scraping
 
-  `LLM_PROXY_ENABLE_METRICS=true` adds a ServiceMonitor for automatic scraping when the Prometheus Operator is present, for example from `kube-prometheus-stack`. The value `false` only omits the ServiceMonitor.
+  `LLM_PROXY_ENABLE_METRICS=true` adds a ServiceMonitor for automatic scraping and the alert rules when the Prometheus Operator is present, for example from `kube-prometheus-stack`. The value `false` only omits these two objects.
 
-If Redis appears to require AUTH (Bitnami Redis `secret/redis` exists), the recipe keeps `env.LLM_PROXY_EVENT_BUS=in-memory` because gway currently cannot authenticate to Redis for the event bus.
+If Redis appears to require AUTH (Bitnami Redis `secret/redis` exists), the recipe keeps `env.LLM_PROXY_EVENT_BUS=in-memory` because the recipe does not pass a Redis password to gway.
 
 Control platform auto-usage:
 
 ```bash
 # Disable auto-usage of platform dependencies (and rely on defaults).
-# LLM_PROXY_ENABLE_METRICS=false only omits the ServiceMonitor. The metrics page stays on.
+# LLM_PROXY_ENABLE_METRICS=false only omits the ServiceMonitor and the alert rules. The metrics page stays on.
 LLM_PROXY_USE_PLATFORM_REDIS=false \
 LLM_PROXY_ENABLE_METRICS=false \
 netcup-kube install gway
