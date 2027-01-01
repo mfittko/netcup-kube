@@ -18,6 +18,7 @@ export LLM_PROXY_ENABLE_METRICS=false
 export LLM_PROXY_MANAGEMENT_TOKEN=smoke-secret-sentinel
 export LLM_PROXY_ENCRYPTION_KEY=smoke-key-sentinel
 export NETCUP_KUBE_BIN="${PWD}/bin/netcup-kube"
+unset LLM_PROXY_DB_DRIVER LLM_PROXY_DATABASE_URL
 echo 'KUBECONFIG=kubeconfig' > "${fixture}/target.env"
 cat > "${fixture}/kubectl" << 'STUB'
 #!/usr/bin/env bash
@@ -25,12 +26,38 @@ cat > "${fixture}/kubectl" << 'STUB'
 [[ "$1 $2" != 'config view' ]] || exec cat "${@: -1}"
 # In the path list of `install`, the last file is the selected kubeconfig.
 printf '%s %s\n' "${KUBECONFIG##*:}" "$*" >> "${STUB_LOG}"
+encoded() { printf %s "$1" | base64 | tr -d '\n'; }
+# STUB_URL and STUB_URL_POSTGRES: the keys DATABASE_URL and DATABASE_URL_POSTGRES in the application Secret.
 case "$*" in
   'config current-context') echo smoke ;;
   'get secret smoke-app --namespace smoke-ns --ignore-not-found=true -o json')
-    # Return the static fake kubectl protocol response for this fixture.
-    kubectl_response='{"apiVersion":"v1","kind":"Secret","metadata":{"name":"smoke-app","namespace":"smoke-ns","resourceVersion":"1"},"data":{"MANAGEMENT_TOKEN":"dA==","ENCRYPTION_KEY":"aw=="}}'
-    printf '%s\n' "${kubectl_response}"
+    # Return the fake kubectl protocol response for this fixture.
+    kubectl_response='{"apiVersion":"v1","kind":"Secret","metadata":{"name":"smoke-app","namespace":"smoke-ns","resourceVersion":"1"},"data":{"MANAGEMENT_TOKEN":"dA==","ENCRYPTION_KEY":"aw=="'
+    [[ -z "${STUB_URL:-}" ]] || kubectl_response+=",\"DATABASE_URL\":\"$(encoded "${STUB_URL}")\""
+    [[ -z "${STUB_URL_POSTGRES:-}" ]] || kubectl_response+=",\"DATABASE_URL_POSTGRES\":\"$(encoded "${STUB_URL_POSTGRES}")\""
+    printf '%s}}\n' "${kubectl_response}"
+    ;;
+  # STUB_POSTGRES: the server of the postgres recipe.
+  'get service postgres -n platform -o name --ignore-not-found')
+    [[ "${STUB_FAIL:-}" != service ]] || exit 1
+    [[ -z "${STUB_POSTGRES:-}" || "${STUB_POSTGRES}" == secret-only ]] || echo service/postgres
+    ;;
+  'get secret postgres -n platform -o jsonpath={.data.password} --ignore-not-found')
+    [[ "${STUB_FAIL:-}" != password ]] || exit 1
+    [[ -z "${STUB_POSTGRES:-}" || "${STUB_POSTGRES}" == service-only ]] || printf %s "${STUB_PASSWORD:-smoke-pg-sentinel}" | base64
+    ;;
+  # Kubernetes omits the field when no pod is ready.
+  'get statefulset postgres -n platform -o jsonpath={.status.readyReplicas} --ignore-not-found')
+    [[ "${STUB_FAIL:-}" != ready ]] || exit 1
+    printf %s "${STUB_READY-1}"
+    ;;
+  'get secret smoke-app -n smoke-ns -o jsonpath={.data.DATABASE_URL} --ignore-not-found')
+    [[ "${STUB_FAIL:-}" != url ]] || exit 1
+    encoded "${STUB_URL:-}"
+    ;;
+  'get secret smoke-app -n smoke-ns -o jsonpath={.data.DATABASE_URL_POSTGRES} --ignore-not-found')
+    [[ "${STUB_FAIL:-}" != url-postgres ]] || exit 1
+    encoded "${STUB_URL_POSTGRES:-}"
     ;;
   'get deployment '*) echo deployment.apps/smoke ;;
   'get statefulset '*) echo statefulset.apps/smoke ;;
@@ -60,7 +87,8 @@ STUB
 cat > "${fixture}/helm" << 'STUB'
 #!/usr/bin/env bash
 printf 'helm %s\n' "$*" >> "${STUB_LOG}"
-# No release exists yet, so the recipe does not skip an install step.
+[[ "$1" != upgrade || "${STUB_FAIL:-}" != helm ]] || exit 1
+# Without STUB_RELEASES, no release exists.
 [[ "$1" != status || "${STUB_RELEASES:-}" == true ]]
 STUB
 chmod +x "${fixture}/kubectl" "${fixture}/helm"
@@ -94,21 +122,125 @@ for entry in g-way llm-proxy direct; do
   done
 done
 
-# A dry run with the dedicated MySQL (the default driver), the dedicated Redis and the restart.
+# A dry run with the server of the postgres recipe (the default driver), the dedicated Redis and the restart.
 : > "${STUB_LOG}"
-DRY_RUN=true bash scripts/recipes/llm-proxy/install.sh \
+DRY_RUN=true STUB_POSTGRES=true bash scripts/recipes/llm-proxy/install.sh \
   --namespace smoke-ns --secret-name smoke-app --create-secret --enable-redis --restart > "${fixture}/output" 2>&1
-for step in 'helm upgrade --install llm-proxy-mysql' 'k apply -f -' \
+for step in 'k apply -f -' \
   'k -n smoke-ns rollout status statefulset/llm-proxy-redis-events' \
   'k -n smoke-ns rollout status statefulset/llm-proxy-redis-cache' 'helm upgrade --install llm-proxy' \
   'k rollout restart -n smoke-ns deployment.apps/smoke' 'k rollout restart -n smoke-ns statefulset.apps/smoke'; do
   grep -qF "[DRY_RUN] ${step} " "${fixture}/output"
 done
-# Only reads and the local list of Helm repositories are allowed.
-if grep -Ev "^${fixture}/kubeconfig (get |config current-context$|create namespace smoke-ns --dry-run=client )|^helm (status|repo (list|add|update)) ?" "${STUB_LOG}"; then
-  echo 'Dry-run with MySQL, Redis and restart made a writing call' >&2
+# Only reads are allowed.
+if grep -Ev "^${fixture}/kubeconfig (get |config current-context$|create namespace smoke-ns --dry-run=client )" "${STUB_LOG}"; then
+  echo 'Dry-run with PostgreSQL, Redis and restart made a writing call' >&2
   exit 1
 fi
+
+# The database of the gateway.
+db_fail() {
+  echo "Database: $*" >&2
+  exit 1
+}
+db_run() { # [<option>...]: ${STUB_LOG}, ${STUB_APPLIED} and ${fixture}/output hold this run.
+  : > "${STUB_LOG}"
+  : > "${fixture}/applied"
+  rc=0
+  DRY_RUN=false STUB_APPLIED="${fixture}/applied" LLM_PROXY_MANAGEMENT_TOKEN="" LLM_PROXY_ENCRYPTION_KEY="" \
+    bash scripts/recipes/llm-proxy/install.sh \
+    --namespace smoke-ns --secret-name smoke-app "$@" > "${fixture}/output" 2>&1 || rc=$?
+  if grep -q 'smoke-pg-sentinel\|url-sentinel' "${STUB_LOG}" "${fixture}/output"; then db_fail "the run with $* leaked a password"; fi
+  if grep -qiE 'mysql-auth|bitnami|^helm (repo|.* llm-proxy-mysql )' "${STUB_LOG}"; then db_fail "the run with $* installs MySQL"; fi
+}
+written_url() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" "${fixture}/applied" | base64 -d; }
+db_ok() { # <driver> <key of its URL> <URL that the run writes, or ""> [<option>...]
+  db_run "${@:4}"
+  [[ "${rc}" == 0 && "$(written_url "$2")" == "$3" ]] || db_fail "wrong run with ${*:4}: $(cat "${fixture}/output")"
+  # A run for PostgreSQL never changes the URL of MySQL.
+  [[ "$1" != postgres || -z "$3" || "$(written_url DATABASE_URL)" == "${STUB_URL:-}" ]] || db_fail "the run with ${*:4} changed DATABASE_URL"
+  for setting in 'secrets.databaseUrl.existingSecret.name=smoke-app' "secrets.databaseUrl.existingSecret.key=$2" "env.DB_DRIVER=$1"; do
+    grep -q "^helm upgrade --install llm-proxy .* ${setting} " "${STUB_LOG}" || db_fail "the Helm call with ${*:4} lacks ${setting}"
+  done
+}
+db_refuses() { # <text> [<option>...]: refuses with the guide before the first write
+  db_run "${@:2}"
+  [[ "${rc}" == 1 ]] || db_fail "accepted ${*:2}"
+  for text in "$1" 'Nothing was changed.' 'scripts/recipes/llm-proxy/README.md, section "Database"'; do
+    grep -qF -- "${text}" "${fixture}/output" || db_fail "the refusal lacks '${text}': $(cat "${fixture}/output")"
+  done
+  if grep -vE "^${fixture}/kubeconfig (get|config current-context)" "${STUB_LOG}"; then db_fail "a write before the refusal of ${*:2}"; fi
+}
+built='postgres://app:smoke-pg-sentinel@postgres.platform.svc.cluster.local:5432/app?sslmode=disable' # secret-scan:allow invented test value
+external='postgresql://u:url-sentinel@db.example.com/app'                                             # secret-scan:allow invented test value
+mysql='u:url-sentinel@tcp(db.example.com:3306)/app?parseTime=true'
+pg_key=DATABASE_URL_POSTGRES
+STUB_POSTGRES=true db_ok postgres "${pg_key}" "${built}" --create-secret
+# The URL holds the password in percent-encoding, byte by byte.
+STUB_POSTGRES=true STUB_PASSWORD='smoke-pg-sentinel#/@%é._~' \
+  db_ok postgres "${pg_key}" "${built/sentinel/sentinel%23%2F%40%25%C3%A9._~}" --create-secret
+# A given URL wins over the server in the cluster.
+LLM_PROXY_DATABASE_URL="${external}" db_ok postgres "${pg_key}" "${external}" --create-secret
+if grep -qE 'get (service|secret|statefulset) postgres ' "${STUB_LOG}"; then db_fail "a given URL reads the server in the cluster"; fi
+LLM_PROXY_DATABASE_URL="${mysql}" db_ok mysql DATABASE_URL "${mysql}" --create-secret --db-driver mysql
+# The move from MySQL. When Helm fails, the old revision still finds its URL in DATABASE_URL.
+STUB_POSTGRES=true STUB_URL="${mysql}" STUB_FAIL=helm db_run --create-secret
+[[ "${rc}" == 1 && "$(written_url DATABASE_URL)" == "${mysql}" && "$(written_url "${pg_key}")" == "${built}" ]] ||
+  db_fail "wrong keys after a failed Helm step: $(cat "${fixture}/output")"
+grep -q '^helm upgrade ' "${STUB_LOG}" || db_fail "the run stopped before the Helm step"
+# A second run completes the move, with and without --create-secret.
+STUB_POSTGRES=true STUB_URL="${mysql}" STUB_URL_POSTGRES="${built}" db_ok postgres "${pg_key}" "${built}" --create-secret
+STUB_URL="${mysql}" STUB_URL_POSTGRES="${built}" db_ok postgres "${pg_key}" ""
+# The way back needs no --create-secret.
+STUB_URL="${mysql}" STUB_URL_POSTGRES="${built}" db_ok mysql DATABASE_URL "" --db-driver mysql
+# A rerun uses the stored URL. A Secret without the new key can hold the URL of PostgreSQL in DATABASE_URL.
+for url in "${built}" "${external}"; do
+  STUB_URL_POSTGRES="${url}" db_ok postgres "${pg_key}" ""
+  STUB_URL="${url}" db_ok postgres DATABASE_URL ""
+done
+STUB_URL="${mysql}" db_ok mysql DATABASE_URL "" --db-driver MySQL
+
+for server in "" service-only secret-only; do
+  STUB_POSTGRES="${server}" db_refuses "netcup-kube install postgres" --create-secret
+done
+STUB_POSTGRES=true STUB_FAIL=service db_refuses 'Could not read the Service postgres' --create-secret
+STUB_POSTGRES=true STUB_FAIL=password db_refuses 'Could not read the Secret postgres' --create-secret
+STUB_POSTGRES=true STUB_FAIL=ready db_refuses 'Could not read the StatefulSet postgres' --create-secret
+for ready in "" 0; do
+  STUB_POSTGRES=true STUB_READY="${ready}" db_refuses 'The PostgreSQL server postgres in the namespace platform is not ready.' --create-secret
+  grep -qF 'scripts/recipes/postgres/README.md, section "When the server is not ready"' "${fixture}/output"
+done
+wrong='is missing or belongs to another driver than'
+for driver in postgres mysql; do
+  db_refuses "${wrong} ${driver}" --db-driver "${driver}"
+  grep -q -- --create-secret "${fixture}/output"
+  STUB_FAIL=url db_refuses 'Could not read DATABASE_URL in the Secret smoke-app' --db-driver "${driver}"
+done
+# A failed read or a wrong URL in the key of PostgreSQL does not fall back to DATABASE_URL. MySQL never uses this key.
+STUB_URL="${external}" STUB_FAIL=url-postgres db_refuses 'Could not read DATABASE_URL_POSTGRES in the Secret smoke-app'
+STUB_URL="${external}" STUB_URL_POSTGRES="${mysql}" db_refuses "${wrong} postgres"
+STUB_URL_POSTGRES="${mysql}" db_refuses "${wrong} mysql" --db-driver mysql
+# A given URL needs --create-secret, also when the stored URL is valid.
+unused='A database URL needs --create-secret.'
+STUB_URL="${external}" LLM_PROXY_DATABASE_URL="${external}" db_refuses "${unused}"
+STUB_URL="${external}" db_refuses "${unused}" --database-url "${external}"
+STUB_URL="${mysql}" LLM_PROXY_DATABASE_URL="${mysql}" db_refuses "${unused}" --db-driver mysql
+LLM_PROXY_DATABASE_URL="${external}" db_refuses "${unused}" --db-driver sqlite
+STUB_URL="${mysql}" db_refuses "${wrong} postgres"
+STUB_URL="${external}" db_refuses "${wrong} mysql" --db-driver mysql
+LLM_PROXY_DATABASE_URL="${mysql}" db_refuses "${wrong} postgres" --create-secret
+grep -qF 'If the given URL is correct, pass its driver with --db-driver.' "${fixture}/output" ||
+  db_fail "the refusal of a given URL lacks --db-driver: $(cat "${fixture}/output")"
+for url in "${built}" "${external}"; do LLM_PROXY_DATABASE_URL="${url}" db_refuses "${wrong} mysql" --create-secret --db-driver mysql; done
+# With --create-secret, MySQL needs a given URL, also when the Secret has one.
+STUB_URL="${mysql}" db_refuses "${wrong} mysql" --create-secret --db-driver mysql
+grep -qF 'A run with --create-secret does not use the stored URL. Set LLM_PROXY_DATABASE_URL to a URL for the driver mysql.' "${fixture}/output" ||
+  db_fail "the refusal with --create-secret lacks the remedy: $(cat "${fixture}/output")"
+if grep -q 'To keep the stored URL' "${fixture}/output"; then db_fail "the refusal with --create-secret offers the stored URL"; fi
+for option in --mysql-storage --force-mysql-upgrade --use-platform-postgres; do
+  db_run "${option}"
+  grep -q "Unknown argument: ${option}" "${fixture}/output" && [[ "${rc}" == 1 && ! -s "${STUB_LOG}" ]] || db_fail "accepted ${option}"
+done
 
 # The dedicated Redis servers.
 fail() {
@@ -315,8 +447,11 @@ monitors='delete --ignore-not-found=true servicemonitor llm-proxy-redis-events-m
 for operator in true false; do
   STUB_OPERATOR="${operator}" CONFIRM=true redis_ok --uninstall
   [[ "${operator}" == true ]] || monitors=""
-  # The claim data-llm-proxy-redis-events-0 is in no call.
-  [[ "$(writes)" == *"helm uninstall llm-proxy-redis-events --namespace smoke-ns
+  # The claims data-llm-proxy-redis-events-0 and data-llm-proxy-mysql-0 and the server postgres are in no call.
+  [[ "$(writes)" == "helm uninstall llm-proxy --namespace smoke-ns
+helm uninstall llm-proxy-mysql --namespace smoke-ns
+helm uninstall llm-proxy-redis --namespace smoke-ns
+helm uninstall llm-proxy-redis-events --namespace smoke-ns
 helm uninstall llm-proxy-redis-cache --namespace smoke-ns
 ${monitors}delete --ignore-not-found=true statefulset,service llm-proxy-redis-events llm-proxy-redis-cache -n smoke-ns" ]] || fail "unexpected uninstall: $(writes)"
   if grep -qiE 'pvc|persistentvolume' "${STUB_LOG}"; then fail "the uninstall touches a volume"; fi
@@ -374,7 +509,7 @@ for form in true 1 t T TRUE True false; do
     --namespace smoke-ns --secret-name smoke-app --db-driver sqlite > "${fixture}/output" 2>&1
   if [[ "${form}" == true ]]; then
     [[ "$(grep -c '^application-secret-write$' "${STUB_LOG}")" == 1 ]]
-    grep -q 'restartedAt=' "${STUB_LOG}"
+    grep -q -- '--set-string podAnnotations.netcup-kube/restartedAt=20' "${STUB_LOG}"
   else
     if ! grep -q 'Application Secret validated' "${fixture}/output"; then
       echo "Nonliteral create mode was not validation-only: ${form}" >&2

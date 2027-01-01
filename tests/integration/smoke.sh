@@ -33,6 +33,7 @@ echo "  ✓ netcup-kube ssh --help"
 ./bin/netcup-kube install --help > /dev/null
 echo "  ✓ netcup-kube install --help"
 bash tests/integration/llm-proxy-secret.sh
+bash tests/integration/postgres.sh
 bash tests/integration/recipe-kubeconfig.sh
 bash tests/integration/recipe-dry-run.sh
 bash tests/integration/printed-kubectl.sh

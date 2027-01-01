@@ -36,7 +36,8 @@ env:
   # Helps avoid connection pool contention under concurrency.
   REDIS_CACHE_POOL_SIZE: "200"
   REDIS_CACHE_TIMEOUT: "1s"
-  DATABASE_POOL_SIZE: "100"
+  # For each pod. An update runs 3 pods, and the PostgreSQL server accepts 100 connections.
+  DATABASE_POOL_SIZE: "30"
 
 # Enable Prometheus scraping by default.
 # - If you run kube-prometheus-stack, the recipe can enable ServiceMonitor automatically.
