@@ -453,6 +453,19 @@ for name in CPU_REQUEST CPU_LIMIT MEMORY_REQUEST MEMORY_LIMIT; do
   done
 done
 
+# The alert rules of the gateway need the option and the Prometheus Operator.
+alerts=' --set metrics.prometheusRule.enabled=true --set-string metrics.prometheusRule.labels.release=kube-prometheus-stack '
+for run in 'true --enable-metrics' 'false --enable-metrics' 'true'; do
+  read -r operator option <<< "${run}"
+  STUB_OPERATOR="${operator}" redis_ok ${option:+"${option}"}
+  call="$(grep '^helm upgrade --install llm-proxy ' "${STUB_LOG}")"
+  if [[ "${run}" == 'true --enable-metrics' ]]; then
+    [[ "${call}" == *"${alerts}"* ]] || fail "the gateway lacks the alert rules: ${call}"
+  elif [[ "${call}" == *metrics.prometheusRule* ]]; then
+    fail "alert rules with the operator ${operator} and the option '${option}'"
+  fi
+done
+
 monitors='delete --ignore-not-found=true servicemonitor llm-proxy-redis-events-metrics llm-proxy-redis-cache-metrics -n smoke-ns
 '
 for operator in true false; do
