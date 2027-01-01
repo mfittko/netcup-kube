@@ -23,8 +23,7 @@ var installCmd = &cobra.Command{
 	Long: `Install optional components (recipes) onto the k3s cluster.
 
 This command installs recipes (add-ons) such as Argo CD, PostgreSQL, Redis,
-Sealed Secrets, Prometheus, and more. Each recipe is installed via its
-dedicated install script.
+Prometheus, and more. Each recipe is installed via its dedicated install script.
 
 --env-file <file> selects one deployment by its KUBECONFIG and NETCUP_KUBE_CONTEXT.
 The target is fixed at the start. Copy the kubeconfig and start the SSH tunnel first.
@@ -37,7 +36,6 @@ Available recipes:
   argo-cd                  Install Argo CD (GitOps continuous delivery tool)
   postgres                 Install one PostgreSQL server (official image)
   redis                    Install Redis (Bitnami Helm chart)
-  sealed-secrets           Install Sealed Secrets (encrypt secrets for Git)
   kube-prometheus-stack    Install Grafana + Prometheus + Alertmanager
   g-way                    Install g-way (Helm chart; Secret-backed config; alias: llm-proxy)
   market-signals           Install or update a copy of Market Signals (Tailscale access)

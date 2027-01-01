@@ -14,7 +14,7 @@ chmod +x "${fixture}/kubectl" "${fixture}/helm"
 
 env -u KUBECONFIG DRY_RUN=false STUB_LOG="${fixture}/calls" PATH="${fixture}:${PATH}" \
   HELM_KUBEAPISERVER=https://a.example:6443 HELM_KUBECONTEXT=a HELM_NAMESPACE=a \
-  bash scripts/recipes/sealed-secrets/install.sh > /dev/null
+  bash scripts/recipes/redis/install.sh > /dev/null
 calls="$(sort -u "${fixture}/calls")"
 if [[ "${calls}" != $'helm /etc/rancher/k3s/k3s.yaml\nkubectl /etc/rancher/k3s/k3s.yaml' ]]; then
   echo "Error: direct recipe used different kubeconfigs: ${calls}" >&2

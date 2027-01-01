@@ -113,7 +113,6 @@ netcup-kube install <recipe> [recipe-options]
   - `--force-redis-upgrade` is accepted, prints one line and has no other effect.
   - `--uninstall` removes both servers and the old Redis and MySQL releases. The volumes of the events and of MySQL stay.
   - Move, way back, patches and removal: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#move-the-dedicated-redis-from-the-bitnami-chart).
-- `sealed-secrets` — Install Sealed Secrets (encrypt secrets for Git)
 - `kube-prometheus-stack` — Install or update Grafana + Prometheus + Alertmanager
   - The recipe stops before any change when the installed chart is newer than the pinned one, when a Helm operation is pending, and when it cannot read the release.
   - `--password <pass>` sets the Grafana password of a new installation. Without it, the chart generates one, and a rerun keeps the existing one. The option is refused when the Grafana Secret exists.

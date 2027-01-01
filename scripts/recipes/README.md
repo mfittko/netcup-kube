@@ -41,7 +41,6 @@ netcup-kube install postgres --namespace prod-db --storage 50Gi
 - **redis**: Redis with Prometheus metrics
 - **postgres**: One PostgreSQL server with the official image and Prometheus metrics (see [postgres/README.md](postgres/README.md))
 - **argo-cd**: GitOps continuous delivery
-- **sealed-secrets**: Encrypted secrets management
 - **g-way** (alias: `llm-proxy`): Install g-way from its Helm chart (Secret-backed config; uses the server of the recipe `postgres` by default; `--enable-redis` adds two own Redis servers; see [llm-proxy/README.md](llm-proxy/README.md))
 - **market-signals**: Market Signals with a database and daily backups (access through a separate Tailscale pod, no `--host`; see [market-signals/README.md](market-signals/README.md))
 - **metoro**: Metoro eBPF monitoring (exporter + node-agent) and in-cluster OTLP collector
