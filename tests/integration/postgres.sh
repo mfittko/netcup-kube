@@ -113,10 +113,27 @@ has '    - metadata: {name: data}
       spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: "20Gi"}}}
 '
 has 'command: [psql, -h, 127.0.0.1, -U, app, -d, app, -c, select 1]'
-has "CREATE ROLE app LOGIN PASSWORD :'password';
+has "
+    \\getenv password APP_PASSWORD
+    CREATE ROLE app LOGIN PASSWORD :'password';
     CREATE DATABASE app OWNER app;
 "
 has '
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: postgres, key: postgres-password}}
+            - name: APP_PASSWORD
+              valueFrom: {secretKeyRef: {name: postgres, key: password}}
+'
+has '
+            - name: DATA_SOURCE_NAME
+              value: postgresql://postgres@127.0.0.1:5432/postgres?sslmode=disable
+'
+# The Service finds the pod, and the ServiceMonitor finds the Service by its label.
+has '
+  labels:
+    app: postgres
+spec:
   selector:
     app: postgres
   ports:

@@ -99,7 +99,7 @@ netcup-kube install <recipe> [recipe-options]
   - `--db-driver` is `postgres` (default), `mysql` or `sqlite`. The recipe installs no database.
     With `postgres`, `--create-secret` and no `LLM_PROXY_DATABASE_URL`, it uses the server of the recipe `postgres` in the namespace `platform`.
     `mysql` with `--create-secret` needs `LLM_PROXY_DATABASE_URL`. Without `--create-secret`, the stored `DATABASE_URL` is used.
-    A missing server, a missing URL, a URL of another driver and a failed read refuse before the first change.
+    A missing server, a missing URL, a URL of another driver, a given URL without `--create-secret` and a failed read refuse before the first change.
     Guide: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#database).
   - `--enable-redis` applies two Redis servers with the official image: `<release>-redis-events` with a volume and `<release>-redis-cache` without one.
     The run waits up to 5 minutes for each server and stops before it changes the gateway when one is not ready.

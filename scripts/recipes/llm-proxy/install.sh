@@ -93,7 +93,8 @@ Environment:
 
 Notes:
   - Recommended: provide secrets via env vars or interactive prompts (not CLI flags).
-  - The recipe refuses before the first change when the database URL is missing or belongs to another driver.
+  - The recipe refuses before the first change when the database URL is missing or belongs to another driver,
+    and when --database-url is given without --create-secret.
     Guide: scripts/recipes/llm-proxy/README.md, section "Database".
   - Temporary: this recipe currently forces image.pullPolicy=Always to ensure republished image tags are pulled.
     Once automated patch releases (immutable tags) are in place, we should revert to the chart default (IfNotPresent).
@@ -384,6 +385,9 @@ PLATFORM_NS="${NAMESPACE_PLATFORM}"
 refuse_database() {
   die "$1 Nothing was changed. $2 Guide: scripts/recipes/llm-proxy/README.md, section \"Database\"."
 }
+[[ "${CREATE_SECRET}" == "true" || -z "${DATABASE_URL}" ]] ||
+  refuse_database "A database URL needs --create-secret." \
+    "To store this URL, pass --create-secret. To use the stored URL, leave out --database-url and LLM_PROXY_DATABASE_URL."
 if [[ "${CREATE_SECRET}" == "true" && "${DB_DRIVER}" == "postgres" && -z "${DATABASE_URL}" ]]; then
   retry="Restore the cluster access, then rerun the recipe with --create-secret."
   pg_service="$(k get service postgres -n "${PLATFORM_NS}" -o name --ignore-not-found)" ||
@@ -574,7 +578,8 @@ HELM_ARGS=(
 
 if [[ -n "${POD_RESTART_AT:-}" ]]; then
   HELM_ARGS+=(
-    --set-string "podAnnotations.kubectl\\.kubernetes\\.io/restartedAt=${POD_RESTART_AT}"
+    # After a `kubectl rollout restart`, kubectl owns its key kubectl.kubernetes.io/restartedAt, and Helm fails with a conflict.
+    --set-string "podAnnotations.netcup-kube/restartedAt=${POD_RESTART_AT}"
   )
 fi
 

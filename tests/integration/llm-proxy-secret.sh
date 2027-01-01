@@ -170,15 +170,20 @@ STUB_URL="${mysql}" db_ok mysql "" --db-driver MySQL
 for server in "" service-only secret-only; do
   STUB_POSTGRES="${server}" db_refuses "netcup-kube install postgres" --create-secret
 done
-for read in service password; do
-  STUB_POSTGRES=true STUB_FAIL="${read}" db_refuses "--create-secret" --create-secret
-done
+STUB_POSTGRES=true STUB_FAIL=service db_refuses 'Could not read the Service postgres' --create-secret
+STUB_POSTGRES=true STUB_FAIL=password db_refuses 'Could not read the Secret postgres' --create-secret
 wrong='is missing or belongs to another driver than'
 for driver in postgres mysql; do
   db_refuses "${wrong} ${driver}" --db-driver "${driver}"
   grep -q -- --create-secret "${fixture}/output"
-  STUB_FAIL=url db_refuses "--create-secret" --db-driver "${driver}"
+  STUB_FAIL=url db_refuses 'Could not read DATABASE_URL in the Secret smoke-app' --db-driver "${driver}"
 done
+# A given URL needs --create-secret, also when the stored URL is valid.
+unused='A database URL needs --create-secret.'
+STUB_URL="${external}" LLM_PROXY_DATABASE_URL="${external}" db_refuses "${unused}"
+STUB_URL="${external}" db_refuses "${unused}" --database-url "${external}"
+STUB_URL="${mysql}" LLM_PROXY_DATABASE_URL="${mysql}" db_refuses "${unused}" --db-driver mysql
+LLM_PROXY_DATABASE_URL="${external}" db_refuses "${unused}" --db-driver sqlite
 STUB_URL="${mysql}" db_refuses "${wrong} postgres"
 STUB_URL="${external}" db_refuses "${wrong} mysql" --db-driver mysql
 LLM_PROXY_DATABASE_URL="${mysql}" db_refuses "${wrong} postgres" --create-secret
@@ -457,7 +462,7 @@ for form in true 1 t T TRUE True false; do
     --namespace smoke-ns --secret-name smoke-app --db-driver sqlite > "${fixture}/output" 2>&1
   if [[ "${form}" == true ]]; then
     [[ "$(grep -c '^application-secret-write$' "${STUB_LOG}")" == 1 ]]
-    grep -q 'restartedAt=' "${STUB_LOG}"
+    grep -q -- '--set-string podAnnotations.netcup-kube/restartedAt=20' "${STUB_LOG}"
   else
     if ! grep -q 'Application Secret validated' "${fixture}/output"; then
       echo "Nonliteral create mode was not validation-only: ${form}" >&2

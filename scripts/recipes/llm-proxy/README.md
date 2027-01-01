@@ -123,14 +123,17 @@ netcup-kube install g-way --create-secret
 
 Without `--create-secret`, g-way uses the stored URL.
 
-Before the first change, the recipe checks the URL for `postgres` and `mysql`. It refuses in these cases:
+Before the first change, the recipe checks the database settings. It refuses in these cases:
 
 | Case | Next step |
 |---|---|
 | The namespace `platform` has no server of the recipe `postgres` | Run `netcup-kube install postgres`, or set `LLM_PROXY_DATABASE_URL` |
 | The URL is missing | Pass `--create-secret`. For `mysql` and for an external server, also set `LLM_PROXY_DATABASE_URL`. |
 | The URL belongs to another driver | g-way still uses the other database. Pass its driver with `--db-driver` to keep it. To change from MySQL to PostgreSQL, see [Move from MySQL to PostgreSQL](#move-from-mysql-to-postgresql). |
+| `LLM_PROXY_DATABASE_URL` or `--database-url` is set without `--create-secret`, for each driver | Pass `--create-secret` to store this URL, or unset it to use the stored URL |
 | The cluster does not answer | Restore the access, then run the recipe again |
+
+While the PostgreSQL server restarts, g-way answers 401 or 503 for some seconds.
 
 If the password of the PostgreSQL server changes, run the recipe again with `--create-secret`. `--uninstall` does not change the PostgreSQL server.
 
@@ -142,6 +145,8 @@ The move copies no data. You set up the projects and the tokens again, and the o
 
 If g-way runs an older version than 0.3.0, do the [Update](#update) first. Have the API key of the provider for each project ready, because g-way does not show a stored key in full.
 
+If `redis.external.addr` in the output of step 1 of [Update](#update) contains `-redis-events-master`, g-way still uses the dedicated Redis from the Bitnami chart. Step 3 with `--enable-redis` then also moves g-way to new Redis servers. Read [Move the dedicated Redis from the Bitnami chart](#move-the-dedicated-redis-from-the-bitnami-chart) before step 3, and do its check of the events first.
+
 1. Write a backup of the old MySQL server as in step 4 of [Update](#update). Note the name of each project and the settings of each token on the admin page.
 
 2. Install the PostgreSQL server:
@@ -150,7 +155,7 @@ If g-way runs an older version than 0.3.0, do the [Update](#update) first. Have 
    netcup-kube install postgres
    ```
 
-3. Run the recipe with `--create-secret` and all other options of your installation. Step 1 of [Update](#update) shows how to read them. Leave out `--db-driver`. `LLM_PROXY_DB_DRIVER` and `LLM_PROXY_DATABASE_URL` must not be set, also in the file of `--env-file`.
+3. Run the recipe with `--create-secret` and all other options of your installation. Step 1 of [Update](#update) shows how to read them. Leave out `--db-driver`. `LLM_PROXY_DB_DRIVER`, `LLM_PROXY_DATABASE_URL`, `LLM_PROXY_ENCRYPTION_KEY` and `LLM_PROXY_MANAGEMENT_TOKEN` must not be set, also in the file of `--env-file`. The last two would replace the stored key and the stored token.
 
    ```bash
    netcup-kube install g-way --create-secret --host g-way.example.com --admin-host g-way-admin.example.com --enable-redis
