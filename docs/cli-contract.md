@@ -83,8 +83,9 @@ netcup-kube install <recipe> [recipe-options]
   - All objects and the Secret have the name `postgres`, and the claim is `data-postgres-0`. The user `app` owns the database `app`.
   - The passwords are generated at the first installation, and a rerun keeps them. There is no option for a password.
   - `--storage` accepts a whole number with `Mi`, `Gi` or `Ti`, and `--namespace` a lowercase DNS label. Any other value refuses before the first cluster call.
-  - When the claim exists without the Secret, or when a read fails, the recipe refuses before the first change.
-  - The run waits up to 5 minutes for the server. When it is not ready, the run fails and prints the recovery.
+  - When the claim exists without the Secret, when the Secret lacks one of its two passwords, or when a read fails, the recipe refuses before the first change.
+  - The run waits up to 5 minutes for the server. When it is not ready, the run fails and prints the recovery. The printed recipe commands contain the `--env-file` of the run.
+  - Then the run tests a login as the user `app` with the password in the Secret. When the login fails, the run fails.
   - `--uninstall` keeps the claim and the Secret.
   - Access, minor releases and recovery: [scripts/recipes/postgres/README.md](../scripts/recipes/postgres/README.md).
 - `redis` — Install Redis (Bitnami Helm chart)
@@ -99,7 +100,7 @@ netcup-kube install <recipe> [recipe-options]
   - `--db-driver` is `postgres` (default), `mysql` or `sqlite`. The recipe installs no database.
     With `postgres`, `--create-secret` and no `LLM_PROXY_DATABASE_URL`, it uses the server of the recipe `postgres` in the namespace `platform`.
     `mysql` with `--create-secret` needs `LLM_PROXY_DATABASE_URL`. Without `--create-secret`, the stored `DATABASE_URL` is used.
-    A missing server, a missing URL, a URL of another driver, a given URL without `--create-secret` and a failed read refuse before the first change.
+    A missing server, a server that is not ready, a missing URL, a URL of another driver, a given URL without `--create-secret` and a failed read refuse before the first change.
     Guide: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#database).
   - `--enable-redis` applies two Redis servers with the official image: `<release>-redis-events` with a volume and `<release>-redis-cache` without one.
     The run waits up to 5 minutes for each server and stops before it changes the gateway when one is not ready.
@@ -288,7 +289,7 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 - `remote install` runs the checkout of the server. A server with an older checkout keeps the automatic step until `netcup-kube remote --config <file> git --branch <name> --pull` and `netcup-kube remote --config <file> build` update it.
 
 **Migration: `g-way` uses PostgreSQL and installs no MySQL**
-- Earlier versions installed a dedicated MySQL server by default. Such an installation needs `--db-driver mysql` in each run until the [move to PostgreSQL](../scripts/recipes/llm-proxy/README.md#move-from-mysql-to-postgresql). Without the option, the recipe refuses before the first change.
+- Earlier versions installed a dedicated MySQL server by default. Such an installation needs `--db-driver mysql` in each run until the [move to PostgreSQL](../scripts/recipes/llm-proxy/README.md#move-from-mysql-to-postgresql). Without the option, a run without `--create-secret` refuses before the first change. A run with `--create-secret` and without `LLM_PROXY_DATABASE_URL` moves `g-way` to the server of the recipe `postgres` when that server is ready. It copies no data, so the old projects and tokens stop working. When that server does not exist or is not ready, the run refuses before the first change.
 - The options `--mysql-storage`, `--force-mysql-upgrade` and `--use-platform-postgres` of `g-way` and `--password` of `postgres` are removed and refuse. The variables `LLM_PROXY_MYSQL_STORAGE`, `LLM_PROXY_FORCE_MYSQL_UPGRADE`, `LLM_PROXY_USE_PLATFORM_POSTGRES` and `LLM_PROXY_POSTGRES_SSLMODE` have no effect.
 
 **Migration: `g-way` publishes only `/v1` and `/health`**

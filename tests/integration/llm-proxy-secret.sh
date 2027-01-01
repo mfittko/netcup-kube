@@ -40,7 +40,12 @@ case "$*" in
     ;;
   'get secret postgres -n platform -o jsonpath={.data.password} --ignore-not-found')
     [[ "${STUB_FAIL:-}" != password ]] || exit 1
-    [[ -z "${STUB_POSTGRES:-}" || "${STUB_POSTGRES}" == service-only ]] || printf smoke-pg-sentinel | base64
+    [[ -z "${STUB_POSTGRES:-}" || "${STUB_POSTGRES}" == service-only ]] || printf %s "${STUB_PASSWORD:-smoke-pg-sentinel}" | base64
+    ;;
+  # Kubernetes omits the field when no pod is ready.
+  'get statefulset postgres -n platform -o jsonpath={.status.readyReplicas} --ignore-not-found')
+    [[ "${STUB_FAIL:-}" != ready ]] || exit 1
+    printf %s "${STUB_READY-1}"
     ;;
   'get secret smoke-app -n smoke-ns -o jsonpath={.data.DATABASE_URL} --ignore-not-found')
     [[ "${STUB_FAIL:-}" != url ]] || exit 1
@@ -159,9 +164,12 @@ built='postgres://app:smoke-pg-sentinel@postgres.platform.svc.cluster.local:5432
 external='postgresql://u:url-sentinel@db.example.com/app'                                             # secret-scan:allow invented test value
 mysql='u:url-sentinel@tcp(db.example.com:3306)/app?parseTime=true'
 STUB_POSTGRES=true db_ok postgres "${built}" --create-secret
+# The URL holds the password in percent-encoding, byte by byte.
+STUB_POSTGRES=true STUB_PASSWORD='smoke-pg-sentinel#/@%é._~' \
+  db_ok postgres "${built/sentinel/sentinel%23%2F%40%25%C3%A9._~}" --create-secret
 # A given URL wins over the server in the cluster, and a stored URL of MySQL does not stop the move.
 LLM_PROXY_DATABASE_URL="${external}" db_ok postgres "${external}" --create-secret
-if grep -q 'get service postgres' "${STUB_LOG}"; then db_fail "a given URL reads the server in the cluster"; fi
+if grep -qE 'get (service|secret|statefulset) postgres ' "${STUB_LOG}"; then db_fail "a given URL reads the server in the cluster"; fi
 STUB_POSTGRES=true STUB_URL="${mysql}" db_ok postgres "${built}" --create-secret
 LLM_PROXY_DATABASE_URL="${mysql}" db_ok mysql "${mysql}" --create-secret --db-driver mysql
 # A rerun uses the stored URL.
@@ -173,6 +181,11 @@ for server in "" service-only secret-only; do
 done
 STUB_POSTGRES=true STUB_FAIL=service db_refuses 'Could not read the Service postgres' --create-secret
 STUB_POSTGRES=true STUB_FAIL=password db_refuses 'Could not read the Secret postgres' --create-secret
+STUB_POSTGRES=true STUB_FAIL=ready db_refuses 'Could not read the StatefulSet postgres' --create-secret
+for ready in "" 0; do
+  STUB_POSTGRES=true STUB_READY="${ready}" db_refuses 'The PostgreSQL server postgres in the namespace platform is not ready.' --create-secret
+  grep -qF 'scripts/recipes/postgres/README.md, section "When the server is not ready"' "${fixture}/output"
+done
 wrong='is missing or belongs to another driver than'
 for driver in postgres mysql; do
   db_refuses "${wrong} ${driver}" --db-driver "${driver}"

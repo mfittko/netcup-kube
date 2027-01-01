@@ -17,13 +17,18 @@ export DRY_RUN=false CONFIRM=true
 unset NETCUP_KUBE_CONFIG_SOURCE
 : > "${KUBECONFIG}"
 # STUB_SECRET, STUB_CLAIM and STUB_OPERATOR say what the cluster has. STUB_FAIL is a part of the call that fails.
+# STUB_APP and STUB_ADMIN are the encoded passwords of the Secret (default: 9000...0 and 8000...0).
 cat > "${fixture}/bin/kubectl" << 'STUB'
 #!/usr/bin/env bash
 printf 'kubectl %s\n' "$*" >> "${CALLS}"
 if [[ -n "${STUB_FAIL:-}" && "$*" == *"${STUB_FAIL}"* ]]; then exit 1; fi
+encoded() { printf '%d%063d' "$1" 0 | base64 | tr -d '\n'; }
 case "$*" in
   'config current-context') echo smoke ;;
-  '-n db get secret postgres -o name --ignore-not-found') [[ "${STUB_SECRET:-}" != true ]] || echo secret/postgres ;;
+  '-n db get secret postgres -o jsonpath={.metadata.name} {.data.password} {.data.postgres-password} --ignore-not-found')
+    [[ "${STUB_SECRET:-}" != true ]] || printf 'postgres %s %s' "${STUB_APP-$(encoded 9)}" "${STUB_ADMIN-$(encoded 8)}"
+    ;;
+  '-n db exec -i postgres-0 -c postgres -- sh -c '*) cat > "${CALLS}.login" ;;
   '-n db get pvc data-postgres-0 -o name --ignore-not-found') [[ "${STUB_CLAIM:-}" != true ]] || echo persistentvolumeclaim/data-postgres-0 ;;
   'get crd servicemonitors.monitoring.coreos.com -o name --ignore-not-found') [[ "${STUB_OPERATOR:-}" != true ]] || echo crd/servicemonitors ;;
   'create namespace db --dry-run=client -o yaml') echo 'kind: Namespace' ;;
@@ -59,17 +64,26 @@ fi
 recipe() {
   : > "${CALLS}"
   : > "${APPLIED}"
-  rm -f "${CALLS}.openssl"
+  rm -f "${CALLS}.openssl" "${CALLS}.login"
   rc=0
   out="$("${NOTTY[@]}" bash scripts/recipes/postgres/install.sh --namespace db "$@" < /dev/null 2>&1)" || rc=$?
-  if grep -qE '[0-9]0{20}' <<< "${out}$(cat "${CALLS}")"; then fail "a password is in the output or in the arguments"; fi
+  # MDAw is the encoded form of 000.
+  if grep -qE '[0-9]0{20}|(MDAw){5}' <<< "${out}$(cat "${CALLS}")"; then fail "a password is in the output or in the arguments"; fi
   if grep -q '^helm ' "${CALLS}"; then fail "a call of Helm: $(cat "${CALLS}")"; fi
 }
 ok() {
   recipe "$@"
   [[ "${rc}" == 0 ]] || fail "the run with $* failed: ${out}"
 }
-writes() { grep -vE '^kubectl (.* )?(get|config|create namespace|rollout) ' "${CALLS}" || true; }
+writes() { grep -vE '^kubectl (.* )?(get|config|create namespace|rollout|exec) ' "${CALLS}" || true; }
+# logged_in <first digit>: the run tested the login with this password, after the server was ready.
+logged_in() {
+  # shellcheck disable=SC2016 # The shell in the container expands it.
+  [[ "$(tail -n 2 "${CALLS}")" == 'kubectl -n db rollout status statefulset/postgres --timeout=300s
+kubectl -n db exec -i postgres-0 -c postgres -- sh -c PGPASSWORD="$(cat)" psql -w -h "$(hostname)" -U app -d app -c "select 1"' ]] ||
+    fail "no login test at the end: $(cat "${CALLS}")"
+  [[ "$(cat "${CALLS}.login")" == "$(printf '%d%063d' "$1" 0)" ]] || fail "the login test used another password than ${1}000...0"
+}
 # refuses <text> [<option>...]: the run fails with this text and without a write.
 refuses() {
   recipe "${@:2}"
@@ -88,8 +102,8 @@ StatefulSet postgres
 ServiceMonitor postgres' ]] || fail "unexpected objects: $(objects)"
 [[ "$(writes)" == 'kubectl apply -f -
 kubectl create -f -
-kubectl apply -f -' && "$(tail -n 1 "${CALLS}")" == 'kubectl -n db rollout status statefulset/postgres --timeout=300s' ]] ||
-  fail "unexpected calls: $(cat "${CALLS}")"
+kubectl apply -f -' ]] || fail "unexpected calls: $(cat "${CALLS}")"
+logged_in 1
 has "  password: $(printf '1%063d' 0 | base64 | tr -d '\n')
   postgres-password: $(printf '2%063d' 0 | base64 | tr -d '\n')
 "
@@ -161,6 +175,7 @@ STUB_OPERATOR=true STUB_SECRET=true STUB_CLAIM=true ok
 [[ "$(writes)" == 'kubectl apply -f -
 kubectl apply -f -' && ! -e "${CALLS}.openssl" ]] || fail "unexpected calls of a rerun: $(writes)"
 sed '1,/^---$/d' "${APPLIED}" | cmp "${fixture}/first" -
+logged_in 9
 
 # After --uninstall and the delete of the claim, the kept passwords stay.
 STUB_SECRET=true ok
@@ -171,16 +186,42 @@ ok --storage=5Gi
 has 'requests: {storage: "5Gi"}'
 
 # A server that is not ready.
+kubectl="kubectl --kubeconfig ${KUBECONFIG} --context smoke"
+install='netcup-kube install postgres --namespace db'
+prints() { [[ "${out}" == *"$1"* ]] || fail "the output lacks '$1': ${out}"; }
 STUB_FAIL='rollout status' recipe
 [[ "${rc}" == 1 && "${out}" != *'Connection'* ]] || fail "the run passes without a ready server: ${out}"
-kubectl="kubectl --kubeconfig ${KUBECONFIG} --context smoke"
-for text in 'install postgres --namespace db --uninstall' "${kubectl} -n db delete pvc data-postgres-0" 'deletes all data' \
-  "${kubectl} -n db logs postgres-0 -c postgres" "${kubectl} -n db delete pod postgres-0"; do
-  [[ "${out}" == *"${text}"* ]] || fail "the recovery lacks '${text}': ${out}"
+for text in 'deletes all data' "${kubectl} -n db logs postgres-0 -c postgres" "${kubectl} -n db delete pod postgres-0" "
+  1. ${install} --uninstall
+  2. ${kubectl} -n db delete pvc data-postgres-0
+  3. ${install} --storage 20Gi"; do
+  prints "${text}"
 done
+# With --env-file, the printed recipe commands select the same target.
+NETCUP_KUBE_CONFIG_SOURCE='/a b/target.env' STUB_FAIL='rollout status' recipe --storage 5Gi
+prints "
+  1. ${install} --env-file /a\\ b/target.env --uninstall
+  2. ${kubectl} -n db delete pvc data-postgres-0
+  3. ${install} --env-file /a\\ b/target.env --storage 5Gi"
+
+# A Secret that does not fit the data: the server is ready, but the login fails.
+STUB_SECRET=true STUB_CLAIM=true STUB_FAIL='exec -i' recipe
+[[ "${rc}" == 1 && "${out}" != *'Connection details'* ]] || fail "the run passes without a login: ${out}"
+prints 'The login as the user app with the password in the Secret postgres failed.'
+prints 'Keep the claim data-postgres-0'
 
 # Refusals before the first change.
 STUB_CLAIM=true refuses 'The claim data-postgres-0 exists without the Secret postgres'
+prints "
+  1. ${install} --uninstall
+  2. ${kubectl} -n db delete pvc data-postgres-0"
+prints 'delete all data'
+NETCUP_KUBE_CONFIG_SOURCE='/a b/target.env' STUB_CLAIM=true refuses "1. ${install} --env-file /a\\ b/target.env --uninstall"
+incomplete='The Secret postgres in the namespace db needs a value in each of its keys password and postgres-password. Nothing was changed.'
+# A missing key and an empty value give the same output of kubectl.
+STUB_SECRET=true STUB_APP='' refuses "${incomplete}"
+STUB_SECRET=true STUB_ADMIN='' refuses "${incomplete}"
+STUB_SECRET=true STUB_APP='' STUB_ADMIN='' STUB_CLAIM=true refuses "${incomplete}"
 for read in 'get secret' 'get pvc' 'get crd'; do
   STUB_FAIL="${read}" refuses 'Could not read the cluster state. Nothing was changed.'
 done

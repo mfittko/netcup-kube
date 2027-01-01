@@ -27,7 +27,7 @@ Environment:
 Notes:
   - The server has the database app and its owner, the user app. All objects have the name postgres.
   - The Secret postgres holds the generated passwords: password (user app) and postgres-password (administrator).
-    A rerun keeps them.
+    A rerun keeps them. Each run ends with a test login as the user app.
   - Guide: scripts/recipes/postgres/README.md
 EOF
 }
@@ -88,13 +88,25 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   exit 0
 fi
 
-secret="$(read_object -n "${NAMESPACE}" get secret postgres -o name)"
-if [[ -z "${secret}" ]]; then
+install_command="netcup-kube install postgres --namespace ${NAMESPACE}"
+[[ -z "${NETCUP_KUBE_CONFIG_SOURCE:-}" ]] ||
+  printf -v install_command '%s --env-file %q' "${install_command}" "${NETCUP_KUBE_CONFIG_SOURCE}"
+
+secret="$(read_object -n "${NAMESPACE}" get secret postgres \
+  -o 'jsonpath={.metadata.name} {.data.password} {.data.postgres-password}')"
+if [[ -n "${secret}" ]]; then
+  # With one empty value, admin_password stays empty, whichever key it is.
+  read -r _ app_password admin_password <<< "${secret}"
+  [[ -n "${admin_password}" ]] ||
+    die "The Secret postgres in the namespace ${NAMESPACE} needs a value in each of its keys password and postgres-password. Nothing was changed. Restore the original values of both keys, then rerun the install."
+  app_password="$(base64 -d <<< "${app_password}")"
+else
   claim="$(read_object -n "${NAMESPACE}" get pvc data-postgres-0 -o name)"
   # The server sets the passwords only at the first start, so new ones would not fit the data.
   [[ -z "${claim}" ]] ||
-    die "The claim data-postgres-0 exists without the Secret postgres in the namespace ${NAMESPACE}. Nothing was changed. Restore the Secret with its keys password and postgres-password. If you do not need the data, delete the claim:
-  ${kubectl} -n ${NAMESPACE} delete pvc data-postgres-0"
+    die "The claim data-postgres-0 exists without the Secret postgres in the namespace ${NAMESPACE}. Nothing was changed. Restore the Secret with its keys password and postgres-password. If you do not need the data, run these steps with the same target, then rerun the install. They delete all data of the server:
+  1. ${install_command} --uninstall
+  2. ${kubectl} -n ${NAMESPACE} delete pvc data-postgres-0"
   if ! app_password="$(openssl rand -hex 32)" || ! admin_password="$(openssl rand -hex 32)"; then
     die "Could not generate the passwords. Nothing was changed. Install openssl, then rerun the install."
   fi
@@ -122,9 +134,15 @@ k -n "${NAMESPACE}" rollout status statefulset/postgres --timeout=300s ||
 If the server has worked before, keep the claim. After you fix the cause, delete the pod, because Kubernetes does not replace a pod that never became ready:
   ${kubectl} -n ${NAMESPACE} delete pod postgres-0
 If this is the first installation, for example after an interrupted first start, run these steps with the same target. The second one deletes all data of the server:
-  1. netcup-kube install postgres --namespace ${NAMESPACE} --uninstall
+  1. ${install_command} --uninstall
   2. ${kubectl} -n ${NAMESPACE} delete pvc data-postgres-0
-  3. netcup-kube install postgres --namespace ${NAMESPACE}, with the options of this run"
+  3. ${install_command} --storage ${STORAGE}"
+
+# The readiness probe needs no password, because the image trusts 127.0.0.1. The address of the pod needs one.
+# shellcheck disable=SC2016 # The shell in the container expands it.
+printf '%s' "${app_password}" | k -n "${NAMESPACE}" exec -i postgres-0 -c postgres -- \
+  sh -c 'PGPASSWORD="$(cat)" psql -w -h "$(hostname)" -U app -d app -c "select 1"' > /dev/null ||
+  die "The login as the user app with the password in the Secret postgres failed. The server runs, and the output above names the cause. Keep the claim data-postgres-0. If the password does not fit the data, restore the original Secret, then rerun the install."
 
 log "PostgreSQL is ready."
 echo

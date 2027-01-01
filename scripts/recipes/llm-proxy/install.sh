@@ -94,7 +94,8 @@ Environment:
 Notes:
   - Recommended: provide secrets via env vars or interactive prompts (not CLI flags).
   - The recipe refuses before the first change when the database URL is missing or belongs to another driver,
-    and when --database-url is given without --create-secret.
+    when the server of 'netcup-kube install postgres' is needed and not ready, and when --database-url is given
+    without --create-secret.
     Guide: scripts/recipes/llm-proxy/README.md, section "Database".
   - Temporary: this recipe currently forces image.pullPolicy=Always to ensure republished image tags are pulled.
     Once automated patch releases (immutable tags) are in place, we should revert to the chart default (IfNotPresent).
@@ -385,6 +386,20 @@ PLATFORM_NS="${NAMESPACE_PLATFORM}"
 refuse_database() {
   die "$1 Nothing was changed. $2 Guide: scripts/recipes/llm-proxy/README.md, section \"Database\"."
 }
+# url_encode <text>: percent-encodes each byte that is not unreserved in a URL.
+url_encode() {
+  local LC_ALL=C i char code out=""
+  for ((i = 0; i < ${#1}; i++)); do
+    char="${1:i:1}"
+    if [[ "${char}" != [A-Za-z0-9._~-] ]]; then
+      printf -v code '%d' "'${char}"
+      # Some versions of bash give a negative number for a byte above 127.
+      printf -v char '%%%02X' "$((code & 255))"
+    fi
+    out+="${char}"
+  done
+  printf '%s' "${out}"
+}
 [[ "${CREATE_SECRET}" == "true" || -z "${DATABASE_URL}" ]] ||
   refuse_database "A database URL needs --create-secret." \
     "To store this URL, pass --create-secret. To use the stored URL, leave out --database-url and LLM_PROXY_DATABASE_URL."
@@ -397,7 +412,13 @@ if [[ "${CREATE_SECRET}" == "true" && "${DB_DRIVER}" == "postgres" && -z "${DATA
   [[ -n "${pg_service}" && -n "${pg_password}" ]] ||
     refuse_database "The namespace ${PLATFORM_NS} has no PostgreSQL server with the Service and the Secret postgres." \
       "Run 'netcup-kube install postgres' first, or set LLM_PROXY_DATABASE_URL for another server."
-  DATABASE_URL="postgres://app:${pg_password}@postgres.${PLATFORM_NS}.svc.cluster.local:5432/app?sslmode=disable"
+  # A failed first start of the server leaves the Service and the Secret.
+  pg_ready="$(k get statefulset postgres -n "${PLATFORM_NS}" -o 'jsonpath={.status.readyReplicas}' --ignore-not-found)" ||
+    refuse_database "Could not read the StatefulSet postgres in the namespace ${PLATFORM_NS}." "${retry}"
+  [[ "${pg_ready:-0}" != 0 ]] ||
+    refuse_database "The PostgreSQL server postgres in the namespace ${PLATFORM_NS} is not ready." \
+      "Repair it with scripts/recipes/postgres/README.md, section \"When the server is not ready\", then rerun the recipe with --create-secret."
+  DATABASE_URL="postgres://app:$(url_encode "${pg_password}")@postgres.${PLATFORM_NS}.svc.cluster.local:5432/app?sslmode=disable"
   log "Using the PostgreSQL server postgres in the namespace ${PLATFORM_NS}"
 fi
 if [[ "${DB_DRIVER}" != "sqlite" ]]; then

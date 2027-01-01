@@ -24,7 +24,14 @@ The user `app` owns its database and has no administrator rights.
 - `--namespace` selects another namespace. `g-way` looks for the server only in `platform`.
 - `--storage` sets the size of the volume (default: `DEFAULT_STORAGE_POSTGRES` in [recipes.conf](../recipes.conf)). It applies only to the first installation. Kubernetes refuses a later change, so pass the same value in every run.
 
-A rerun keeps the passwords and the data. The server sets the passwords only at the first start, so a change of the Secret alone does not change them. If the claim `data-postgres-0` exists without the Secret, the recipe refuses and changes nothing.
+A rerun keeps the passwords and the data. The server sets the passwords only at the first start, so a change of the Secret alone does not change them. At the end of each run, the recipe tests a login as the user `app` with the password in the Secret. If it fails, keep the claim. If the password does not fit the data, restore the original Secret and run the recipe again.
+
+The recipe refuses and changes nothing in these cases:
+
+| Case | Next step |
+|---|---|
+| The Secret has no value for `password` or `postgres-password` | Restore the original values of both keys |
+| The claim `data-postgres-0` exists without the Secret | Restore the Secret. If you do not need the data, run the printed steps, which uninstall the server and delete the claim. |
 
 An old Bitnami release `postgres` stays untouched. Its objects have the name `postgres-postgresql`, and this recipe copies no data from it.
 
@@ -59,11 +66,11 @@ kubectl -n platform logs postgres-0 -c postgres
 
 If the server has worked before, keep the claim. Fix the cause, then delete the pod `postgres-0`, because Kubernetes does not replace a pod that never became ready.
 
-If the first start was interrupted, the data is incomplete, and the server never becomes ready. Start again. Step 2 deletes all data of this server.
+If the first start was interrupted, the data is incomplete, and the server never becomes ready. Start again with the printed commands, which contain the namespace, the `--env-file` and the `--storage` of your run. Step 2 deletes all data of this server.
 
 1. `netcup-kube install postgres --uninstall`
 2. `kubectl -n platform delete pvc data-postgres-0`
-3. `netcup-kube install postgres`
+3. `netcup-kube install postgres --storage 20Gi`
 
 The passwords stay the same, because the Secret stays.
 

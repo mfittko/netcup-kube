@@ -128,6 +128,7 @@ Before the first change, the recipe checks the database settings. It refuses in 
 | Case | Next step |
 |---|---|
 | The namespace `platform` has no server of the recipe `postgres` | Run `netcup-kube install postgres`, or set `LLM_PROXY_DATABASE_URL` |
+| The server of the recipe `postgres` is not ready | See [When the server is not ready](../postgres/README.md#when-the-server-is-not-ready), then run the recipe again |
 | The URL is missing | Pass `--create-secret`. For `mysql` and for an external server, also set `LLM_PROXY_DATABASE_URL`. |
 | The URL belongs to another driver | g-way still uses the other database. Pass its driver with `--db-driver` to keep it. To change from MySQL to PostgreSQL, see [Move from MySQL to PostgreSQL](#move-from-mysql-to-postgresql). |
 | `LLM_PROXY_DATABASE_URL` or `--database-url` is set without `--create-secret`, for each driver | Pass `--create-secret` to store this URL, or unset it to use the stored URL |
@@ -374,8 +375,17 @@ If `redis.external.addr` in the output of step 1 contains `-redis-events-master`
    For an external database and for the old dedicated MySQL server, also pass the stored database URL again:
 
    ```bash
-   export LLM_PROXY_DATABASE_URL="$(kubectl -n platform get secret llm-proxy-secrets -o jsonpath='{.data.DATABASE_URL}' | base64 -d)"
+   LLM_PROXY_DATABASE_URL="$(kubectl -n platform get secret llm-proxy-secrets -o jsonpath='{.data.DATABASE_URL}' | base64 -d)"
+   if [ -n "$LLM_PROXY_DATABASE_URL" ]; then
+     export LLM_PROXY_DATABASE_URL
+     echo "The database URL is set."
+   else
+     unset LLM_PROXY_DATABASE_URL
+     echo "Stop: could not read the database URL. Restore the cluster access, then run these lines again." >&2
+   fi
    ```
+
+   Continue only after the output `The database URL is set.` Without the URL, the recipe can move g-way to the PostgreSQL server in the cluster.
 
    Run the recipe with `--create-secret` and all options from step 1. `LLM_PROXY_ENCRYPTION_KEY` must not be set, because it would replace the key. The pods restart.
 
@@ -492,7 +502,7 @@ Until the old releases are removed, the Redis dashboard shows the old and the ne
 
 This way works as long as the old releases exist. If the dispatcher runs, pause the traffic and do the check of step 1 with the pod `llm-proxy-redis-events-0`.
 
-If g-way uses PostgreSQL, the old version of the recipe needs more settings, because it does not know the server of the recipe `postgres` and installs MySQL by default. Before its run, export `LLM_PROXY_DATABASE_URL` with the stored URL as in step 9 of [Update](#update). Add `--create-secret --db-driver postgres` to the run, and unset the variable after it.
+If g-way uses PostgreSQL, the old version of the recipe needs more settings, because it does not know the server of the recipe `postgres` and installs MySQL by default. Before its run, export `LLM_PROXY_DATABASE_URL` with the stored URL as in step 9 of [Update](#update), and continue only after the output that the URL is set. Add `--create-secret --db-driver postgres` to the run, and unset the variable after it.
 
 Then run the recipe from the last version of this repository that uses the Bitnami chart, with `--enable-redis` and all other options of your installation:
 
