@@ -608,7 +608,7 @@ if [[ "${DB_DRIVER}" != "sqlite" ]]; then
   )
 fi
 
-if [[ -n "${redis_events_addr}" && "${event_bus_backend}" == "redis-streams" ]]; then
+if [[ -n "${redis_events_addr}" ]]; then
   HELM_ARGS+=(
     --set-string "redis.external.addr=${redis_events_addr}"
     --set "redis.external.db=0"
