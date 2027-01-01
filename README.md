@@ -113,7 +113,7 @@ Manage a second cluster
    ```bash
    ./bin/netcup-kube ssh tunnel start --env-file ~/.config/netcup-kube/b/b.env
    ./bin/netcup-kube target inspect --env-file ~/.config/netcup-kube/b/b.env --check
-   ./bin/netcup-kube install redis --env-file ~/.config/netcup-kube/b/b.env
+   ./bin/netcup-kube install postgres --env-file ~/.config/netcup-kube/b/b.env
    ```
 5) For commands on the second server, use `remote --config`: `./bin/netcup-kube remote --config ~/.config/netcup-kube/b/b.env install argo-cd --host cd.example.com`
 

@@ -26,7 +26,7 @@ Override the defaults with the flags of the recipe. `netcup-kube install <recipe
 
 ```bash
 # Use custom storage size
-netcup-kube install redis --storage 20Gi
+netcup-kube install postgres --storage 50Gi
 
 # Use custom namespace
 netcup-kube install kube-prometheus-stack --namespace my-monitoring
@@ -38,7 +38,6 @@ netcup-kube install postgres --namespace prod-db --storage 50Gi
 ## Available Recipes
 
 - **kube-prometheus-stack**: Grafana + Prometheus + Alertmanager monitoring stack (update and way back: [kube-prometheus-stack/README.md](kube-prometheus-stack/README.md))
-- **redis**: Redis with Prometheus metrics
 - **postgres**: One PostgreSQL server with the official image and Prometheus metrics (see [postgres/README.md](postgres/README.md))
 - **argo-cd**: GitOps continuous delivery
 - **gway**: Install gway from its Helm chart (Secret-backed config; uses the server of the recipe `postgres` by default; `--enable-redis` adds two own Redis servers; see [gway/README.md](gway/README.md))
@@ -64,7 +63,7 @@ netcup-kube install kube-prometheus-stack
 netcup-kube remote --host kube.example.com install kube-prometheus-stack
 
 # With custom options
-netcup-kube install redis --storage 20Gi
+netcup-kube install postgres --storage 50Gi
 netcup-kube install kube-prometheus-stack --namespace my-monitoring
 ```
 

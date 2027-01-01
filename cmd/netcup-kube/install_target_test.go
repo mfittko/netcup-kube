@@ -148,12 +148,12 @@ func TestInstallSendsEveryCallToB(t *testing.T) {
 		tools []string
 	}{
 		{"kubectl recipe", []string{"argo-cd"}, []string{"kubectl"}},
-		{"helm recipe", []string{"redis"}, []string{"kubectl", "helm"}},
+		{"helm recipe", []string{"metoro"}, []string{"kubectl", "helm"}},
 		{"typed operation", []string{"gha-runners", "--repo", "owner/repo"}, []string{"kubectl", "helm"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newInstallFixture(t)
-			res := runCLI(t, f.cwd, append(f.env, "GITHUB_PAT=fixture"), append(append([]string{"install"}, tc.args...), "--env-file", f.bEnv)...)
+			res := runCLI(t, f.cwd, append(f.env, "GITHUB_PAT=fixture", "METORO_BEARER_TOKEN=fixture"), append(append([]string{"install"}, tc.args...), "--env-file", f.bEnv)...)
 			if res.code != 0 {
 				t.Fatalf("exit %d stdout %s stderr %s", res.code, res.stdout, res.stderr)
 			}
@@ -964,36 +964,36 @@ func TestRemoteSelectsServer(t *testing.T) {
 		args []string
 		want string // user@host, "" for a refusal, or the unresolved reference that refuses
 	}{
-		{[]string{"remote", "--config", ambient, "install", "redis"}, "unresolved ${TUNNEL_HOST}"},
-		{[]string{"remote", "--host", "b-host.example", "--config", ambient, "install", "redis"}, "unresolved ${TUNNEL_HOST}"},
-		{[]string{"remote", "--config", file("user.env", "MGMT_HOST=b-mgmt.example\nMGMT_USER=${DEFAULT_USER}\n"), "install", "redis"}, "unresolved ${DEFAULT_USER}"},
-		{[]string{"remote", "--config", file("assigned.env", "TUNNEL_HOST=b-mgmt.example\nMGMT_HOST=${TUNNEL_HOST}\n"), "install", "redis"}, "cubeadmin@b-mgmt.example"},
-		{[]string{"remote", "--config", file("other.env", "MGMT_HOST=${B_HOST}\n"), "install", "redis"}, "cubeadmin@b-mgmt.example"},
-		{[]string{"remote", "--host", "b-host.example", "--config", "none.env", "install", "redis"}, "cubeadmin@b-host.example"},
+		{[]string{"remote", "--config", ambient, "install", "argo-cd"}, "unresolved ${TUNNEL_HOST}"},
+		{[]string{"remote", "--host", "b-host.example", "--config", ambient, "install", "argo-cd"}, "unresolved ${TUNNEL_HOST}"},
+		{[]string{"remote", "--config", file("user.env", "MGMT_HOST=b-mgmt.example\nMGMT_USER=${DEFAULT_USER}\n"), "install", "argo-cd"}, "unresolved ${DEFAULT_USER}"},
+		{[]string{"remote", "--config", file("assigned.env", "TUNNEL_HOST=b-mgmt.example\nMGMT_HOST=${TUNNEL_HOST}\n"), "install", "argo-cd"}, "cubeadmin@b-mgmt.example"},
+		{[]string{"remote", "--config", file("other.env", "MGMT_HOST=${B_HOST}\n"), "install", "argo-cd"}, "cubeadmin@b-mgmt.example"},
+		{[]string{"remote", "--host", "b-host.example", "--config", "none.env", "install", "argo-cd"}, "cubeadmin@b-host.example"},
 		{[]string{"--env-file", f.bEnv, "remote", "run", "pair"}, ""},
 		{[]string{"remote", "run", "--env-file", f.bEnv, "pair"}, ""},
 		{[]string{"remote", "git", "--env-file", f.bEnv}, ""},
-		{[]string{"--env-file", f.bEnv, "remote", "install", "redis"}, ""},
-		{[]string{"remote", "install", "--env-file=" + f.bEnv, "redis"}, ""},
-		{[]string{"remote", "install", "--config", "", "redis"}, ""},
-		{[]string{"remote", "--config=", "install", "redis"}, ""},
-		{[]string{"remote", "install", "--host", "--no-tty", "redis"}, ""},
+		{[]string{"--env-file", f.bEnv, "remote", "install", "argo-cd"}, ""},
+		{[]string{"remote", "install", "--env-file=" + f.bEnv, "argo-cd"}, ""},
+		{[]string{"remote", "install", "--config", "", "argo-cd"}, ""},
+		{[]string{"remote", "--config=", "install", "argo-cd"}, ""},
+		{[]string{"remote", "install", "--host", "--no-tty", "argo-cd"}, ""},
 		{[]string{"remote", "install", "--config"}, ""},
 		{[]string{"remote", "--config=", "run", "pair"}, ""},
 		{[]string{"remote", "--host=", "--config", f.bEnv, "git"}, ""},
-		{[]string{"remote", "install", "redis", "--env-file", f.bEnv}, ""},
-		{[]string{"remote", "install", "redis", "--env-file=" + f.bEnv}, ""},
-		{[]string{"remote", "install", "redis", "--config", f.bEnv}, ""},
-		{[]string{"remote", "--pubkey", "k", "--config", f.bEnv, "install", "redis"}, ""},
-		{[]string{"--dry-run", "remote", "--config", f.bEnv, "install", "redis"}, "b-user@b-mgmt.example"},
-		{[]string{"remote", "install", "--dry-run-write-files", "--host", "b-host.example", "redis"}, "a-user@b-host.example"},
-		{[]string{"remote", "--config", f.bEnv, "install", "redis", "--env-file", "server.env"}, "b-user@b-mgmt.example"},
-		{[]string{"remote", "--config", f.bEnv, "install", "redis"}, "b-user@b-mgmt.example"},
-		{[]string{"remote", "--config=" + f.bEnv, "install", "redis"}, "b-user@b-mgmt.example"},
-		{[]string{"remote", "install", "--config", f.bEnv, "--env-file", f.bEnv, "redis"}, "b-user@b-mgmt.example"},
-		{[]string{"remote", "--host", "b-host.example", "--user", "ops", "install", "redis"}, "ops@b-host.example"},
-		{[]string{"remote", "--host", "b-host.example", "run", "--env-file", f.bEnv, "install", "redis"}, "a-user@b-host.example"},
-		{[]string{"remote", "install", "redis"}, "a-user@a-mgmt.example"},
+		{[]string{"remote", "install", "argo-cd", "--env-file", f.bEnv}, ""},
+		{[]string{"remote", "install", "argo-cd", "--env-file=" + f.bEnv}, ""},
+		{[]string{"remote", "install", "argo-cd", "--config", f.bEnv}, ""},
+		{[]string{"remote", "--pubkey", "k", "--config", f.bEnv, "install", "argo-cd"}, ""},
+		{[]string{"--dry-run", "remote", "--config", f.bEnv, "install", "argo-cd"}, "b-user@b-mgmt.example"},
+		{[]string{"remote", "install", "--dry-run-write-files", "--host", "b-host.example", "argo-cd"}, "a-user@b-host.example"},
+		{[]string{"remote", "--config", f.bEnv, "install", "argo-cd", "--env-file", "server.env"}, "b-user@b-mgmt.example"},
+		{[]string{"remote", "--config", f.bEnv, "install", "argo-cd"}, "b-user@b-mgmt.example"},
+		{[]string{"remote", "--config=" + f.bEnv, "install", "argo-cd"}, "b-user@b-mgmt.example"},
+		{[]string{"remote", "install", "--config", f.bEnv, "--env-file", f.bEnv, "argo-cd"}, "b-user@b-mgmt.example"},
+		{[]string{"remote", "--host", "b-host.example", "--user", "ops", "install", "argo-cd"}, "ops@b-host.example"},
+		{[]string{"remote", "--host", "b-host.example", "run", "--env-file", f.bEnv, "install", "argo-cd"}, "a-user@b-host.example"},
+		{[]string{"remote", "install", "argo-cd"}, "a-user@a-mgmt.example"},
 	} {
 		t.Run(strings.ReplaceAll(strings.Join(tc.args, " "), f.bDir, "B"), func(t *testing.T) {
 			if err := os.RemoveAll(f.remoteLog); err != nil {
@@ -1014,10 +1014,10 @@ func TestRemoteSelectsServer(t *testing.T) {
 				}
 				return
 			}
-			call := "'install' 'redis'"
+			call := "'install' 'argo-cd'"
 			for _, arg := range tc.args {
 				if strings.HasPrefix(arg, "--dry-run") {
-					call = "'install' '" + arg + "' 'redis'"
+					call = "'install' '" + arg + "' 'argo-cd'"
 				}
 			}
 			if res.code != 0 || !strings.Contains(log, call) || strings.Count(log, ".example") != strings.Count(log, tc.want) {

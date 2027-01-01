@@ -7,7 +7,7 @@
 - Normal updates come on Monday (UTC), when the release is at least 7 days old. At most 3 of these pull requests are open at the same time.
 - Security updates come with the next daily run.
 - The issue "Dependency Dashboard" lists all updates. Tick an update there to get its pull request with the next run. Two groups wait there for the tick:
-  - Updates that need an approval: a new minor or major version of Stalwart and of the image `redis`, and a new major version of the image `postgres` and of the charts for monitoring and Redis. A new patch of the image `redis` gets no pull request, because `IMAGE_REDIS` names only the minor version. [A restart of the pod](../scripts/recipes/gway/README.md#restart-for-a-patch) loads it. The same applies to a new minor release of `postgres`, because `IMAGE_POSTGRES` names only the major version: [load a new minor release](../scripts/recipes/postgres/README.md#load-a-new-minor-release).
+  - Updates that need an approval: a new minor or major version of Stalwart and of the image `redis`, and a new major version of the image `postgres` and of the chart for monitoring. A new patch of the image `redis` gets no pull request, because `IMAGE_REDIS` names only the minor version. [A restart of the pod](../scripts/recipes/gway/README.md#restart-for-a-patch) loads it. The same applies to a new minor release of `postgres`, because `IMAGE_POSTGRES` names only the major version: [load a new minor release](../scripts/recipes/postgres/README.md#load-a-new-minor-release).
   - Updates without a release date. The registry `ghcr.io`, which holds the Trivy image, gives no dates. Single versions on `docker.io` can also have no date.
 - A run by hand ignores the Monday schedule: `gh workflow run renovate.yml`. The other rules still apply.
 
@@ -28,7 +28,7 @@ Put one of these comments directly above the entry. The test `tests/integration/
 # not covered: <reason>
 ```
 
-After `depName`, `registryUrl=<url>` names a Helm repository, and `extractVersion=<regex>` cuts the version out of a release tag, in this order. Prefer a source with release dates. The Bitnami charts use `docker.io/bitnamicharts`, because the Helm index of Bitnami doubles the memory that Renovate needs.
+After `depName`, `registryUrl=<url>` names a Helm repository, and `extractVersion=<regex>` cuts the version out of a release tag, in this order. Prefer a source with release dates.
 
 ## Set up the GitHub app
 

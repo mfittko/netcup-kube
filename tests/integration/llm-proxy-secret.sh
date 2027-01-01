@@ -13,7 +13,6 @@ cat > "${KUBECONFIG}" << 'JSON'
 JSON
 export PATH="${fixture}:${PATH}"
 export DRY_RUN=true
-export LLM_PROXY_USE_PLATFORM_REDIS=false
 export LLM_PROXY_ENABLE_METRICS=false
 export LLM_PROXY_MANAGEMENT_TOKEN=smoke-secret-sentinel
 export LLM_PROXY_ENCRYPTION_KEY=smoke-key-sentinel
@@ -248,7 +247,7 @@ STUB_URL="${mysql}" db_refuses "${wrong} mysql" --create-secret --db-driver mysq
 grep -qF 'A run with --create-secret does not use the stored URL. Set LLM_PROXY_DATABASE_URL to a URL for the driver mysql.' "${fixture}/output" ||
   db_fail "the refusal with --create-secret lacks the remedy: $(cat "${fixture}/output")"
 if grep -q 'To keep the stored URL' "${fixture}/output"; then db_fail "the refusal with --create-secret offers the stored URL"; fi
-for option in --mysql-storage --force-mysql-upgrade --use-platform-postgres; do
+for option in --mysql-storage --force-mysql-upgrade --use-platform-postgres --use-platform-redis; do
   db_run "${option}"
   grep -q "Unknown argument: ${option}" "${fixture}/output" && [[ "${rc}" == 1 && ! -s "${STUB_LOG}" ]] || db_fail "accepted ${option}"
 done

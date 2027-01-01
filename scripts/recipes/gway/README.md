@@ -298,7 +298,7 @@ The old name keeps working while the clients move. Each run sets the complete li
 
 ## Update
 
-`CHART_VERSION_LLM_PROXY` in [recipes.conf](../recipes.conf) pins one gway version for the chart and the image. A run of the recipe updates the installation to this version. These steps describe the update from 0.3.0 to 0.6.0. They are not tested in a cluster yet. PostgreSQL gets no new migration. MySQL gets one, which gway runs at its start.
+`CHART_VERSION_LLM_PROXY` in [recipes.conf](../recipes.conf) pins one gway version for the chart and the image. A run of the recipe updates the installation to this version. These steps describe the update from 0.3.0 to 0.6.0. The update ran on one cluster with PostgreSQL. It is not tested with MySQL. PostgreSQL gets no new migration. MySQL gets one, which gway runs at its start.
 
 For an installation before 0.3.0, check out the commit 592f8fe, run `make build-go`, and follow the section Update of its README with `./bin/netcup-kube`. That recipe installs 0.3.0. Then continue here.
 
@@ -322,7 +322,7 @@ If `redis.external.addr` in the output of step 1 contains `-redis-events-master`
    | `ingress.hosts` | `--host` with all names |
    | `admin.ingress.hosts` | `--admin-host` with all names |
    | `env.DB_DRIVER` | `--db-driver` with this value. If the value is missing, use `sqlite`. |
-   | `env.LLM_PROXY_EVENT_BUS: redis-streams` | `--enable-redis`. If `redis.external.addr` starts with `redis-master.`, use `--use-platform-redis`. |
+   | `env.LLM_PROXY_EVENT_BUS: redis-streams` | `--enable-redis`. If `redis.external.addr` starts with `redis-master.`: `--enable-redis`. The run moves gway to new, empty servers. |
    | `metrics.serviceMonitor.enabled: true` | `--enable-metrics` |
    | `metrics.redisDashboard.enabled: true` | `--enable-redis-dashboard` |
    | `dispatcher.enabled: true` | `--enable-dispatcher` |
@@ -589,9 +589,7 @@ This means:
 - `env.LLM_PROXY_EVENT_BUS=in-memory`
 - No Redis-backed HTTP cache
 
-To use Redis, either:
-- Enable platform Redis usage via `LLM_PROXY_USE_PLATFORM_REDIS=true` (only works when it does **not** require AUTH), or
-- Install two dedicated Redis servers with AUTH disabled (insecure) via `--enable-redis` or `LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH=true`.
+To use Redis, install two dedicated Redis servers with AUTH disabled (insecure) via `--enable-redis` or `LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH=true`.
 
 The dedicated servers use the official image `redis` with a metrics exporter. `<release>-redis-events` writes each event to an append-only file on a volume. `<release>-redis-cache` writes nothing to disk. Every pod of the cluster can reach both servers. With `--enable-redis`, the release name must be a lowercase DNS label of at most 39 characters that starts with a letter.
 
@@ -608,29 +606,12 @@ An installation from an earlier version of the recipe: [Move the dedicated Redis
 This recipe can use dependencies that other recipes installed in the namespace `platform`:
 
 - **PostgreSQL** (default): see [Database](#database).
-- **Redis** (only when `LLM_PROXY_USE_PLATFORM_REDIS=true`): If `svc/redis-master` exists and Redis does **not** require AUTH, the recipe configures:
-
-  - `env.LLM_PROXY_EVENT_BUS=redis-streams`
-  - `env.REDIS_ADDR=redis-master.platform.svc.cluster.local:6379`
-  - Redis-backed HTTP cache (`env.HTTP_CACHE_BACKEND=redis`)
 - **Prometheus**: The recipe always enables these parts, because [values.yaml](values.yaml) sets them:
 
   - Prometheus metrics at `/metrics/prometheus` on the service inside the cluster
   - Service annotations for vanilla Prometheus scraping
 
   `LLM_PROXY_ENABLE_METRICS=true` adds a ServiceMonitor for automatic scraping and the alert rules when the Prometheus Operator is present, for example from `kube-prometheus-stack`. The value `false` only omits these two objects.
-
-If Redis appears to require AUTH (Bitnami Redis `secret/redis` exists), the recipe keeps `env.LLM_PROXY_EVENT_BUS=in-memory` because the recipe does not pass a Redis password to gway.
-
-Control platform auto-usage:
-
-```bash
-# Disable auto-usage of platform dependencies (and rely on defaults).
-# LLM_PROXY_ENABLE_METRICS=false only omits the ServiceMonitor and the alert rules. The metrics page stays on.
-LLM_PROXY_USE_PLATFORM_REDIS=false \
-LLM_PROXY_ENABLE_METRICS=false \
-netcup-kube install gway
-```
 
 ## Chart source
 

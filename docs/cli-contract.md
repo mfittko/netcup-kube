@@ -89,7 +89,6 @@ netcup-kube install <recipe> [recipe-options]
   - Then the run tests a login as the user `app` with the password in the Secret. When the login fails, the run fails.
   - `--uninstall` keeps the claim and the Secret.
   - Access, minor releases and recovery: [scripts/recipes/postgres/README.md](../scripts/recipes/postgres/README.md).
-- `redis` — Install Redis (Bitnami Helm chart)
 - `gway` — Install gway (Helm chart; Secret-backed config)
   - Application Secret reconciliation runs inside the current CLI executable.
     Direct scripts require `bin/netcup-kube` (or `NETCUP_KUBE_BIN`); help remains binary-free.
@@ -293,6 +292,8 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 **Migration: `gway` uses PostgreSQL and installs no MySQL**
 - Earlier versions installed a dedicated MySQL server by default. Such an installation needs `--db-driver mysql` in each run until the [move to PostgreSQL](../scripts/recipes/gway/README.md#move-from-mysql-to-postgresql). Without the option, a run without `--create-secret` refuses before the first change, except when the Secret already has the key `DATABASE_URL_POSTGRES` from an earlier move. Then the run moves `gway` to PostgreSQL. A run with `--create-secret` and without `LLM_PROXY_DATABASE_URL` moves `gway` to the server of the recipe `postgres` when that server is ready. It copies no data, so the old projects and tokens stop working. When that server does not exist or is not ready, the run refuses before the first change.
 - The options `--mysql-storage`, `--force-mysql-upgrade` and `--use-platform-postgres` of `gway` and `--password` of `postgres` are removed and refuse. The variables `LLM_PROXY_MYSQL_STORAGE`, `LLM_PROXY_FORCE_MYSQL_UPGRADE`, `LLM_PROXY_USE_PLATFORM_POSTGRES` and `LLM_PROXY_POSTGRES_SSLMODE` have no effect.
+
+**Migration: the recipe `redis` and `--use-platform-redis` are removed.** The option refuses. `LLM_PROXY_USE_PLATFORM_REDIS` has no effect: without `--enable-redis`, the next run moves `gway` to the in-memory event bus without a Redis cache. Pass `--enable-redis` to get two own servers, which start empty. An installed release `redis` keeps running. Remove it with `helm -n <namespace> uninstall redis`, which keeps its volume.
 
 **Migration: `gway` publishes only `/v1` and `/health`**
 - Earlier versions published every path of each `--host` name. After the next run of the recipe, `/manage`, `/metrics`, `/ready` and `/live` answer 404 on these names. The `--admin-host` names keep the path `/`.
