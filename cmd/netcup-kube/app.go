@@ -45,13 +45,13 @@ var appCmd = &cobra.Command{
 	Short: "Stop, start, inspect, check and enter an installed recipe",
 	Long: `Stop, start, inspect, check and enter an installed recipe, or copy one of its passwords.
 
-Recipes: cloudroom, g-way (alias: llm-proxy), market-signals. The file app.conf in the recipe folder
+Recipes: cloudroom, gway, market-signals. The file app.conf in the recipe folder
 declares the workloads. The selection flags follow the rules of 'netcup-kube target'.
 stop and start need a confirmation on a terminal, or CONFIRM=true without one.
 
 Examples:
-  netcup-kube app status g-way --env-file deploy/b.env
-  netcup-kube app check g-way --env-file deploy/b.env --output json
+  netcup-kube app status gway --env-file deploy/b.env
+  netcup-kube app check gway --env-file deploy/b.env --output json
   netcup-kube app stop cloudroom --dry-run
   netcup-kube app secret market-signals login`,
 	// Replaces the root hook: like the target commands, app reads only its own selection inputs.
@@ -92,7 +92,7 @@ type appConf struct {
 	Version   string            // optional: the key in recipes.conf that holds the pinned version
 	Checks    map[string]string // optional: for the name of an Ingress, the path that must answer
 
-	recipe string // the name that the documentation uses
+	recipe string // the name of the recipe and of its folder
 	pinned string // set by loadPinnedApps; empty without Version
 }
 
@@ -116,12 +116,8 @@ func loadAppConf(recipe string) (*appConf, error) {
 	if err != nil {
 		return nil, err
 	}
-	folder, name := recipe, recipe
-	if recipe == "g-way" || recipe == "llm-proxy" {
-		folder, name = "llm-proxy", "g-way" // As in install, the folder keeps the old name.
-	}
-	dir := filepath.Join(root, "scripts", "recipes", folder)
-	if _, err := os.Stat(filepath.Join(dir, "install.sh")); err != nil || filepath.Base(folder) != folder {
+	dir := filepath.Join(root, "scripts", "recipes", recipe)
+	if _, err := os.Stat(filepath.Join(dir, "install.sh")); err != nil || filepath.Base(recipe) != recipe {
 		return nil, fmt.Errorf("unknown recipe: %s", recipe)
 	}
 	path := filepath.Join(dir, "app.conf")
@@ -132,7 +128,7 @@ func loadAppConf(recipe string) (*appConf, error) {
 	if err != nil {
 		return nil, err
 	}
-	conf := &appConf{recipe: name}
+	conf := &appConf{recipe: recipe}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(conf); err != nil {

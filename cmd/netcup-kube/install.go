@@ -37,7 +37,7 @@ Available recipes:
   postgres                 Install one PostgreSQL server (official image)
   redis                    Install Redis (Bitnami Helm chart)
   kube-prometheus-stack    Install Grafana + Prometheus + Alertmanager
-  g-way                    Install g-way (Helm chart; Secret-backed config; alias: llm-proxy)
+  gway                     Install gway (Helm chart; Secret-backed config)
   market-signals           Install or update a copy of Market Signals (Tailscale access)
   metoro                   Install Metoro eBPF monitoring + OTLP collector
   openclaw                 Install OpenClaw with kernel-level network monitoring
@@ -73,9 +73,6 @@ Examples:
 		}
 
 		recipe, recipeArgs := args[0], args[1:]
-		if recipe == "g-way" {
-			recipe = "llm-proxy" // g-way continues llm-proxy; the folder keeps the old name.
-		}
 
 		// Find project root
 		projectRoot, err := findProjectRoot()

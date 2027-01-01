@@ -164,7 +164,7 @@ func ingressItem(name string, hosts ...string) string {
 	return `{"metadata":{"namespace":"platform","name":"` + name + `"},"spec":{"rules":[` + strings.Join(rules, ",") + `]}}`
 }
 
-// newCheckFixture is a healthy copy of g-way next to other objects with similar names and problems of their own.
+// newCheckFixture is a healthy copy of gway next to other objects with similar names and problems of their own.
 func newCheckFixture(t *testing.T) (appFixture, *addressServer) {
 	t.Helper()
 	f := newAppFixture(t)
@@ -202,7 +202,7 @@ var (
 
 func (f appFixture) check(t *testing.T, args ...string) (cliResult, string) {
 	t.Helper()
-	res, calls := f.app(t, nil, append([]string{"check", "g-way", "--env-file", f.bEnv}, args...)...)
+	res, calls := f.app(t, nil, append([]string{"check", "gway", "--env-file", f.bEnv}, args...)...)
 	for _, text := range []string{res.stdout, res.stderr, calls} {
 		if strings.Contains(text, secretMarker) || strings.Contains(text, "SECRET") {
 			t.Fatalf("a private value was printed: %s", text)
@@ -230,7 +230,7 @@ func TestAppCheckOfAHealthyCopy(t *testing.T) {
 	f, server := newCheckFixture(t)
 	res, calls := f.check(t, "--output", "json")
 	r, data := decodeResult(t, res)
-	want := `{"recipe":"g-way","namespace":"platform","workloads":[{"name":"llm-proxy","ready":1,"wanted":1},{"name":"llm-proxy-admin","ready":0,"wanted":0}],` +
+	want := `{"recipe":"gway","namespace":"platform","workloads":[{"name":"llm-proxy","ready":1,"wanted":1},{"name":"llm-proxy-admin","ready":0,"wanted":0}],` +
 		`"pods":[{"name":"llm-proxy-5d9f-aaaaa","ready":true,"reason":"Running","restarts":0,"lastExit":null}],"events":[],` +
 		`"addresses":[{"ingress":"llm-proxy","url":"https://ok.example/health","status":200,"certificateNotAfter":"2027-01-02T00:10:00Z"}]}`
 	if res.code != 0 || res.stderr != "" || r.Command != "app check" || !r.OK || len(r.Findings) != 0 || calls != checkCalls || data != want {
@@ -241,7 +241,7 @@ func TestAppCheckOfAHealthyCopy(t *testing.T) {
 	}
 	res, calls = f.check(t)
 	wantText := `target: context ctx-b, server https://b.example:6443
-recipe: g-way in platform
+recipe: gway in platform
 workloads:
   llm-proxy: 1 ready, 1 wanted
   llm-proxy-admin: 0 ready, 0 wanted
@@ -289,7 +289,7 @@ func TestAppCheckReportsEachProblem(t *testing.T) {
 	if res.code != 0 || res.stderr != "" || calls != checkCalls || r.OK {
 		t.Fatalf("exit %d stderr %s calls\n%s", res.code, res.stderr, calls)
 	}
-	wantData := `{"recipe":"g-way","namespace":"platform","workloads":[{"name":"llm-proxy","ready":1,"wanted":2},{"name":"llm-proxy-admin","ready":0,"wanted":0}],` +
+	wantData := `{"recipe":"gway","namespace":"platform","workloads":[{"name":"llm-proxy","ready":1,"wanted":2},{"name":"llm-proxy-admin","ready":0,"wanted":0}],` +
 		`"pods":[{"name":"llm-proxy-5d9f-aaaaa","ready":false,"reason":"CrashLoopBackOff","restarts":8,"lastExit":{"container":"api","reason":"OOMKilled","exitCode":137,"finishedAt":"2026-01-02T00:09:00Z"}},` +
 		`{"name":"llm-proxy-admin-77-bbbbb","ready":false,"reason":"Running","restarts":0,"lastExit":null}],` +
 		`"events":[{"object":"pod/llm-proxy-5d9f-aaaaa","reason":"BackOff","count":7,"lastSeen":"2026-01-02T00:09:00Z"},` +
@@ -344,7 +344,7 @@ GET missing.example/`
 
 	res, calls = f.check(t)
 	wantText := `target: context ctx-b, server https://b.example:6443
-recipe: g-way in platform
+recipe: gway in platform
 workloads:
   llm-proxy: 1 ready, 2 wanted
   llm-proxy-admin: 0 ready, 0 wanted

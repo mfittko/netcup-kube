@@ -150,7 +150,7 @@ func TestOverviewReportsTheCluster(t *testing.T) {
 		`{"name":"node-2","ready":false,"memoryRequestedBytes":0,"memoryAllocatableBytes":2048000000}],` +
 		`"recipes":[{"recipe":"cloudroom","namespace":"cloudroom","workloads":[{"name":"cloudroom","ready":1,"wanted":1}],"version":"` + image + `old","pinnedVersion":"` + cloudroom + `"},` +
 		`{"recipe":"cloudroom","namespace":"copy","workloads":[{"name":"cloudroom","ready":0,"wanted":0}],"version":"` + image + `older","pinnedVersion":"` + cloudroom + `"},` +
-		`{"recipe":"g-way","namespace":"platform","workloads":[{"name":"llm-proxy","ready":1,"wanted":2}],"version":"0.0.1","pinnedVersion":"` + gway + `"}],` +
+		`{"recipe":"gway","namespace":"platform","workloads":[{"name":"llm-proxy","ready":1,"wanted":2}],"version":"0.0.1","pinnedVersion":"` + gway + `"}],` +
 		`"podsNotReady":[{"namespace":"a","name":"crash","reason":"CrashLoopBackOff"},{"namespace":"a","name":"init","reason":"ImagePullBackOff"},` +
 		`{"namespace":"a","name":"job-1","reason":"OOMKilled"},{"namespace":"a","name":"partly-done","reason":"OOMKilled"},{"namespace":"a","name":"waits","reason":"Pending"}],` +
 		`"cronJobs":[{"namespace":"b","name":"active","lastSchedule":"2026-01-02T00:00:00Z","lastSuccess":null},` +
@@ -192,7 +192,7 @@ nodes:
 recipes:
   cloudroom in cloudroom: cloudroom 1/1, version ` + image + `old, pinned ` + cloudroom + `
   cloudroom in copy: cloudroom 0/0, version ` + image + `older, pinned ` + cloudroom + `
-  g-way in platform: llm-proxy 1/2, version 0.0.1, pinned ` + gway + `
+  gway in platform: llm-proxy 1/2, version 0.0.1, pinned ` + gway + `
 pods not ready:
   a/crash: CrashLoopBackOff
   a/init: ImagePullBackOff
@@ -239,7 +239,7 @@ func TestOverviewComparesVersions(t *testing.T) {
 	f := newOverviewFixture(t)
 	recipes := filepath.Join(f.cwd, "scripts", "recipes")
 	writeFile(t, filepath.Join(recipes, "recipes.conf"), "PIN_IMAGE=x.example/w:1@sha256:aa\nPIN_TAG=1.2\n", 0600)
-	for _, name := range []string{"cloudroom", "llm-proxy", "market-signals"} {
+	for _, name := range []string{"cloudroom", "gway", "market-signals"} {
 		if err := os.Remove(filepath.Join(recipes, name, "app.conf")); err != nil {
 			t.Fatal(err)
 		}
@@ -481,16 +481,14 @@ func TestAppStatusAsJSON(t *testing.T) {
 	f := newAppFixture(t)
 	f.deploy(t, "llm-proxy", "", 2, 1)
 	f.deploy(t, "llm-proxy-admin", "", 0, 0)
-	for _, recipe := range []string{"g-way", "llm-proxy"} {
-		res, calls := f.app(t, nil, "status", recipe, "--env-file", f.bEnv, "--output", "json")
-		r, data := decodeResult(t, res)
-		if want := `{"recipe":"g-way","namespace":"platform","workloads":[{"name":"llm-proxy","ready":1,"wanted":2},{"name":"llm-proxy-admin","ready":0,"wanted":0}]}`; data != want {
-			t.Fatalf("data\n%s\nwant\n%s", data, want)
-		}
-		if res.code != 0 || calls != getProxy+getAdmin || r.Command != "app status" || r.Target == nil || r.OK ||
-			len(r.Findings) != 1 || r.Findings[0].Code != "replicas-not-ready" || r.Findings[0].Object != "deployment/platform/llm-proxy" {
-			t.Fatalf("exit %d stdout %s calls\n%s", res.code, res.stdout, calls)
-		}
+	res, calls := f.app(t, nil, "status", "gway", "--env-file", f.bEnv, "--output", "json")
+	r, data := decodeResult(t, res)
+	if want := `{"recipe":"gway","namespace":"platform","workloads":[{"name":"llm-proxy","ready":1,"wanted":2},{"name":"llm-proxy-admin","ready":0,"wanted":0}]}`; data != want {
+		t.Fatalf("data\n%s\nwant\n%s", data, want)
+	}
+	if res.code != 0 || calls != getProxy+getAdmin || r.Command != "app status" || r.Target == nil || r.OK ||
+		len(r.Findings) != 1 || r.Findings[0].Code != "replicas-not-ready" || r.Findings[0].Object != "deployment/platform/llm-proxy" {
+		t.Fatalf("exit %d stdout %s calls\n%s", res.code, res.stdout, calls)
 	}
 }
 

@@ -41,7 +41,7 @@ netcup-kube install postgres --namespace prod-db --storage 50Gi
 - **redis**: Redis with Prometheus metrics
 - **postgres**: One PostgreSQL server with the official image and Prometheus metrics (see [postgres/README.md](postgres/README.md))
 - **argo-cd**: GitOps continuous delivery
-- **g-way** (alias: `llm-proxy`): Install g-way from its Helm chart (Secret-backed config; uses the server of the recipe `postgres` by default; `--enable-redis` adds two own Redis servers; see [llm-proxy/README.md](llm-proxy/README.md))
+- **gway**: Install gway from its Helm chart (Secret-backed config; uses the server of the recipe `postgres` by default; `--enable-redis` adds two own Redis servers; see [gway/README.md](gway/README.md))
 - **market-signals**: Market Signals with a database and daily backups (access through a separate Tailscale pod, no `--host`; see [market-signals/README.md](market-signals/README.md))
 - **metoro**: Metoro eBPF monitoring (exporter + node-agent) and in-cluster OTLP collector
 - **openclaw**: OpenClaw agent with mandatory kernel-level network monitoring
@@ -70,18 +70,18 @@ netcup-kube install kube-prometheus-stack --namespace my-monitoring
 
 ## Operate an Installed Recipe
 
-`cloudroom`, `g-way` and `market-signals` have a data file `app.conf`. It declares the default namespace, the Deployments, the shell container and the passwords of the recipe. The optional field `version` names the key in `recipes.conf` that holds the pinned version, and `netcup-kube overview` reads it. The optional field `checks` maps the name of an Ingress to the path that must answer, and `netcup-kube app check` reads it. The `app` commands use the file:
+`cloudroom`, `gway` and `market-signals` have a data file `app.conf`. It declares the default namespace, the Deployments, the shell container and the passwords of the recipe. The optional field `version` names the key in `recipes.conf` that holds the pinned version, and `netcup-kube overview` reads it. The optional field `checks` maps the name of an Ingress to the path that must answer, and `netcup-kube app check` reads it. The `app` commands use the file:
 
 ```bash
-netcup-kube app status g-way
-netcup-kube app check g-way     # shows problems of the pods, the events and the public addresses
-netcup-kube app stop g-way      # keeps the databases and saves the number of replicas
-netcup-kube app start g-way
+netcup-kube app status gway
+netcup-kube app check gway      # shows problems of the pods, the events and the public addresses
+netcup-kube app stop gway       # keeps the databases and saves the number of replicas
+netcup-kube app start gway
 netcup-kube app shell cloudroom
 netcup-kube app secret market-signals login   # copies to the clipboard (macOS)
 ```
 
-The `app.conf` of `g-way` describes the default release name `llm-proxy`. The fields and the rules are in [docs/cli-contract.md](../../docs/cli-contract.md#5-netcup-kube-app).
+The `app.conf` of `gway` describes the default release name `llm-proxy`. The fields and the rules are in [docs/cli-contract.md](../../docs/cli-contract.md#5-netcup-kube-app).
 
 ## Recipe Structure
 

@@ -563,9 +563,9 @@ func TestRecipesLeaveEdgeAlone(t *testing.T) {
 			[]string{"kubectl port-forward reported no local port in time: fixture waits for the pod", warning}},
 		{"kube-prometheus-stack", "--host grafana.example.com", []string{"FORWARD=ends"}, []string{"grafana.example.com"}, 0, health,
 			[]string{"kubectl port-forward ended: Forwarding from", warning}},
-		{"llm-proxy", "--db-driver sqlite --host llm.example.com --admin-host admin.example.com", nil, []string{`llm.example.com\,admin.example.com`}, 0, "", nil},
-		{"llm-proxy", "--db-driver sqlite --admin-host=admin.example.com", []string{"DRY_RUN=true"}, []string{"admin.example.com"}, 0, "", nil},
-		{"llm-proxy", "--db-driver sqlite", nil, nil, 0, "", nil},
+		{"gway", "--db-driver sqlite --host llm.example.com --admin-host admin.example.com", nil, []string{`llm.example.com\,admin.example.com`}, 0, "", nil},
+		{"gway", "--db-driver sqlite --admin-host=admin.example.com", []string{"DRY_RUN=true"}, []string{"admin.example.com"}, 0, "", nil},
+		{"gway", "--db-driver sqlite", nil, nil, 0, "", nil},
 		{"probe", "--host cd.example.com", []string{"PROBE=exit 7"}, nil, 7, "", nil},
 	} {
 		for _, direct := range []bool{false, true} {
@@ -623,7 +623,7 @@ func TestRecipesLeaveEdgeAlone(t *testing.T) {
 		}
 	}
 	// A direct script without a kubeconfig refuses and does not fetch one.
-	cmd := exec.Command(filepath.Join(f.cwd, "scripts", "recipes", "llm-proxy", "install.sh"), "--host", "llm.example.com")
+	cmd := exec.Command(filepath.Join(f.cwd, "scripts", "recipes", "gway", "install.sh"), "--host", "llm.example.com")
 	cmd.Dir, cmd.Env = f.cwd, append(f.env, "KUBECONFIG="+filepath.Join(f.bDir, "none.yaml"))
 	out, err := cmd.CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "none.yaml not found") || len(edgeCommands(string(out))) != 0 {
@@ -640,7 +640,7 @@ func TestLLMProxyHelmArguments(t *testing.T) {
 	writeFile(t, conf, readFile(t, conf)+"\nCHART_VERSION_LLM_PROXY=1.2.3\n", 0644)
 	writeFile(t, filepath.Join(bin, "kubectl"), stubTool+secretStub, 0755)
 	writeFile(t, filepath.Join(bin, "helm"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$CALLS.helm\"\n", 0755)
-	recipe := filepath.Join(f.cwd, "scripts", "recipes", "llm-proxy")
+	recipe := filepath.Join(f.cwd, "scripts", "recipes", "gway")
 	run := func(t *testing.T, env []string, args ...string) (string, error) {
 		t.Helper()
 		for _, path := range []string{f.calls, f.calls + ".helm"} {

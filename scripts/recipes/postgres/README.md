@@ -1,6 +1,6 @@
 # postgres recipe
 
-Installs one PostgreSQL 18 server with the official image and a metrics exporter. The server has the database `app` for one application. The recipe [`g-way`](../llm-proxy/README.md#database) uses it by default.
+Installs one PostgreSQL 18 server with the official image and a metrics exporter. The server has the database `app` for one application. The recipe [`gway`](../gway/README.md#database) uses it by default.
 
 ## Install
 
@@ -22,7 +22,7 @@ The recipe waits up to 5 minutes until the server is ready. The output names the
 
 The user `app` owns its database and has no administrator rights.
 
-- `--namespace` selects another namespace. `g-way` looks for the server only in `platform`.
+- `--namespace` selects another namespace. `gway` looks for the server only in `platform`.
 - `--storage` sets the size of the volume (default: `DEFAULT_STORAGE_POSTGRES` in [recipes.conf](../recipes.conf)). It applies only to the first installation. Kubernetes refuses a later change, so pass the same value in every run.
 
 A rerun keeps the passwords and the data. The server sets the passwords only at the first start, so a change of the Secret alone does not change them. At the end of each run, the recipe tests a login as the user `app` with the password in the Secret. If it fails, keep the claim. If the password does not fit the data, restore the original Secret and run the recipe again.
