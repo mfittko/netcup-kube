@@ -148,7 +148,7 @@ func TestInstallSendsEveryCallToB(t *testing.T) {
 		tools []string
 	}{
 		{"kubectl recipe", []string{"argo-cd"}, []string{"kubectl"}},
-		{"helm recipe", []string{"sealed-secrets"}, []string{"kubectl", "helm"}},
+		{"helm recipe", []string{"redis"}, []string{"kubectl", "helm"}},
 		{"typed operation", []string{"gha-runners", "--repo", "owner/repo"}, []string{"kubectl", "helm"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
