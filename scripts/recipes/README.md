@@ -18,7 +18,7 @@ All Helm chart versions, container images, and default settings are centrally ma
 - **Chart Versions**: `CHART_VERSION_*` - Helm chart versions (check artifacthub.io)
 - **Images**: `IMAGE_*` - Full image references, for example `IMAGE_GHA_RUNNER`
 - **Namespaces**: `NAMESPACE_*` - Default namespaces for each recipe
-- **Storage**: `DEFAULT_STORAGE_*` - Default PV sizes per service (override with the storage flag of the recipe)
+- **Storage**: `DEFAULT_STORAGE_*` - Default PV sizes per service (override with the storage flag, if the recipe has one)
 
 ### Overriding Defaults
 

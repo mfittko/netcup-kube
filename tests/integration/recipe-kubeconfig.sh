@@ -8,6 +8,7 @@ trap 'rm -rf "${fixture:?}"' EXIT
 cat > "${fixture}/kubectl" << 'STUB'
 #!/usr/bin/env bash
 echo "${0##*/} ${KUBECONFIG-<unset>}$(env | grep -E '^HELM_(KUBE|NAMESPACE)')" >> "${STUB_LOG}"
+if [[ "${0##*/} $*" == kubectl*' -f -' ]]; then cat > /dev/null; fi
 STUB
 cp "${fixture}/kubectl" "${fixture}/helm"
 chmod +x "${fixture}/kubectl" "${fixture}/helm"
