@@ -32,6 +32,19 @@ case "$*" in
     kubectl_response='{"apiVersion":"v1","kind":"Secret","metadata":{"name":"smoke-app","namespace":"smoke-ns","resourceVersion":"1"},"data":{"MANAGEMENT_TOKEN":"dA==","ENCRYPTION_KEY":"aw=="}}'
     printf '%s\n' "${kubectl_response}"
     ;;
+  # STUB_POSTGRES: the server of the postgres recipe. STUB_URL: the DATABASE_URL in the application Secret.
+  'get service postgres -n platform -o name --ignore-not-found')
+    [[ "${STUB_FAIL:-}" != service ]] || exit 1
+    [[ -z "${STUB_POSTGRES:-}" || "${STUB_POSTGRES}" == secret-only ]] || echo service/postgres
+    ;;
+  'get secret postgres -n platform -o jsonpath={.data.password} --ignore-not-found')
+    [[ "${STUB_FAIL:-}" != password ]] || exit 1
+    [[ -z "${STUB_POSTGRES:-}" || "${STUB_POSTGRES}" == service-only ]] || printf smoke-pg-sentinel | base64
+    ;;
+  'get secret smoke-app -n smoke-ns -o jsonpath={.data.DATABASE_URL} --ignore-not-found')
+    [[ "${STUB_FAIL:-}" != url ]] || exit 1
+    printf %s "${STUB_URL:-}" | base64
+    ;;
   'get deployment '*) echo deployment.apps/smoke ;;
   'get statefulset '*) echo statefulset.apps/smoke ;;
   'create namespace '*) echo 'kind: Namespace' ;;
@@ -60,7 +73,7 @@ STUB
 cat > "${fixture}/helm" << 'STUB'
 #!/usr/bin/env bash
 printf 'helm %s\n' "$*" >> "${STUB_LOG}"
-# No release exists yet, so the recipe does not skip an install step.
+# Without STUB_RELEASES, no release exists.
 [[ "$1" != status || "${STUB_RELEASES:-}" == true ]]
 STUB
 chmod +x "${fixture}/kubectl" "${fixture}/helm"
@@ -94,21 +107,88 @@ for entry in g-way llm-proxy direct; do
   done
 done
 
-# A dry run with the dedicated MySQL (the default driver), the dedicated Redis and the restart.
+# A dry run with the server of the postgres recipe (the default driver), the dedicated Redis and the restart.
 : > "${STUB_LOG}"
-DRY_RUN=true bash scripts/recipes/llm-proxy/install.sh \
+DRY_RUN=true STUB_POSTGRES=true bash scripts/recipes/llm-proxy/install.sh \
   --namespace smoke-ns --secret-name smoke-app --create-secret --enable-redis --restart > "${fixture}/output" 2>&1
-for step in 'helm upgrade --install llm-proxy-mysql' 'k apply -f -' \
+for step in 'k apply -f -' \
   'k -n smoke-ns rollout status statefulset/llm-proxy-redis-events' \
   'k -n smoke-ns rollout status statefulset/llm-proxy-redis-cache' 'helm upgrade --install llm-proxy' \
   'k rollout restart -n smoke-ns deployment.apps/smoke' 'k rollout restart -n smoke-ns statefulset.apps/smoke'; do
   grep -qF "[DRY_RUN] ${step} " "${fixture}/output"
 done
-# Only reads and the local list of Helm repositories are allowed.
-if grep -Ev "^${fixture}/kubeconfig (get |config current-context$|create namespace smoke-ns --dry-run=client )|^helm (status|repo (list|add|update)) ?" "${STUB_LOG}"; then
-  echo 'Dry-run with MySQL, Redis and restart made a writing call' >&2
+# Only reads are allowed.
+if grep -Ev "^${fixture}/kubeconfig (get |config current-context$|create namespace smoke-ns --dry-run=client )" "${STUB_LOG}"; then
+  echo 'Dry-run with PostgreSQL, Redis and restart made a writing call' >&2
   exit 1
 fi
+
+# The database of the gateway.
+db_fail() {
+  echo "Database: $*" >&2
+  exit 1
+}
+db_run() { # [<option>...]: ${STUB_LOG}, ${STUB_APPLIED} and ${fixture}/output hold this run.
+  : > "${STUB_LOG}"
+  : > "${fixture}/applied"
+  rc=0
+  DRY_RUN=false STUB_APPLIED="${fixture}/applied" LLM_PROXY_MANAGEMENT_TOKEN="" LLM_PROXY_ENCRYPTION_KEY="" \
+    bash scripts/recipes/llm-proxy/install.sh \
+    --namespace smoke-ns --secret-name smoke-app "$@" > "${fixture}/output" 2>&1 || rc=$?
+  if grep -q 'smoke-pg-sentinel\|url-sentinel' "${STUB_LOG}" "${fixture}/output"; then db_fail "the run with $* leaked a password"; fi
+  if grep -qiE 'mysql-auth|bitnami|^helm (repo|.* llm-proxy-mysql )' "${STUB_LOG}"; then db_fail "the run with $* installs MySQL"; fi
+}
+stored_url() { sed -n 's/.*"DATABASE_URL":"\([^"]*\)".*/\1/p' "${fixture}/applied" | base64 -d; }
+db_ok() { # <driver> <DATABASE_URL of the written Secret, or ""> [<option>...]
+  db_run "${@:3}"
+  [[ "${rc}" == 0 && "$(stored_url)" == "$2" ]] || db_fail "wrong run with ${*:3}: $(cat "${fixture}/output")"
+  for setting in 'secrets.databaseUrl.existingSecret.name=smoke-app' 'secrets.databaseUrl.existingSecret.key=DATABASE_URL' "env.DB_DRIVER=$1"; do
+    grep -q "^helm upgrade --install llm-proxy .* ${setting} " "${STUB_LOG}" || db_fail "the Helm call with ${*:3} lacks ${setting}"
+  done
+}
+db_refuses() { # <text> [<option>...]: refuses with the guide before the first write
+  db_run "${@:2}"
+  [[ "${rc}" == 1 ]] || db_fail "accepted ${*:2}"
+  for text in "$1" 'Nothing was changed.' 'scripts/recipes/llm-proxy/README.md, section "Database"'; do
+    grep -qF -- "${text}" "${fixture}/output" || db_fail "the refusal lacks '${text}': $(cat "${fixture}/output")"
+  done
+  if grep -vE "^${fixture}/kubeconfig (get|config current-context)" "${STUB_LOG}"; then db_fail "a write before the refusal of ${*:2}"; fi
+}
+built='postgres://app:smoke-pg-sentinel@postgres.platform.svc.cluster.local:5432/app?sslmode=disable' # secret-scan:allow invented test value
+external='postgresql://u:url-sentinel@db.example.com/app'                                             # secret-scan:allow invented test value
+mysql='u:url-sentinel@tcp(db.example.com:3306)/app?parseTime=true'
+STUB_POSTGRES=true db_ok postgres "${built}" --create-secret
+# A given URL wins over the server in the cluster, and a stored URL of MySQL does not stop the move.
+LLM_PROXY_DATABASE_URL="${external}" db_ok postgres "${external}" --create-secret
+if grep -q 'get service postgres' "${STUB_LOG}"; then db_fail "a given URL reads the server in the cluster"; fi
+STUB_POSTGRES=true STUB_URL="${mysql}" db_ok postgres "${built}" --create-secret
+LLM_PROXY_DATABASE_URL="${mysql}" db_ok mysql "${mysql}" --create-secret --db-driver mysql
+# A rerun uses the stored URL.
+for url in "${built}" "${external}"; do STUB_URL="${url}" db_ok postgres ""; done
+STUB_URL="${mysql}" db_ok mysql "" --db-driver MySQL
+
+for server in "" service-only secret-only; do
+  STUB_POSTGRES="${server}" db_refuses "netcup-kube install postgres" --create-secret
+done
+for read in service password; do
+  STUB_POSTGRES=true STUB_FAIL="${read}" db_refuses "--create-secret" --create-secret
+done
+wrong='is missing or belongs to another driver than'
+for driver in postgres mysql; do
+  db_refuses "${wrong} ${driver}" --db-driver "${driver}"
+  grep -q -- --create-secret "${fixture}/output"
+  STUB_FAIL=url db_refuses "--create-secret" --db-driver "${driver}"
+done
+STUB_URL="${mysql}" db_refuses "${wrong} postgres"
+STUB_URL="${external}" db_refuses "${wrong} mysql" --db-driver mysql
+LLM_PROXY_DATABASE_URL="${mysql}" db_refuses "${wrong} postgres" --create-secret
+for url in "${built}" "${external}"; do LLM_PROXY_DATABASE_URL="${url}" db_refuses "${wrong} mysql" --create-secret --db-driver mysql; done
+# With --create-secret, MySQL needs a given URL, also when the Secret has one.
+STUB_URL="${mysql}" db_refuses "${wrong} mysql" --create-secret --db-driver mysql
+for option in --mysql-storage --force-mysql-upgrade --use-platform-postgres; do
+  db_run "${option}"
+  grep -q "Unknown argument: ${option}" "${fixture}/output" && [[ "${rc}" == 1 && ! -s "${STUB_LOG}" ]] || db_fail "accepted ${option}"
+done
 
 # The dedicated Redis servers.
 fail() {
@@ -315,8 +395,11 @@ monitors='delete --ignore-not-found=true servicemonitor llm-proxy-redis-events-m
 for operator in true false; do
   STUB_OPERATOR="${operator}" CONFIRM=true redis_ok --uninstall
   [[ "${operator}" == true ]] || monitors=""
-  # The claim data-llm-proxy-redis-events-0 is in no call.
-  [[ "$(writes)" == *"helm uninstall llm-proxy-redis-events --namespace smoke-ns
+  # The claims data-llm-proxy-redis-events-0 and data-llm-proxy-mysql-0 and the server postgres are in no call.
+  [[ "$(writes)" == "helm uninstall llm-proxy --namespace smoke-ns
+helm uninstall llm-proxy-mysql --namespace smoke-ns
+helm uninstall llm-proxy-redis --namespace smoke-ns
+helm uninstall llm-proxy-redis-events --namespace smoke-ns
 helm uninstall llm-proxy-redis-cache --namespace smoke-ns
 ${monitors}delete --ignore-not-found=true statefulset,service llm-proxy-redis-events llm-proxy-redis-cache -n smoke-ns" ]] || fail "unexpected uninstall: $(writes)"
   if grep -qiE 'pvc|persistentvolume' "${STUB_LOG}"; then fail "the uninstall touches a volume"; fi

@@ -26,7 +26,10 @@ Options:
   --secret-name <name>       Kubernetes Secret name to create/use (default: <release>-secrets).
   --create-secret            Create/Update the Kubernetes Secret from provided env/flags (default: false).
   --restart                  Restart llm-proxy workloads after install/upgrade (rollout restart) (default: false).
-  --db-driver <name>         Database driver: sqlite|postgres|mysql (default: mysql, a dedicated release).
+  --db-driver <name>         Database driver: sqlite|postgres|mysql (default: postgres).
+                             With postgres and --create-secret, the recipe uses the server of 'netcup-kube install postgres'
+                             in the namespace platform, or the server of --database-url. mysql is only for an
+                             external server with --database-url. Without --create-secret, the stored URL is used.
   --chart-version <X.Y.Z>    One g-way version for the OCI chart and the image tag
                              (default: CHART_VERSION_LLM_PROXY in scripts/recipes/recipes.conf).
                              With a local chart or a Git clone, it changes only the image tag.
@@ -39,9 +42,6 @@ Options:
   --image-tag <tag>          Override only the image tag (default: the chart version).
   --management-token <tok>   MANAGEMENT_TOKEN value (WARNING: may leak via shell history).
   --database-url <url>       DATABASE_URL value (WARNING: may leak via shell history).
-  --use-platform-postgres    If a Postgres install exists in the platform namespace, use it automatically (default: true).
-  --force-mysql-upgrade      Force upgrading the dedicated MySQL release even if it already exists (default: false).
-  --mysql-storage <size>     PVC size for dedicated MySQL (default: ${DEFAULT_STORAGE_MYSQL}).
   --use-platform-redis       Use an existing Redis install in the platform namespace when safe (default: false).
   --enable-redis             Install two dedicated Redis servers for event bus + HTTP cache (AUTH disabled; insecure).
                              The first run after a Bitnami installation starts with empty servers. See the recipe README.
@@ -55,7 +55,8 @@ Options:
                              Only the paths /v1 and /health are public. Use a port-forward for /manage. See the recipe README.
   --admin-host <a,b,c>       Enable Ingress for llm-proxy admin UI and serve it at each of these names.
                              To change a name, first pass the new and the old name. See the recipe README.
-  --uninstall                Uninstall llm-proxy with its dedicated MySQL and Redis servers. Their volumes stay.
+  --uninstall                Uninstall llm-proxy with its dedicated Redis servers and an old dedicated MySQL release.
+                             Their volumes stay. The server of 'netcup-kube install postgres' is not changed.
   -h, --help                 Show this help.
 
 Environment:
@@ -73,12 +74,8 @@ Environment:
   LLM_PROXY_MANAGEMENT_TOKEN Alternative to --management-token.
   LLM_PROXY_DATABASE_URL     Alternative to --database-url.
   LLM_PROXY_ENCRYPTION_KEY   Encryption key for secrets-at-rest (recommended: openssl rand -base64 32).
-  LLM_PROXY_DB_DRIVER        sqlite|postgres|mysql (default: mysql, a dedicated release).
-  LLM_PROXY_POSTGRES_SSLMODE sslmode for auto-detected platform Postgres DATABASE_URL (default: disable).
-  LLM_PROXY_MYSQL_STORAGE    PVC size for dedicated MySQL (default: ${DEFAULT_STORAGE_MYSQL}).
-  LLM_PROXY_FORCE_MYSQL_UPGRADE true|false (default: false)
+  LLM_PROXY_DB_DRIVER        Alternative to --db-driver.
   LLM_PROXY_CREATE_SECRET    true|false (default: false) - create/update the Secret (otherwise it must already exist).
-  LLM_PROXY_USE_PLATFORM_POSTGRES  true|false (default: true)
   LLM_PROXY_USE_PLATFORM_REDIS     true|false (default: false)
   LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH true|false (default: false)
   LLM_PROXY_FORCE_REDIS_UPGRADE  Accepted without effect, like --force-redis-upgrade.
@@ -96,7 +93,8 @@ Environment:
 
 Notes:
   - Recommended: provide secrets via env vars or interactive prompts (not CLI flags).
-  - If DATABASE_URL is set, this recipe also sets env.DB_DRIVER based on --db-driver / LLM_PROXY_DB_DRIVER.
+  - The recipe refuses before the first change when the database URL is missing or belongs to another driver.
+    Guide: scripts/recipes/llm-proxy/README.md, section "Database".
   - Temporary: this recipe currently forces image.pullPolicy=Always to ensure republished image tags are pulled.
     Once automated patch releases (immutable tags) are in place, we should revert to the chart default (IfNotPresent).
   - Redis (platform): llm-proxy currently does not support Redis AUTH for the event bus; platform Redis will only be used
@@ -130,13 +128,9 @@ IMAGE_TAG=""
 MANAGEMENT_TOKEN="${LLM_PROXY_MANAGEMENT_TOKEN:-}"
 DATABASE_URL="${LLM_PROXY_DATABASE_URL:-}"
 ENCRYPTION_KEY="${LLM_PROXY_ENCRYPTION_KEY:-}"
-DB_DRIVER="${LLM_PROXY_DB_DRIVER:-mysql}"
-POSTGRES_SSLMODE="${LLM_PROXY_POSTGRES_SSLMODE:-disable}"
-MYSQL_STORAGE="${LLM_PROXY_MYSQL_STORAGE:-${DEFAULT_STORAGE_MYSQL}}"
+DB_DRIVER="${LLM_PROXY_DB_DRIVER:-postgres}"
 
-USE_PLATFORM_POSTGRES="${LLM_PROXY_USE_PLATFORM_POSTGRES:-true}"
 USE_PLATFORM_REDIS="${LLM_PROXY_USE_PLATFORM_REDIS:-false}"
-FORCE_MYSQL_UPGRADE="${LLM_PROXY_FORCE_MYSQL_UPGRADE:-false}"
 ALLOW_INSECURE_REDIS_NO_AUTH="${LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH:-false}"
 FORCE_REDIS_UPGRADE="${LLM_PROXY_FORCE_REDIS_UPGRADE:-false}"
 ENABLE_METRICS="${LLM_PROXY_ENABLE_METRICS:-false}"
@@ -162,25 +156,6 @@ HOSTNAME_MAIN="${LLM_PROXY_HOST:-}"
 HOSTNAME_ADMIN="${LLM_PROXY_ADMIN_HOST:-}"
 
 UNINSTALL="false"
-
-generate_password() {
-  if command -v openssl > /dev/null 2>&1; then
-    # Base64 can include /+; keep only URL-safe-ish characters.
-    openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 48
-    echo
-    return 0
-  fi
-
-  if command -v python3 > /dev/null 2>&1; then
-    python3 - << 'PY'
-import secrets
-print(secrets.token_urlsafe(48))
-PY
-    return 0
-  fi
-
-  return 1
-}
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -282,21 +257,8 @@ while [[ $# -gt 0 ]]; do
     --database-url=*)
       DATABASE_URL="${1#*=}"
       ;;
-    --use-platform-postgres)
-      USE_PLATFORM_POSTGRES="true"
-      ;;
     --use-platform-redis)
       USE_PLATFORM_REDIS="true"
-      ;;
-    --force-mysql-upgrade)
-      FORCE_MYSQL_UPGRADE="true"
-      ;;
-    --mysql-storage)
-      shift
-      MYSQL_STORAGE="${1:-}"
-      ;;
-    --mysql-storage=*)
-      MYSQL_STORAGE="${1#*=}"
       ;;
     --enable-redis)
       ALLOW_INSECURE_REDIS_NO_AUTH="true"
@@ -354,9 +316,6 @@ if [[ "${CREATE_SECRET}" != "true" ]]; then
   CREATE_SECRET="false"
 fi
 
-# The MySQL step builds DATABASE_URL itself; only a user-supplied value needs --create-secret.
-USER_DATABASE_URL="${DATABASE_URL}"
-
 [[ -n "${NAMESPACE}" ]] || die "Namespace is required"
 [[ -n "${RELEASE}" ]] || die "Release name is required"
 
@@ -378,15 +337,13 @@ if [[ "${UNINSTALL}" != "true" ]]; then
   require_form --chart-version "${CHART_VERSION}" '^[0-9]+\.[0-9]+\.[0-9]+$' "one version of the form X.Y.Z, for example 0.3.0"
   # Without a tag, the chart uses its appVersion, for example v0.2.0. No image has a tag with a "v".
   IMAGE_TAG="${IMAGE_TAG:-${CHART_VERSION}}"
-  if [[ -n "${DB_DRIVER}" ]]; then
-    DB_DRIVER="$(printf '%s' "${DB_DRIVER}" | tr '[:upper:]' '[:lower:]')"
-    case "${DB_DRIVER}" in
-      sqlite | postgres | mysql) ;;
-      *)
-        die "Invalid --db-driver/LLM_PROXY_DB_DRIVER value: '${DB_DRIVER}' (expected sqlite|postgres|mysql)"
-        ;;
-    esac
-  fi
+  DB_DRIVER="$(printf '%s' "${DB_DRIVER:-postgres}" | tr '[:upper:]' '[:lower:]')"
+  case "${DB_DRIVER}" in
+    sqlite | postgres | mysql) ;;
+    *)
+      die "Invalid --db-driver/LLM_PROXY_DB_DRIVER value: '${DB_DRIVER}' (expected sqlite|postgres|mysql)"
+      ;;
+  esac
   if [[ "${ALLOW_INSECURE_REDIS_NO_AUTH}" == "true" && "${USE_PLATFORM_REDIS}" != "true" ]]; then
     # Kubernetes accepts at most 52 characters for the name of a StatefulSet with a pod.
     require_form --release "${RELEASE}" '^[a-z]([a-z0-9-]{0,37}[a-z0-9])?$' "a lowercase DNS label of at most 39 characters that starts with a letter, because --enable-redis adds a suffix"
@@ -403,11 +360,12 @@ fi
 kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
-  recipe_confirm_or_die "Uninstall llm-proxy (Helm release '${RELEASE}') and its dedicated MySQL and Redis instances from namespace ${NAMESPACE}"
+  recipe_confirm_or_die "Uninstall llm-proxy (Helm release '${RELEASE}'), its dedicated Redis servers and an old dedicated MySQL release from namespace ${NAMESPACE}"
   # Without the Prometheus Operator, the cluster does not know the kind ServiceMonitor, and kubectl fails for it.
   monitor_crd="$(read_object get crd servicemonitors.monitoring.coreos.com -o name)"
   log "Uninstalling llm-proxy from namespace: ${NAMESPACE}"
   run helm uninstall "${RELEASE}" --namespace "${NAMESPACE}" || true
+  # Older recipe versions installed a dedicated MySQL with the Bitnami chart. Its claim stays.
   run helm uninstall "${RELEASE}-mysql" --namespace "${NAMESPACE}" || true
   # Backwards compat: older recipe versions installed a single '${RELEASE}-redis'.
   run helm uninstall "${RELEASE}-redis" --namespace "${NAMESPACE}" || true
@@ -420,119 +378,44 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   exit 0
 fi
 
+PLATFORM_NS="${NAMESPACE_PLATFORM}"
+
+# The database. All reads and refusals come before the first change.
+refuse_database() {
+  die "$1 Nothing was changed. $2 Guide: scripts/recipes/llm-proxy/README.md, section \"Database\"."
+}
+if [[ "${CREATE_SECRET}" == "true" && "${DB_DRIVER}" == "postgres" && -z "${DATABASE_URL}" ]]; then
+  retry="Restore the cluster access, then rerun the recipe with --create-secret."
+  pg_service="$(k get service postgres -n "${PLATFORM_NS}" -o name --ignore-not-found)" ||
+    refuse_database "Could not read the Service postgres in the namespace ${PLATFORM_NS}." "${retry}"
+  pg_password="$(k get secret postgres -n "${PLATFORM_NS}" -o 'jsonpath={.data.password}' --ignore-not-found | base64 -d)" ||
+    refuse_database "Could not read the Secret postgres in the namespace ${PLATFORM_NS}." "${retry}"
+  [[ -n "${pg_service}" && -n "${pg_password}" ]] ||
+    refuse_database "The namespace ${PLATFORM_NS} has no PostgreSQL server with the Service and the Secret postgres." \
+      "Run 'netcup-kube install postgres' first, or set LLM_PROXY_DATABASE_URL for another server."
+  DATABASE_URL="postgres://app:${pg_password}@postgres.${PLATFORM_NS}.svc.cluster.local:5432/app?sslmode=disable"
+  log "Using the PostgreSQL server postgres in the namespace ${PLATFORM_NS}"
+fi
+if [[ "${DB_DRIVER}" != "sqlite" ]]; then
+  gateway_url="${DATABASE_URL}"
+  if [[ "${CREATE_SECRET}" != "true" ]]; then
+    gateway_url="$(k get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o 'jsonpath={.data.DATABASE_URL}' --ignore-not-found | base64 -d)" ||
+      refuse_database "Could not read DATABASE_URL in the Secret ${SECRET_NAME}." \
+        "Restore the cluster access, then rerun the recipe. To set a new URL, pass --create-secret."
+  fi
+  case "${DB_DRIVER}:${gateway_url}" in
+    postgres:postgres://* | postgres:postgresql://*) ;;
+    postgres:* | mysql: | mysql:postgres://* | mysql:postgresql://*)
+      refuse_database "The database URL of the gateway is missing or belongs to another driver than ${DB_DRIVER}." \
+        "To keep the stored URL, pass its driver with --db-driver. To set a URL, pass --create-secret, for an external server with LLM_PROXY_DATABASE_URL."
+      ;;
+  esac
+fi
+
 log "Installing llm-proxy into namespace: ${NAMESPACE}"
 
 log "Temporary measure: forcing image.pullPolicy=Always (until automated patch releases exist)"
 recipe_ensure_namespace "${NAMESPACE}"
-
-PLATFORM_NS="${NAMESPACE_PLATFORM}"
-
-# If MySQL is explicitly selected, do not auto-configure platform Postgres.
-if [[ "${DB_DRIVER}" == "mysql" ]]; then
-  USE_PLATFORM_POSTGRES="false"
-fi
-
-# If SQLite is explicitly selected, disable platform Postgres auto-detection.
-if [[ "${DB_DRIVER}" == "sqlite" ]]; then
-  USE_PLATFORM_POSTGRES="false"
-fi
-
-# Auto-configure Postgres from platform namespace if present and user didn't provide DATABASE_URL.
-if [[ -z "${DATABASE_URL}" && "${USE_PLATFORM_POSTGRES}" == "true" ]]; then
-  if k get svc postgres-postgresql -n "${PLATFORM_NS}" > /dev/null 2>&1 && k get secret postgres-postgresql -n "${PLATFORM_NS}" > /dev/null 2>&1; then
-    # Bitnami postgresql chart stores app user password in .data.password
-    pg_pass="$(k get secret postgres-postgresql -n "${PLATFORM_NS}" -o jsonpath='{.data.password}' 2> /dev/null | base64 -d 2> /dev/null || true)"
-    if [[ -n "${pg_pass}" ]]; then
-      DATABASE_URL="postgres://app:${pg_pass}@postgres-postgresql.${PLATFORM_NS}.svc.cluster.local:5432/app?sslmode=${POSTGRES_SSLMODE}"
-      log "Detected platform Postgres; configuring DATABASE_URL from existing install"
-    else
-      log "Detected platform Postgres, but could not read app password from Secret; leaving DATABASE_URL unset"
-    fi
-  else
-    log "No platform Postgres detected; leaving DATABASE_URL unset (SQLite default)"
-  fi
-fi
-
-# If MySQL is selected and DATABASE_URL wasn't provided, install a dedicated MySQL release and build DATABASE_URL.
-if [[ -z "${DATABASE_URL}" && "${DB_DRIVER}" == "mysql" ]]; then
-  recipe_helm_repo_add "bitnami" "https://charts.bitnami.com/bitnami"
-
-  mysql_auth_secret="${RELEASE}-mysql-auth"
-  mysql_release="${RELEASE}-mysql"
-
-  mysql_root_password=""
-  mysql_app_password=""
-  mysql_replication_password=""
-  if k get secret -n "${NAMESPACE}" "${mysql_auth_secret}" > /dev/null 2>&1; then
-    mysql_root_password="$(k get secret -n "${NAMESPACE}" "${mysql_auth_secret}" -o jsonpath='{.data.mysql-root-password}' 2> /dev/null | base64 -d 2> /dev/null || true)"
-    mysql_app_password="$(k get secret -n "${NAMESPACE}" "${mysql_auth_secret}" -o jsonpath='{.data.mysql-password}' 2> /dev/null | base64 -d 2> /dev/null || true)"
-    mysql_replication_password="$(k get secret -n "${NAMESPACE}" "${mysql_auth_secret}" -o jsonpath='{.data.mysql-replication-password}' 2> /dev/null | base64 -d 2> /dev/null || true)"
-    if [[ -n "${mysql_root_password}" && -n "${mysql_app_password}" && -n "${mysql_replication_password}" ]]; then
-      log "Reusing existing MySQL credentials from Secret '${mysql_auth_secret}'"
-    fi
-  fi
-
-  if [[ -z "${mysql_root_password}" ]]; then
-    mysql_root_password="$(generate_password || true)"
-  fi
-  if [[ -z "${mysql_app_password}" ]]; then
-    mysql_app_password="$(generate_password || true)"
-  fi
-  if [[ -z "${mysql_replication_password}" ]]; then
-    mysql_replication_password="$(generate_password || true)"
-  fi
-
-  [[ -n "${mysql_root_password}" && -n "${mysql_app_password}" && -n "${mysql_replication_password}" ]] || die "Failed to generate MySQL passwords. Install openssl or python3."
-
-  log "Creating/Updating MySQL auth Secret '${mysql_auth_secret}' in namespace '${NAMESPACE}'"
-  run k apply -f - << EOF
-apiVersion: v1
-kind: Secret
-metadata:
-  name: ${mysql_auth_secret}
-  namespace: ${NAMESPACE}
-type: Opaque
-stringData:
-  mysql-root-password: |-
-    ${mysql_root_password}
-  mysql-password: |-
-    ${mysql_app_password}
-  mysql-replication-password: |-
-    ${mysql_replication_password}
-EOF
-
-  log "Installing/Upgrading dedicated MySQL (${mysql_release}) into namespace: ${NAMESPACE}"
-  desired_mysql_chart="mysql-${CHART_VERSION_MYSQL}"
-  installed_mysql_chart=""
-  if helm status "${mysql_release}" --namespace "${NAMESPACE}" > /dev/null 2>&1; then
-    installed_mysql_chart="$(helm get metadata "${mysql_release}" --namespace "${NAMESPACE}" 2> /dev/null | awk -F': ' '/^CHART:/{c=$2} /^VERSION:/{v=$2} END{if (c && v) print c "-" v}' || true)"
-  fi
-
-  if [[ -n "${installed_mysql_chart}" && "${FORCE_MYSQL_UPGRADE}" != "true" && "${installed_mysql_chart}" == "${desired_mysql_chart}" ]]; then
-    log "Dedicated MySQL release '${mysql_release}' already exists (${installed_mysql_chart}); skipping upgrade (use --force-mysql-upgrade to force)."
-  else
-    if [[ -n "${installed_mysql_chart}" && "${installed_mysql_chart}" != "${desired_mysql_chart}" && "${FORCE_MYSQL_UPGRADE}" != "true" ]]; then
-      log "Dedicated MySQL release '${mysql_release}' uses ${installed_mysql_chart}; upgrading to pinned ${desired_mysql_chart}."
-    fi
-    run helm upgrade --install "${mysql_release}" bitnami/mysql \
-      --namespace "${NAMESPACE}" \
-      --version "${CHART_VERSION_MYSQL}" \
-      --set global.imageRegistry=public.ecr.aws \
-      --set global.security.allowInsecureImages=true \
-      --set architecture=standalone \
-      --set auth.database=llmproxy \
-      --set auth.username=llmproxy \
-      --set auth.existingSecret="${mysql_auth_secret}" \
-      --set primary.persistence.enabled=true \
-      --set primary.persistence.size="${MYSQL_STORAGE}" \
-      --wait \
-      --timeout 10m
-  fi
-
-  mysql_host="${mysql_release}.${NAMESPACE}.svc.cluster.local"
-  DATABASE_URL="llmproxy:${mysql_app_password}@tcp(${mysql_host}:3306)/llmproxy?parseTime=true"
-  log "Configured DATABASE_URL for dedicated MySQL (${mysql_release})"
-fi
 
 # Redis (safe-by-default).
 # llm-proxy's event bus uses REDIS_ADDR without password support, so platform Redis can only be used when it has no AUTH.
@@ -657,13 +540,9 @@ else
 fi
 log "Image tag: ${IMAGE_TAG}"
 
-app_database_url="${DATABASE_URL}"
-if [[ "${CREATE_SECRET}" != "true" ]]; then
-  app_database_url="${USER_DATABASE_URL}"
-fi
 LLM_PROXY_MANAGEMENT_TOKEN="${MANAGEMENT_TOKEN}" \
   LLM_PROXY_ENCRYPTION_KEY="${ENCRYPTION_KEY}" \
-  LLM_PROXY_DATABASE_URL="${app_database_url}" \
+  LLM_PROXY_DATABASE_URL="${DATABASE_URL}" \
   "${NETCUP_KUBE_BIN}" recipe-internal llm-proxy-secret \
   --namespace "${NAMESPACE}" --secret-name "${SECRET_NAME}" \
   --create-secret="${CREATE_SECRET}" --dry-run="${DRY_RUN}"
@@ -711,12 +590,11 @@ if [[ "${USE_OCI}" == "true" ]]; then
   HELM_ARGS+=(--version "${CHART_VERSION}")
 fi
 
-if [[ -n "${DATABASE_URL}" ]]; then
-  effective_db_driver="${DB_DRIVER:-postgres}"
+if [[ "${DB_DRIVER}" != "sqlite" ]]; then
   HELM_ARGS+=(
     --set "secrets.databaseUrl.existingSecret.name=${SECRET_NAME}"
     --set "secrets.databaseUrl.existingSecret.key=DATABASE_URL"
-    --set-string "env.DB_DRIVER=${effective_db_driver}"
+    --set-string "env.DB_DRIVER=${DB_DRIVER}"
   )
 fi
 

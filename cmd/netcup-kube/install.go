@@ -35,7 +35,7 @@ A recipe never changes Caddy. For a host, it prints the 'dns' command that you c
 
 Available recipes:
   argo-cd                  Install Argo CD (GitOps continuous delivery tool)
-  postgres                 Install PostgreSQL (Bitnami Helm chart)
+  postgres                 Install one PostgreSQL server (official image)
   redis                    Install Redis (Bitnami Helm chart)
   sealed-secrets           Install Sealed Secrets (encrypt secrets for Git)
   kube-prometheus-stack    Install Grafana + Prometheus + Alertmanager
