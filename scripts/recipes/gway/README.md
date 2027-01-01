@@ -322,7 +322,7 @@ If `redis.external.addr` in the output of step 1 contains `-redis-events-master`
    | `ingress.hosts` | `--host` with all names |
    | `admin.ingress.hosts` | `--admin-host` with all names |
    | `env.DB_DRIVER` | `--db-driver` with this value. If the value is missing, use `sqlite`. |
-   | `env.LLM_PROXY_EVENT_BUS: redis-streams` | `--enable-redis`. If `redis.external.addr` starts with `redis-master.`: `--enable-redis`. The run moves gway to new, empty servers. |
+   | `env.LLM_PROXY_EVENT_BUS: redis-streams` | `--enable-redis`. If `redis.external.addr` starts with `redis-master.`, the run moves gway to new, empty servers. |
    | `metrics.serviceMonitor.enabled: true` | `--enable-metrics` |
    | `metrics.redisDashboard.enabled: true` | `--enable-redis-dashboard` |
    | `dispatcher.enabled: true` | `--enable-dispatcher` |
