@@ -49,13 +49,19 @@ printf '%d%063d\n' "$(wc -l < "${CALLS}.openssl")" 0
 STUB
 chmod +x "${fixture}/bin/"*
 
+# Without a controlling terminal, a run cannot wait for input. macOS has no setsid.
+if command -v setsid > /dev/null; then
+  NOTTY=(setsid -w)
+else
+  NOTTY=(perl -MPOSIX -e 'POSIX::setsid() >= 0 or die "setsid: $!\n"; exec @ARGV or die "exec: $!\n"' --)
+fi
 # recipe [<option>...]: ${out}, ${rc}, ${CALLS} and ${APPLIED} hold this run.
 recipe() {
   : > "${CALLS}"
   : > "${APPLIED}"
   rm -f "${CALLS}.openssl"
   rc=0
-  out="$(bash scripts/recipes/postgres/install.sh --namespace db "$@" < /dev/null 2>&1)" || rc=$?
+  out="$("${NOTTY[@]}" bash scripts/recipes/postgres/install.sh --namespace db "$@" < /dev/null 2>&1)" || rc=$?
   if grep -qE '[0-9]0{20}' <<< "${out}$(cat "${CALLS}")"; then fail "a password is in the output or in the arguments"; fi
   if grep -q '^helm ' "${CALLS}"; then fail "a call of Helm: $(cat "${CALLS}")"; fi
 }

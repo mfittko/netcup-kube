@@ -490,22 +490,22 @@ Until the old releases are removed, the Redis dashboard shows the old and the ne
 
 ### Way back to the Bitnami releases
 
-This way works as long as the old releases exist. If the dispatcher runs, pause the traffic and do the check of step 1 with the pod `llm-proxy-redis-events-0`. Then run the recipe from the last version of this repository that uses the Bitnami chart, with `--enable-redis` and all other options of your installation:
+This way works as long as the old releases exist. If the dispatcher runs, pause the traffic and do the check of step 1 with the pod `llm-proxy-redis-events-0`.
+
+If g-way uses PostgreSQL, the old version of the recipe needs more settings, because it does not know the server of the recipe `postgres` and installs MySQL by default. Before its run, export `LLM_PROXY_DATABASE_URL` with the stored URL as in step 9 of [Update](#update). Add `--create-secret --db-driver postgres` to the run, and unset the variable after it.
+
+Then run the recipe from the last version of this repository that uses the Bitnami chart, with `--enable-redis` and all other options of your installation:
 
 ```bash
 git worktree add ../netcup-kube-old "$(git log --diff-filter=A --format=%H -- scripts/recipes/llm-proxy/redis.yaml)^"
 cd ../netcup-kube-old
+sed -i.bak 's|podAnnotations\..*/restartedAt|podAnnotations.netcup-kube/restartedAt|' scripts/recipes/llm-proxy/install.sh
 make build-go
+# If g-way uses PostgreSQL, add: --create-secret --db-driver postgres
 ./bin/netcup-kube install g-way --env-file <deployment.env> --enable-redis
 ```
 
-If g-way uses PostgreSQL, that version needs more settings, because it does not know the server of the recipe `postgres` and installs MySQL by default. Before its run, export `LLM_PROXY_DATABASE_URL` with the stored URL as in step 9 of [Update](#update). Add `--create-secret --db-driver postgres` to the run, and unset the variable after it.
-
-Before this run with `--create-secret`, also replace the annotation key `kubectl.kubernetes.io/restartedAt` in that version. After a restart with `kubectl rollout restart` or `--restart`, `kubectl` owns this key. Without the `sed` command, the Helm step then fails after the recipe has changed the Secret.
-
-```bash
-sed -i.bak 's|podAnnotations\..*/restartedAt|podAnnotations.netcup-kube/restartedAt|' scripts/recipes/llm-proxy/install.sh
-```
+[Way back to MySQL](#way-back-to-mysql) gives the reason for the `sed` command.
 
 That version finds the old releases and keeps them. It changes only the addresses of g-way. The new servers keep running without use.
 

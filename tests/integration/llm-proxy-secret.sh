@@ -191,6 +191,9 @@ LLM_PROXY_DATABASE_URL="${mysql}" db_refuses "${wrong} postgres" --create-secret
 for url in "${built}" "${external}"; do LLM_PROXY_DATABASE_URL="${url}" db_refuses "${wrong} mysql" --create-secret --db-driver mysql; done
 # With --create-secret, MySQL needs a given URL, also when the Secret has one.
 STUB_URL="${mysql}" db_refuses "${wrong} mysql" --create-secret --db-driver mysql
+grep -qF 'A run with --create-secret does not use the stored URL. Set LLM_PROXY_DATABASE_URL to a URL for the driver mysql.' "${fixture}/output" ||
+  db_fail "the refusal with --create-secret lacks the remedy: $(cat "${fixture}/output")"
+if grep -q 'To keep the stored URL' "${fixture}/output"; then db_fail "the refusal with --create-secret offers the stored URL"; fi
 for option in --mysql-storage --force-mysql-upgrade --use-platform-postgres; do
   db_run "${option}"
   grep -q "Unknown argument: ${option}" "${fixture}/output" && [[ "${rc}" == 1 && ! -s "${STUB_LOG}" ]] || db_fail "accepted ${option}"
