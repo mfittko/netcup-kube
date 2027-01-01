@@ -16,8 +16,7 @@ All Helm chart versions, container images, and default settings are centrally ma
 ### Configuration Variables
 
 - **Chart Versions**: `CHART_VERSION_*` - Helm chart versions (check artifacthub.io)
-- **Image Versions**: `IMAGE_VERSION_*` - Container image tags
-- **Images**: `IMAGE_*` (without `VERSION_`) - Full image references, for example `IMAGE_GHA_RUNNER`
+- **Images**: `IMAGE_*` - Full image references, for example `IMAGE_GHA_RUNNER`
 - **Namespaces**: `NAMESPACE_*` - Default namespaces for each recipe
 - **Storage**: `DEFAULT_STORAGE_*` - Default PV sizes per service (override with the storage flag of the recipe)
 
@@ -43,7 +42,6 @@ netcup-kube install postgres --namespace prod-db --storage 50Gi
 - **postgres**: PostgreSQL with Prometheus metrics
 - **argo-cd**: GitOps continuous delivery
 - **sealed-secrets**: Encrypted secrets management
-- **redisinsight**: Redis GUI for development
 - **g-way** (alias: `llm-proxy`): Install g-way from its Helm chart (Secret-backed config; see [llm-proxy/README.md](llm-proxy/README.md))
 - **market-signals**: Market Signals with a database and daily backups (access through a separate Tailscale pod, no `--host`; see [market-signals/README.md](market-signals/README.md))
 - **metoro**: Metoro eBPF monitoring (exporter + node-agent) and in-cluster OTLP collector

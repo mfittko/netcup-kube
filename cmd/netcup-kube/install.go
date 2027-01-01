@@ -38,7 +38,6 @@ Available recipes:
   postgres                 Install PostgreSQL (Bitnami Helm chart)
   redis                    Install Redis (Bitnami Helm chart)
   sealed-secrets           Install Sealed Secrets (encrypt secrets for Git)
-  redisinsight             Install RedisInsight (Redis GUI)
   kube-prometheus-stack    Install Grafana + Prometheus + Alertmanager
   g-way                    Install g-way (Helm chart; Secret-backed config; alias: llm-proxy)
   market-signals           Install or update a copy of Market Signals (Tailscale access)
