@@ -19,11 +19,7 @@ The recipe installs two DaemonSets:
 - `cluster-watch-collector` reads the connection table of its node every 30 seconds.
 - `cluster-watch-byte-counters` switches the byte counters of the kernel on at each start of the node.
 
-While the image tag in `recipes.conf` is `latest`, a rerun of the recipe does not update the pods. This command starts them again with the newest image:
-
-```bash
-kubectl -n cluster-watch rollout restart daemonset
-```
+`recipes.conf` pins the image by digest. After the pin changes, rerun the recipe to update the pods.
 
 ## Metrics
 

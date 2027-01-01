@@ -69,7 +69,7 @@
       "dependencyDashboardApproval": true
     },
     {
-      "matchPackageNames": ["kube-prometheus-stack", "docker.io/bitnamicharts/**", "docker.io/redis/redisinsight"],
+      "matchPackageNames": ["kube-prometheus-stack", "docker.io/bitnamicharts/**"],
       "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true
     }

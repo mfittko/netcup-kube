@@ -7,7 +7,7 @@
 - Normal updates come on Monday (UTC), when the release is at least 7 days old. At most 3 of these pull requests are open at the same time.
 - Security updates come with the next daily run.
 - The issue "Dependency Dashboard" lists all updates. Tick an update there to get its pull request with the next run. Two groups wait there for the tick:
-  - Updates that need an approval: a new minor or major version of Stalwart and of the image `redis`, and a new major version of RedisInsight and of the charts for monitoring, PostgreSQL, MySQL and Redis. A new patch of the image `redis` gets no pull request, because `IMAGE_REDIS` names only the minor version. [A restart of the pod](../scripts/recipes/llm-proxy/README.md#restart-for-a-patch) loads it.
+  - Updates that need an approval: a new minor or major version of Stalwart and of the image `redis`, and a new major version of the charts for monitoring, PostgreSQL, MySQL and Redis. A new patch of the image `redis` gets no pull request, because `IMAGE_REDIS` names only the minor version. [A restart of the pod](../scripts/recipes/llm-proxy/README.md#restart-for-a-patch) loads it.
   - Updates without a release date. The registry `ghcr.io`, which holds the Trivy image, gives no dates. Single versions on `docker.io` can also have no date, for example of the PostgreSQL chart.
 - A run by hand ignores the Monday schedule: `gh workflow run renovate.yml`. The other rules still apply.
 

@@ -98,7 +98,6 @@ netcup-kube install <recipe> [recipe-options]
   - `--uninstall` removes both servers and the old Redis releases. The volume of the events stays.
   - Move, way back, patches and removal: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#move-the-dedicated-redis-from-the-bitnami-chart).
 - `sealed-secrets` — Install Sealed Secrets (encrypt secrets for Git)
-- `redisinsight` — Install RedisInsight (Redis GUI)
 - `kube-prometheus-stack` — Install or update Grafana + Prometheus + Alertmanager
   - The recipe stops before any change when the installed chart is newer than the pinned one, when a Helm operation is pending, and when it cannot read the release.
   - `--password <pass>` sets the Grafana password of a new installation. Without it, the chart generates one, and a rerun keeps the existing one. The option is refused when the Grafana Secret exists.
@@ -111,6 +110,7 @@ netcup-kube install <recipe> [recipe-options]
 - `openclaw` — Install OpenClaw with mandatory kernel-level network monitoring
 - `gha-runners` — Install self-hosted GitHub Actions runners for one repo (Actions Runner Controller, runner scale set; fixed namespaces, options below)
 - `cloudroom` — Install a self-hosted Cloudroom Core with Claude Code (access through a Tailscale sidecar, options below)
+- `claude-pod` — Install one pod with Claude Code Remote Control servers for one Claude login (options below)
 - `stalwart` — Install a Stalwart mail, calendar and contacts server (options below)
 - `watch` — Install cluster-watch, which counts the traffic and the DNS queries of each workload for Prometheus
   - Options: `--namespace <name>` (default: `cluster-watch`) and `--uninstall`, which requires confirmation (`CONFIRM=true` without a TTY). `--host` is not accepted.
@@ -199,6 +199,17 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 - Dry-run performs the live reads and no writes.
 - Prerequisites, limits, backup and upgrade: [scripts/recipes/cloudroom/README.md](../scripts/recipes/cloudroom/README.md).
 
+`claude-pod` recipe options:
+- `--namespace <name>` — Namespace to install into (default: `claude-pod`). Each namespace holds one install, for one Claude login. An install changes no object of another namespace.
+- `--storage <size>` — Size of a new PVC, a whole number with `Mi`, `Gi` or `Ti` (default: `20Gi`). An existing PVC keeps its size.
+- `--node <name>` — Node for the pod (default: the scheduler chooses). The install refuses an unknown node, and a node that differs from the node of the existing PVC.
+- `--uninstall` — Remove the Deployment and then the NetworkPolicy. The PVC and the namespace stay, and the output shows the commands that delete them. Requires confirmation (`CONFIRM=true` without a TTY).
+- The options have no environment alternative. `--host` is not accepted, because the recipe creates no Service or Ingress.
+- Values with an unaccepted form are refused before any cluster call. All cluster reads come before the first write. The install refuses when a read fails, when the cluster has no nodes, when a node has no IPv4 address, or when the `kubernetes` service has no IPv4 address, port, IPv4 endpoint or endpoint port.
+- The install waits up to 600 seconds until Claude Code is installed in the pod. Success does not mean that a server runs, because the sign-in comes after the install.
+- Dry-run performs the live reads and no writes.
+- Sign-in, repositories, update, limits and removal: [scripts/recipes/claude-pod/README.md](../scripts/recipes/claude-pod/README.md).
+
 `stalwart` recipe options:
 - `--node <name>` — Node for the pod and the host ports 25, 465 and 993 (required; env alternative: `STALWART_NODE`). The install refuses an unknown node, and a node that differs from the node of the existing PVC `stalwart` or `stalwart-backup`.
 - `--backup-node <name>` — Node that stores the copies of the encrypted backups (required; env alternative: `STALWART_BACKUP_NODE`). It never runs the mail server. The install refuses an unknown node, the node of `--node`, and a node that differs from the node of the existing PVC `stalwart-backup-copy`.
@@ -225,7 +236,7 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 
 **Common Options:**
 - `--help`, `-h` — Show recipe-specific help
-- `--host <fqdn>` — Create Traefik Ingress for this host (prints the `dns` command that adds the host to Caddy; not accepted by `gha-runners`, `cloudroom`, `market-signals`, `cluster-backup` and `watch`)
+- `--host <fqdn>` — Create Traefik Ingress for this host (prints the `dns` command that adds the host to Caddy; not accepted by `gha-runners`, `cloudroom`, `market-signals`, `claude-pod`, `cluster-backup` and `watch`)
 - `--namespace <name>` — Namespace to install into (recipe-specific default; not accepted by `gha-runners` and `cluster-backup`)
 
 **Environment:**
@@ -237,7 +248,7 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 - `install` never copies a kubeconfig and never starts a tunnel. Run `scp <user>@<host>:/etc/rancher/k3s/k3s.yaml <file>` and `netcup-kube ssh tunnel start --env-file <file>` yourself.
 - The recipe gets `KUBECONFIG=<private file>:<source kubeconfig>`. The private file (mode 0600) fixes the context, the namespace, the server and the CA for the whole run. It holds no user entry, and a `proxy-url` with userinfo refuses. It is removed after success, failure and `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGQUIT`; these signals are forwarded to the recipe. After a forwarded signal, `install` prints a message, waits without a time limit until every remaining process of the recipe has ended, and then removes the file.
 - The variables of "Ambient isolation" below are removed from the recipe environment, also when the env file sets them. This includes `EDGE_*` and `CADDY_*`, with and without `--env-file`. `KUBERC` is controlled as described under "Kubectl calls".
-- `--dry-run` or `DRY_RUN=true` shows a preview for `cloudroom`, `cluster-backup`, `g-way`, `gha-runners`, `market-signals`, `stalwart` and `watch`. The preview can read the cluster and write local files, for example the list of Helm repositories. It writes nothing to the cluster.
+- `--dry-run` or `DRY_RUN=true` shows a preview for `claude-pod`, `cloudroom`, `cluster-backup`, `g-way`, `gha-runners`, `market-signals`, `stalwart` and `watch`. The preview can read the cluster and write local files, for example the list of Helm repositories. It writes nothing to the cluster.
 - Every other recipe has no preview. With `--dry-run` or `DRY_RUN=true`, it refuses an install and an uninstall with a nonzero exit code before the first call of `kubectl` or `helm`. This also applies to `remote install` and to a recipe script that is started directly. `--help` still works when it is the first option of the recipe. `remote install` and `remote run -- install` run the checkout of the server, and an older checkout does not refuse.
 - The exit code of the recipe is kept. A recipe that a signal ends gives 128 plus the signal number.
 - A recipe script that is started directly uses `KUBECONFIG`, else `/etc/rancher/k3s/k3s.yaml`, for `kubectl` and `helm`. It ignores `HELM_KUBE*` and `HELM_NAMESPACE`.

@@ -38,7 +38,6 @@ Available recipes:
   postgres                 Install PostgreSQL (Bitnami Helm chart)
   redis                    Install Redis (Bitnami Helm chart)
   sealed-secrets           Install Sealed Secrets (encrypt secrets for Git)
-  redisinsight             Install RedisInsight (Redis GUI)
   kube-prometheus-stack    Install Grafana + Prometheus + Alertmanager
   g-way                    Install g-way (Helm chart; Secret-backed config; alias: llm-proxy)
   market-signals           Install or update a copy of Market Signals (Tailscale access)
@@ -46,6 +45,7 @@ Available recipes:
   openclaw                 Install OpenClaw with kernel-level network monitoring
   gha-runners              Install self-hosted GitHub Actions runners (ARC scale set)
   cloudroom                Install a self-hosted Cloudroom Core with Claude Code (Tailscale access)
+  claude-pod               Install a pod with Claude Code Remote Control servers for one Claude login
   stalwart                 Install a Stalwart mail, calendar and contacts server (--node, --backup-node and --host required)
   watch                    Install cluster-watch (Prometheus metrics: which workload talks to which target)
   cluster-backup           Copy the K3s snapshots and the server token to a second node, encrypted (--node, --backup-node and --recipient-cert required)
