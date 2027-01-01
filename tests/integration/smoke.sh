@@ -113,6 +113,9 @@ bash scripts/recipes/market-signals/test.sh
 # cloudroom manifests, secret handling, recovery and refusals (stub kubectl).
 bash scripts/recipes/cloudroom/test.sh
 
+# claude-pod manifests, startup probe, separate installs and refusals (stub kubectl).
+bash scripts/recipes/claude-pod/test.sh
+
 # stalwart manifests, secret handling, printed Caddy command, refusals and backup scripts (stub kubectl, rclone and netcup-kube).
 bash scripts/recipes/stalwart/test.sh
 

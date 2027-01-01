@@ -140,6 +140,49 @@ recipe_kubectl_command() {
   printf '%s --context %q' "${kubectl}" "${context}"
 }
 
+# recipe_read_blocked_addresses <consequence of an unknown API address>: reads the addresses for a NetworkPolicy.
+# It sets blocked_cidrs (nodes and API server, for "except: [...]") and api_egress (YAML rules that allow the API server).
+# The refusals print ${kubectl}, so set it with recipe_kubectl_command before the call.
+# Call it as a plain command before the first write. In "$(...)" or a condition, errexit would not stop a failed read.
+# shellcheck disable=SC2034 # The recipes use both results.
+recipe_read_blocked_addresses() {
+  local ipv4 nodes node addresses cidrs api_re api_service api_slices target to ports address port
+  # Only IPv4: the policies allow no IPv6 egress.
+  ipv4='([0-9]{1,3}\.){3}[0-9]{1,3}'
+  nodes="$(read_object get nodes \
+    -o 'jsonpath={range .items[*]}{.metadata.name}{range .status.addresses[*]} {.type}={.address}{end}{"\n"}{end}')"
+  [[ -n "${nodes}" ]] || die "The cluster reports no nodes, so the policies cannot block them. Nothing was changed. Check: ${kubectl} get nodes -o wide"
+  blocked_cidrs=""
+  while read -r node addresses; do
+    cidrs="$(tr ' ' '\n' <<< "${addresses}" | sed -nE "s/^(InternalIP|ExternalIP)=(${ipv4})\$/\2\/32/p")"
+    [[ -n "${cidrs}" ]] || die "Node ${node} has no IPv4 address, so the policies cannot block it. Nothing was changed. Check its InternalIP and ExternalIP with: ${kubectl} get nodes -o wide. Then rerun the install."
+    blocked_cidrs+="${cidrs}"$'\n'
+  done <<< "${nodes}"
+
+  # One line per target: "<address> <address>...|<port> <port>...".
+  api_re="^${ipv4}( ${ipv4})*\|[0-9]+( [0-9]+)*\$"
+  api_service="$(read_object -n default get service kubernetes -o 'jsonpath={.spec.clusterIP}|{.spec.ports[*].port}')"
+  [[ "${api_service}" =~ ${api_re} ]] ||
+    die "The kubernetes service has no IPv4 address or no port, so $1. Nothing was changed. Check: ${kubectl} -n default get service kubernetes"
+  api_slices="$(read_object -n default get endpointslices -l kubernetes.io/service-name=kubernetes \
+    -o 'jsonpath={range .items[?(@.addressType=="IPv4")]}{.endpoints[*].addresses[*]}|{.ports[*].port}{"\n"}{end}')"
+  api_egress=""
+  while read -r target; do
+    [[ "${target}" =~ ${api_re} ]] ||
+      die "The kubernetes service has no IPv4 endpoint or no endpoint port, so $1. Nothing was changed. Check: ${kubectl} -n default get endpointslices -l kubernetes.io/service-name=kubernetes"
+    to="" ports=""
+    for address in ${target%|*}; do
+      to+=", {ipBlock: {cidr: ${address}/32}}"
+      # An API server can have a public address that no node reports.
+      blocked_cidrs+="${address}/32"$'\n'
+    done
+    for port in ${target#*|}; do ports+=", {protocol: TCP, port: ${port}}"; done
+    api_egress+=$'\n'"    - {to: [${to#, }], ports: [${ports#, }]}"
+  done <<< "${api_service}"$'\n'"${api_slices}"
+  blocked_cidrs="$(LC_ALL=C sort -u <<< "${blocked_cidrs%$'\n'}")"
+  blocked_cidrs="${blocked_cidrs//$'\n'/, }"
+}
+
 recipe_helm_repo_add() {
   # Add a Helm repository if it doesn't already exist, then update.
   # Usage: recipe_helm_repo_add <name> <url> [--force-update]
