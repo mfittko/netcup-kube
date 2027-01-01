@@ -63,6 +63,12 @@
       "dependencyDashboardApproval": true
     },
     {
+      "description": "The tag names only the minor version, so a patch needs no pull request",
+      "matchPackageNames": ["docker.io/library/redis"],
+      "matchUpdateTypes": ["major", "minor"],
+      "dependencyDashboardApproval": true
+    },
+    {
       "matchPackageNames": ["kube-prometheus-stack", "docker.io/bitnamicharts/**"],
       "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true

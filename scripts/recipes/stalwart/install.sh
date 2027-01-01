@@ -45,12 +45,6 @@ BACKUP_NODE="${STALWART_BACKUP_NODE:-}"
 HOST="${STALWART_HOST:-}"
 UNINSTALL="false"
 
-# Replaces require_form of recipes/lib.sh: in some locales, [a-z] also matches uppercase letters.
-require_form() {
-  local LC_ALL=C
-  [[ "$2" =~ $3 ]] || die "$1 must be $4."
-}
-
 while [[ $# -gt 0 ]]; do
   # Splits --option=value into two arguments.
   if [[ "$1" == --*=* ]]; then

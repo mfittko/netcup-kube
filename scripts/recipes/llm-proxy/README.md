@@ -172,9 +172,11 @@ The image moved to `ghcr.io/mfittko/gway` with 0.3.0. The versions 0.1.4 and 0.2
 
 The `kubectl` and `helm` commands use the current context of your shell. Make sure that it is the cluster that `netcup-kube install` selects. The commands use the default names.
 
-For other names, pass `--namespace` and `--release` in every recipe run: steps 7 and 9 and the way back. In the `kubectl` and `helm` commands, replace the namespace `platform` and the release `llm-proxy`, also in `llm-proxy-mysql-0`, `llm-proxy-redis-events-master-0` and `llm-proxy-secrets`. The container of g-way is always `llm-proxy`. The stream `llm-proxy-events` and the group `llm-proxy-dispatchers` keep their names. The deployment has the release name if that name contains `llm-proxy`. Otherwise it is `<release>-llm-proxy`.
+For other names, pass `--namespace` and `--release` in every recipe run: steps 7 and 9 and the way back. In the `kubectl` and `helm` commands, replace the namespace `platform` and the release `llm-proxy`, also in `llm-proxy-mysql-0`, `llm-proxy-redis-events-0` and `llm-proxy-secrets`. The container of g-way is always `llm-proxy`. The stream `llm-proxy-events` and the group `llm-proxy-dispatchers` keep their names. The deployment has the release name if that name contains `llm-proxy`. Otherwise it is `<release>-llm-proxy`.
 
 Read [Changes for clients](#changes-for-clients) first.
+
+If `redis.external.addr` in the output of step 1 contains `-redis-events-master`, g-way still uses the dedicated Redis from the Bitnami chart. The first run of the recipe with `--enable-redis` then also moves the gateway to new Redis servers. Read [Move the dedicated Redis from the Bitnami chart](#move-the-dedicated-redis-from-the-bitnami-chart) before that run, and do its check of the events first.
 
 1. Read the active settings. Each run sets the complete state, so a setting that you do not pass returns to its default.
 
@@ -196,6 +198,7 @@ Read [Changes for clients](#changes-for-clients) first.
    | `secrets.managementToken.existingSecret.name`, if it is not `<release>-secrets` | `--secret-name` |
    | `image.repository`, if it is neither `ghcr.io/mfittko/g-way` nor `ghcr.io/mfittko/gway` | `--image-repo` and `--image-tag` |
    | `resources`, if they differ from [values.yaml](values.yaml) | the variables in [Resource sizing](#resource-sizing-persistent--configurable) |
+   | the `resources` of the containers `redis` and `metrics` in `kubectl -n platform get statefulset llm-proxy-redis-events-master -o yaml` (after the move of the dedicated Redis: `llm-proxy-redis-events`), if they differ from the defaults in [Resource sizing](#resource-sizing-persistent--configurable) | the `LLM_PROXY_REDIS_*` variables in [Resource sizing](#resource-sizing-persistent--configurable) |
 
    Both image addresses are defaults of the recipe, the old one up to 0.2.0. Do not pass the old address in the update, because it has no image 0.3.0.
 
@@ -251,13 +254,11 @@ Read [Changes for clients](#changes-for-clients) first.
 
    Then run the check of this step again. Continue with step 6 only if it prints `1`. Step 9 stays necessary after the update, because the admin cookies of 0.1.4 contain the token.
 
-6. Only for an installation with the dispatcher: check that Redis has version 7.0 or newer. For the platform Redis, use the pod `redis-master-0` in the namespace `platform`, also when the release has another namespace.
+6. Only for an installation with the dispatcher and the platform Redis: check that Redis has version 7.0 or newer. If it is older, upgrade it before step 7. With `--enable-redis`, the recipe installs a version that is new enough. The namespace is `platform`, also when the release has another namespace.
 
    ```bash
-   kubectl -n platform exec llm-proxy-redis-events-master-0 -c redis -- redis-cli INFO server | grep redis_version
+   kubectl -n platform exec redis-master-0 -c redis -- redis-cli INFO server | grep redis_version
    ```
-
-   The recipe keeps an existing dedicated Redis. If its version is older, add `--force-redis-upgrade` to the run in step 7. The recipe then upgrades both dedicated Redis releases before g-way. If the platform Redis is older, upgrade it before step 7.
 
 7. Run the recipe with all options from step 1, for example:
 
@@ -340,7 +341,7 @@ The metrics page inside the cluster now shows requests, durations and tokens by 
 | State | Recovery |
 |---|---|
 | The new pods do not start | The old pods keep running. Read the log of a new pod. Check the encryption key, the management token and the image address first, then use the [way back](#way-back). |
-| The recipe stops before the Helm step of g-way | g-way still runs the old version. The Secrets or MySQL can already be changed. Correct the cause and run the recipe again. |
+| The recipe stops before the Helm step of g-way | g-way still runs the old version with the old Redis address. The Secrets, MySQL or the Redis servers can already be changed. Correct the cause and run the recipe again. If a new Redis pod never became ready, delete it first. The recipe prints the command. |
 | Helm was interrupted, and the release is in `pending-upgrade` | Find the last revision with the status `deployed` in `helm -n platform history llm-proxy`. Run `helm -n platform rollback llm-proxy <revision>`, then run the recipe again. |
 | An app gets 400, 403, 404, 405, 413 or 503 after the update | Compare the request with [Changes for clients](#changes-for-clients). |
 | The new management token is lost before it is saved | Repeat step 9 with another token. Before the update, add the options from step 5 again. |
@@ -350,8 +351,12 @@ The metrics page inside the cluster now shows requests, durations and tokens by 
 If the dispatcher runs, first wait until no event is pending. The first line of the output must be `0`. For the platform Redis, use the pod `redis-master-0` in the namespace `platform`, also when the release has another namespace.
 
 ```bash
-kubectl -n platform exec llm-proxy-redis-events-master-0 -c redis -- redis-cli XPENDING llm-proxy-events llm-proxy-dispatchers
+kubectl -n platform exec llm-proxy-redis-events-0 -c redis -- redis-cli XPENDING llm-proxy-events llm-proxy-dispatchers
 ```
+
+If the update also moved the dedicated Redis, open events can still be in the old server `llm-proxy-redis-events-master-0`, and the new server answers `NOGROUP` when no dispatcher started there. In this case, do the check in step 1 of [the move](#move-the-dedicated-redis-from-the-bitnami-chart) on the old server before and after this way back. Step 4 there says how to deliver an open event.
+
+This way back changes only the version of g-way. With `--enable-redis`, g-way uses the new Redis servers, also after a move. To return to the old servers, use the [way back to the Bitnami releases](#way-back-to-the-bitnami-releases).
 
 Run the recipe with the old version, the old image address and all options from step 1:
 
@@ -364,6 +369,98 @@ Pass all three version and image options, because the old versions have another 
 If the dispatcher runs, run the `XPENDING` command again after the way back. An event that was in delivery when the dispatcher of 0.3.0 stopped can stay pending. The old version claims such an event only when no new event arrives. If the count does not return to `0`, pause the traffic until it does.
 
 The database needs no restore, because the stored formats did not change. A local test ran 0.1.4 on a MySQL database that 0.3.0 had used. Admins sign in again. The faults of the old version return. The images up to 0.2.0 have only the command `llm-proxy`, so change scripts that call `gway`. A later run without the three options updates the installation again.
+
+## Move the dedicated Redis from the Bitnami chart
+
+Earlier versions of the recipe installed the dedicated Redis with the Bitnami chart, as the releases `llm-proxy-redis-events` and `llm-proxy-redis-cache`. The recipe now applies its own [manifests](redis.yaml) with the official image. The first run with `--enable-redis` starts new servers next to the old ones, waits until they are ready, and then changes the addresses of g-way. It does not change or delete the old releases.
+
+The new servers start empty, and the recipe copies no events. An event that the dispatcher has not handled before the move stays in the old server. The cache fills again with the next requests.
+
+The commands below use the default names. For other names, replace the namespace and the release name as described in [Update](#update).
+
+1. Only for an installation with the dispatcher: pause the traffic, then check the old server.
+
+   ```bash
+   kubectl -n platform exec llm-proxy-redis-events-master-0 -c redis -- redis-cli XINFO GROUPS llm-proxy-events | grep -xEA1 'pending|lag'
+   ```
+
+   `pending` counts the events in delivery, and `lag` counts the unread events. The line below each name is its value. Repeat the command until both are `0`. If the value of `lag` is empty, Redis does not know the number. Then compare the `last-delivered-id` in the complete output with the ID that this command prints. They must be equal:
+
+   ```bash
+   kubectl -n platform exec llm-proxy-redis-events-master-0 -c redis -- redis-cli XREVRANGE llm-proxy-events + - COUNT 1
+   ```
+
+2. Run the recipe with `--enable-redis` and all other options of your installation. Step 1 of [Update](#update) shows how to read them. If you changed the sizes of the old Redis servers, pass them again with the `LLM_PROXY_REDIS_*` variables. Otherwise the new servers start with the defaults.
+
+3. Check that g-way uses the new servers. The addresses must contain `llm-proxy-redis-events.` and `llm-proxy-redis-cache.` without `-master`.
+
+   ```bash
+   helm -n platform get values llm-proxy | grep -E ' addr:|REDIS_CACHE_URL'
+   kubectl -n platform exec llm-proxy-redis-events-0 -c redis -- redis-cli INFO server | grep redis_version
+   ```
+
+4. Repeat the check of step 1 on the old server. If a value is not `0`, an event arrived during the move. To deliver it, use the way back below and start again with step 1. Then let the traffic continue.
+
+Until the old releases are removed, the Redis dashboard shows the old and the new server under the same job name.
+
+### Way back to the Bitnami releases
+
+This way works as long as the old releases exist. If the dispatcher runs, pause the traffic and do the check of step 1 with the pod `llm-proxy-redis-events-0`. Then run the recipe from the last version of this repository that uses the Bitnami chart, with `--enable-redis` and all other options of your installation:
+
+```bash
+git worktree add ../netcup-kube-old "$(git log --diff-filter=A --format=%H -- scripts/recipes/llm-proxy/redis.yaml)^"
+cd ../netcup-kube-old
+make build-go
+./bin/netcup-kube install g-way --env-file <deployment.env> --enable-redis
+```
+
+That version finds the old releases and keeps them. It changes only the addresses of g-way. The new servers keep running without use.
+
+### Remove the old releases
+
+Do this when g-way works with the new servers. It deletes the old events, and the way back above ends.
+
+```bash
+helm -n platform uninstall llm-proxy-redis-events llm-proxy-redis-cache
+kubectl -n platform delete pvc redis-data-llm-proxy-redis-events-master-0
+```
+
+The claim of the new events server has the name `data-llm-proxy-redis-events-0`. Keep it.
+
+## Operate the dedicated Redis
+
+### Restart for a patch
+
+`IMAGE_REDIS` in [recipes.conf](../recipes.conf) names only the minor version of Redis. Each start of a pod loads the newest patch of it. A run of the recipe does not restart the servers when nothing changed. To load a patch, restart both servers:
+
+```bash
+kubectl -n platform rollout restart statefulset/llm-proxy-redis-events statefulset/llm-proxy-redis-cache
+kubectl -n platform rollout status statefulset/llm-proxy-redis-events
+kubectl -n platform rollout status statefulset/llm-proxy-redis-cache
+```
+
+The events survive the restart, and the cache starts empty. During the restart, g-way behaves as described in the next section.
+
+A start needs the registry `docker.io`, also when the node already has the image. If the registry does not answer, the pod waits and tries again. For a longer outage, let the pod use the image of the node:
+
+```bash
+kubectl -n platform patch statefulset llm-proxy-redis-events --type=json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/imagePullPolicy","value":"IfNotPresent"}]'
+kubectl -n platform delete pod llm-proxy-redis-events-0
+```
+
+Do the same with `llm-proxy-redis-cache` if needed. The next run of the recipe sets the policy `Always` again and restarts the pod.
+
+### When Redis does not answer
+
+A local test with 0.3.0 and stopped Redis servers showed this behavior:
+
+- Without the cache, running pods of g-way answer all requests. They send each request to the provider.
+- Without the events server, running pods still answer. A request can take about 5 seconds longer. The events of this time are lost, and the log has the line `Failed to publish event to stream`.
+- Without the events server, a new pod of g-way does not start. It ends with `Failed to ping Redis` and tries again until the server answers. Do not restart or update g-way in this state.
+
+### Volume of the events
+
+The events server has a volume of `DEFAULT_STORAGE_REDIS` from [recipes.conf](../recipes.conf). The size applies only to the first installation. Kubernetes refuses a later change, and the recipe then stops before it changes g-way. `--uninstall` removes both servers and keeps the claim `data-llm-proxy-redis-events-0`. A new installation with the same names uses it again.
 
 ## Resource sizing (persistent + configurable)
 
@@ -384,6 +481,8 @@ LLM_PROXY_MEMORY_LIMIT=512Mi \
 netcup-kube install g-way
 ```
 
+For each dedicated Redis server, use `LLM_PROXY_REDIS_CPU_REQUEST` (default `250m`), `LLM_PROXY_REDIS_CPU_LIMIT` (`1000m`), `LLM_PROXY_REDIS_MEMORY_REQUEST` (`256Mi`) and `LLM_PROXY_REDIS_MEMORY_LIMIT` (`1Gi`). For its metrics exporter, use the same names with `LLM_PROXY_REDIS_EXPORTER_` (`50m`, `150m`, `64Mi` and `192Mi`). A run without them returns to the defaults. A changed value restarts the servers.
+
 ## Dependencies
 
 ### Redis (default)
@@ -396,13 +495,17 @@ This means:
 
 To use Redis, either:
 - Enable platform Redis usage via `LLM_PROXY_USE_PLATFORM_REDIS=true` (only works when it does **not** require AUTH), or
-- Explicitly allow installing dedicated Redis with AUTH disabled (insecure) via `LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH=true`.
+- Install two dedicated Redis servers with AUTH disabled (insecure) via `--enable-redis` or `LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH=true`.
+
+The dedicated servers use the official image `redis` with a metrics exporter. `<release>-redis-events` writes each event to an append-only file on a volume. `<release>-redis-cache` writes nothing to disk. Every pod of the cluster can reach both servers. With `--enable-redis`, the release name must be a lowercase DNS label of at most 39 characters that starts with a letter.
 
 This enables:
 - `env.LLM_PROXY_EVENT_BUS=redis-streams`
-- `env.REDIS_ADDR=<release>-redis-events-master.<namespace>.svc.cluster.local:6379`
+- `env.REDIS_ADDR=<release>-redis-events.<namespace>.svc.cluster.local:6379`
 - Redis-backed HTTP cache (`env.HTTP_CACHE_BACKEND=redis`)
-- `env.REDIS_CACHE_URL=redis://<release>-redis-cache-master.<namespace>.svc.cluster.local:6379/0`
+- `env.REDIS_CACHE_URL=redis://<release>-redis-cache.<namespace>.svc.cluster.local:6379/0`
+
+An installation from an earlier version of the recipe: [Move the dedicated Redis from the Bitnami chart](#move-the-dedicated-redis-from-the-bitnami-chart).
 
 ### Platform dependencies (optional)
 

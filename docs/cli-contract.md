@@ -89,6 +89,14 @@ netcup-kube install <recipe> [recipe-options]
     `--create-secret=false` validates required `MANAGEMENT_TOKEN` and `ENCRYPTION_KEY`
     without writes. Read errors refuse credential replacement.
   - Dry-run still reads the application Secret, with no credential generation or Secret writes.
+  - `--enable-redis` applies two Redis servers with the official image: `<release>-redis-events` with a volume and `<release>-redis-cache` without one.
+    The run waits up to 5 minutes for each server and stops before it changes the gateway when one is not ready.
+    It never changes a Redis release that an earlier version installed with the Bitnami chart. The new servers start empty.
+    With this option, the release name must be a lowercase DNS label of at most 39 characters that starts with a letter, and the namespace must be a lowercase DNS label.
+    Each `LLM_PROXY_REDIS_*` value must be a number with an optional Kubernetes suffix, for example `0.5`, `250m` or `256Mi`. Any other value refuses before the first cluster call.
+  - `--force-redis-upgrade` is accepted, prints one line and has no other effect.
+  - `--uninstall` removes both servers and the old Redis releases. The volume of the events stays.
+  - Move, way back, patches and removal: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#move-the-dedicated-redis-from-the-bitnami-chart).
 - `sealed-secrets` — Install Sealed Secrets (encrypt secrets for Git)
 - `kube-prometheus-stack` — Install or update Grafana + Prometheus + Alertmanager
   - The recipe stops before any change when the installed chart is newer than the pinned one, when a Helm operation is pending, and when it cannot read the release.

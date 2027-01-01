@@ -35,8 +35,17 @@ case "$*" in
   'get deployment '*) echo deployment.apps/smoke ;;
   'get statefulset '*) echo statefulset.apps/smoke ;;
   'create namespace '*) echo 'kind: Namespace' ;;
+  'get crd servicemonitors.monitoring.coreos.com') [[ "${STUB_OPERATOR:-}" == true ]] ;;
+  'get crd servicemonitors.monitoring.coreos.com -o name --ignore-not-found')
+    [[ "${STUB_FAIL:-}" != read ]] || exit 1
+    [[ "${STUB_OPERATOR:-}" != true ]] || echo customresourcedefinition.apiextensions.k8s.io/servicemonitors.monitoring.coreos.com
+    ;;
+  'delete --ignore-not-found=true servicemonitor '*) [[ "${STUB_OPERATOR:-}" == true && "${STUB_FAIL:-}" != delete ]] ;;
+  '-n smoke-ns rollout status statefulset/llm-proxy-redis-'*) [[ "$*" != *"${STUB_NOT_READY:-none}"* ]] ;;
+  'delete --ignore-not-found=true statefulset,service '*) ;;
   'apply -f -' | 'create -f -' | 'replace -f -')
     payload="$(cat)"
+    [[ -z "${STUB_APPLIED:-}" ]] || printf '%s\n---\n' "${payload}" >> "${STUB_APPLIED}"
     if [[ "${payload}" == *'"kind":"Secret"'* ]]; then
       if [[ "${EXPECT_STORED_KEY:-false}" == true ]] && [[ "${payload}" != *'"ENCRYPTION_KEY":"aw=="'* ]]; then
         echo 'Stored field changed' >&2
@@ -52,7 +61,7 @@ cat > "${fixture}/helm" << 'STUB'
 #!/usr/bin/env bash
 printf 'helm %s\n' "$*" >> "${STUB_LOG}"
 # No release exists yet, so the recipe does not skip an install step.
-[[ "$1" != status ]]
+[[ "$1" != status || "${STUB_RELEASES:-}" == true ]]
 STUB
 chmod +x "${fixture}/kubectl" "${fixture}/helm"
 
@@ -89,8 +98,9 @@ done
 : > "${STUB_LOG}"
 DRY_RUN=true bash scripts/recipes/llm-proxy/install.sh \
   --namespace smoke-ns --secret-name smoke-app --create-secret --enable-redis --restart > "${fixture}/output" 2>&1
-for step in 'helm upgrade --install llm-proxy-mysql' 'helm upgrade --install llm-proxy-redis-events' \
-  'helm upgrade --install llm-proxy-redis-cache' 'helm upgrade --install llm-proxy' \
+for step in 'helm upgrade --install llm-proxy-mysql' 'k apply -f -' \
+  'k -n smoke-ns rollout status statefulset/llm-proxy-redis-events' \
+  'k -n smoke-ns rollout status statefulset/llm-proxy-redis-cache' 'helm upgrade --install llm-proxy' \
   'k rollout restart -n smoke-ns deployment.apps/smoke' 'k rollout restart -n smoke-ns statefulset.apps/smoke'; do
   grep -qF "[DRY_RUN] ${step} " "${fixture}/output"
 done
@@ -99,6 +109,223 @@ if grep -Ev "^${fixture}/kubeconfig (get |config current-context$|create namespa
   echo 'Dry-run with MySQL, Redis and restart made a writing call' >&2
   exit 1
 fi
+
+# The dedicated Redis servers.
+fail() {
+  echo "Dedicated Redis: $*" >&2
+  exit 1
+}
+export STUB_APPLIED="${fixture}/applied"
+redis_run() { # [<option>...]: ${STUB_LOG}, ${STUB_APPLIED} and ${fixture}/output hold this run.
+  : > "${STUB_LOG}"
+  : > "${STUB_APPLIED}"
+  DRY_RUN=false LLM_PROXY_MANAGEMENT_TOKEN="" LLM_PROXY_ENCRYPTION_KEY="" bash scripts/recipes/llm-proxy/install.sh \
+    --namespace smoke-ns --secret-name smoke-app --db-driver sqlite "$@" > "${fixture}/output" 2>&1
+}
+redis_ok() { # [<option>...]: a run that must pass
+  redis_run "$@" || fail "the run with $* failed: $(cat "${fixture}/output")"
+}
+writes() { # the calls that can change the cluster
+  grep -vE ' (get|config|create namespace) ' "${STUB_LOG}" |
+    sed -e "s|^${fixture}/kubeconfig ||" -e 's/^\(helm upgrade --install [^ ]*\) .*/\1/'
+}
+server() { # <events|cache>: the objects of one server
+  awk -v name="llm-proxy-redis-$1" 'BEGIN { RS = "---\n" } index($0, "\n  name: " name) { print }' "${STUB_APPLIED}"
+}
+objects() { awk '/^kind:/ { kind = $2 } /^  name:/ { print kind, $2 }' "${STUB_APPLIED}"; }
+has() { # <events|cache> <literal lines>
+  [[ "$(server "$1")" == *"$2"* ]] || fail "the server $1 lacks: $2"
+}
+
+STUB_OPERATOR=true redis_ok --enable-redis
+cp "${STUB_APPLIED}" "${fixture}/first"
+[[ "$(objects)" == 'Service llm-proxy-redis-events
+StatefulSet llm-proxy-redis-events
+ServiceMonitor llm-proxy-redis-events-metrics
+Service llm-proxy-redis-cache
+StatefulSet llm-proxy-redis-cache
+ServiceMonitor llm-proxy-redis-cache-metrics' ]] || fail "unexpected objects: $(objects)"
+# The gateway changes after both servers are ready. No other Helm call and no Bitnami repository exists in this run.
+order='apply -f -
+apply -f -
+apply -f -
+-n smoke-ns rollout status statefulset/llm-proxy-redis-events --timeout=300s
+-n smoke-ns rollout status statefulset/llm-proxy-redis-cache --timeout=300s
+helm upgrade --install llm-proxy'
+[[ "$(writes)" == "${order}" ]] || fail "unexpected calls: $(writes)"
+grep -q 'redis.external.addr=llm-proxy-redis-events.smoke-ns.svc.cluster.local:6379 ' "${STUB_LOG}"
+grep -q 'env.REDIS_CACHE_URL=redis://llm-proxy-redis-cache.smoke-ns.svc.cluster.local:6379/0 ' "${STUB_LOG}"
+
+# The objects of the chart 24.1.0 in both old releases. Their selectors read only labels of app.kubernetes.io.
+for old in llm-proxy-redis-events llm-proxy-redis-cache; do
+  for object in "NetworkPolicy ${old}" "ServiceMonitor ${old}" "PodDisruptionBudget ${old}-master" "ServiceAccount ${old}-master" \
+    "ConfigMap ${old}-configuration" "ConfigMap ${old}-health" "ConfigMap ${old}-scripts" "Service ${old}-headless" \
+    "Service ${old}-master" "Service ${old}-metrics" "StatefulSet ${old}-master"; do
+    if objects | grep -qxF "${object}"; then fail "an old release owns ${object}"; fi
+  done
+done
+if grep -v '^#' "${STUB_APPLIED}" | grep -qE 'app\.kubernetes\.io/|__|removed for'; then fail "a label of an old selector or a rest of the template stays"; fi
+
+for name in events cache; do
+  has "${name}" '          image: docker.io/library/redis:8.4
+'
+  has "${name}" '          imagePullPolicy: Always
+'
+  has "${name}" '            - --save
+            - ""
+'
+  has "${name}" '            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+'
+  has "${name}" '            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "150m"
+              memory: "192Mi"
+'
+  has "${name}" "- {action: replace, targetLabel: job, replacement: llm-proxy-redis-${name}-metrics}"
+  has "${name}" '      automountServiceAccountToken: false
+'
+  has "${name}" '        runAsNonRoot: true
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+'
+  has "${name}" '            - --protected-mode
+            - "no"
+'
+  # Without -e, a server that still loads its data counts as ready.
+  has "${name}" '          readinessProbe:
+            exec:
+              command: [redis-cli, -e, ping]
+'
+  has "${name}" '            runAsUser: 999
+'
+  has "${name}" '            runAsUser: 59000
+'
+  # The Service finds the pod, and the ServiceMonitor finds the Service and its port for the metrics.
+  has "${name}" "
+  labels:
+    app: llm-proxy-redis-${name}
+  annotations:
+    prometheus.io/scrape: \"true\"
+    prometheus.io/port: \"9121\"
+spec:
+  selector:
+    app: llm-proxy-redis-${name}
+  ports:
+    - {name: redis, port: 6379, targetPort: 6379}
+    - {name: metrics, port: 9121, targetPort: 9121}
+"
+  has "${name}" "
+  selector:
+    matchLabels:
+      app: llm-proxy-redis-${name}
+  template:
+    metadata:
+      labels:
+        app: llm-proxy-redis-${name}
+"
+  has "${name}" "
+  selector:
+    matchLabels:
+      app: llm-proxy-redis-${name}
+  endpoints:
+    - port: metrics
+"
+  for line in 'allowPrivilegeEscalation: false' 'readOnlyRootFilesystem: true' 'drop: \[ALL\]' 'image: .*'; do
+    [[ "$(server "${name}" | grep -c "^ *${line}\$")" == 2 ]] || fail "${name}: not both containers have ${line}"
+  done
+  if server "${name}" | grep -qi maxmemory; then fail "${name} has a memory limit of Redis"; fi
+done
+server events | grep -q 'image: docker.io/oliver006/redis_exporter:v[0-9.]*@sha256:'
+has events '            - --appendonly
+            - "yes"
+'
+# The claim is data-llm-proxy-redis-events-0.
+has events '          volumeMounts:
+            - {name: data, mountPath: /data}
+'
+has events '  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: "10Gi"}}}
+'
+has cache '            - --appendonly
+            - "no"
+'
+if server cache | grep -qi volume; then fail "the cache has a volume"; fi
+
+# The same objects in a second run, next to the old releases, and with the option that has no effect any more.
+for old in false true; do
+  for option in --enable-redis --force-redis-upgrade; do
+    STUB_OPERATOR=true STUB_RELEASES="${old}" redis_ok --enable-redis "${option}"
+    cmp "${fixture}/first" "${STUB_APPLIED}"
+    [[ "$(writes)" == "${order}" ]] || fail "unexpected calls with ${option} and old releases ${old}: $(writes)"
+    lines="$(grep -c 'force-redis-upgrade' "${fixture}/output" || true)"
+    [[ "${lines}" == "$([[ "${option}" == --enable-redis ]] && echo 0 || echo 1)" ]] || fail "${option} prints ${lines} lines"
+  done
+done
+redis_ok --force-redis-upgrade
+[[ -z "$(objects)" ]] || fail "--force-redis-upgrade alone applies $(objects)"
+
+# Without the Prometheus Operator, the annotations stay.
+redis_ok --enable-redis
+[[ "$(objects | grep -c .)" == 4 ]] || fail "unexpected objects without the operator: $(objects)"
+[[ "$(server events | grep -A1 'prometheus.io/scrape: "true"' | grep -c 'prometheus.io/port: "9121"')" == 2 ]] || fail "the annotations are missing"
+
+LLM_PROXY_REDIS_CPU_LIMIT=2 LLM_PROXY_REDIS_EXPORTER_MEMORY_REQUEST=0.5Gi redis_ok --enable-redis
+[[ "$(grep -c '^              cpu: "2"$' "${STUB_APPLIED}")" == 2 && "$(grep -c '^              memory: "0.5Gi"$' "${STUB_APPLIED}")" == 2 ]] ||
+  fail "the variables for the resources have no effect"
+
+# A server that is not ready stops the run before the gateway.
+for name in events cache; do
+  if STUB_NOT_READY="redis-${name}" redis_run --enable-redis; then fail "the run goes on without the server ${name}"; fi
+  grep -q "llm-proxy-redis-${name} is not ready, so the gateway was not changed" "${fixture}/output"
+  if grep -q '^helm ' "${STUB_LOG}"; then fail "Helm ran without the server ${name}"; fi
+done
+
+# Values that break the manifests refuse before the first call.
+refuses() { # <message> [<option>...]
+  if redis_run --enable-redis "${@:2}"; then fail "accepted a wrong value: $1"; fi
+  grep -qF -- "$1 must be " "${fixture}/output"
+  [[ ! -s "${STUB_LOG}" ]] || fail "a call before the refusal of $1: $(cat "${STUB_LOG}")"
+}
+refuses --release --release 9-gateway
+refuses --release --release "a234567890123456789012345678901234567890"
+# In this macOS locale, [a-z] matches uppercase letters. A machine without the locale uses C.
+LC_ALL=en_US.US-ASCII refuses --release --release Gateway
+refuses --namespace --namespace 'smoke_ns'
+for name in CPU_REQUEST CPU_LIMIT MEMORY_REQUEST MEMORY_LIMIT; do
+  for prefix in LLM_PROXY_REDIS_ LLM_PROXY_REDIS_EXPORTER_; do
+    for value in '1|2' '1"' -1 1gb; do
+      export "${prefix}${name}=${value}"
+      refuses "${prefix}${name}"
+      unset "${prefix}${name}"
+    done
+  done
+done
+
+monitors='delete --ignore-not-found=true servicemonitor llm-proxy-redis-events-metrics llm-proxy-redis-cache-metrics -n smoke-ns
+'
+for operator in true false; do
+  STUB_OPERATOR="${operator}" CONFIRM=true redis_ok --uninstall
+  [[ "${operator}" == true ]] || monitors=""
+  # The claim data-llm-proxy-redis-events-0 is in no call.
+  [[ "$(writes)" == *"helm uninstall llm-proxy-redis-events --namespace smoke-ns
+helm uninstall llm-proxy-redis-cache --namespace smoke-ns
+${monitors}delete --ignore-not-found=true statefulset,service llm-proxy-redis-events llm-proxy-redis-cache -n smoke-ns" ]] || fail "unexpected uninstall: $(writes)"
+  if grep -qiE 'pvc|persistentvolume' "${STUB_LOG}"; then fail "the uninstall touches a volume"; fi
+done
+if STUB_OPERATOR=true STUB_FAIL=delete CONFIRM=true redis_run --uninstall; then fail "the uninstall hides a failed delete of the ServiceMonitors"; fi
+grep -q ' delete --ignore-not-found=true servicemonitor ' "${STUB_LOG}"
+if STUB_OPERATOR=true STUB_FAIL=read CONFIRM=true redis_run --uninstall; then fail "the uninstall hides a failed read of the cluster"; fi
+[[ -z "$(writes)" ]] || fail "a write after the failed read: $(writes)"
+unset STUB_APPLIED
 
 # Exercise file decoding through the real CLI before recipe environment forwarding.
 for quote in "'" '"'; do
@@ -180,8 +407,9 @@ grep -q 'CONFIRM=true' "${fixture}/output"
 : > "${STUB_LOG}"
 DRY_RUN=true CONFIRM=true bash scripts/recipes/llm-proxy/install.sh --uninstall > "${fixture}/output" 2>&1
 grep -q '^\[DRY_RUN\] helm uninstall llm-proxy ' "${fixture}/output"
-if [[ "$(cat "${STUB_LOG}")" != "${fixture}/kubeconfig config current-context" ]]; then
-  echo 'Dry-run uninstall made another call than the read of the context' >&2
+if [[ "$(cat "${STUB_LOG}")" != "${fixture}/kubeconfig config current-context
+${fixture}/kubeconfig get crd servicemonitors.monitoring.coreos.com -o name --ignore-not-found" ]]; then
+  echo 'Dry-run uninstall made another call than the two reads' >&2
   exit 1
 fi
 echo 'llm-proxy Secret entry-point smoke passed'
