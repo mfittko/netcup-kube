@@ -90,7 +90,7 @@ netcup-kube install <recipe> [recipe-options]
   - `--uninstall` keeps the claim and the Secret.
   - Access, minor releases and recovery: [scripts/recipes/postgres/README.md](../scripts/recipes/postgres/README.md).
 - `redis` — Install Redis (Bitnami Helm chart)
-- `g-way` (alias: `llm-proxy`) — Install g-way (Helm chart; Secret-backed config)
+- `gway` — Install gway (Helm chart; Secret-backed config)
   - Application Secret reconciliation runs inside the current CLI executable.
     Direct scripts require `bin/netcup-kube` (or `NETCUP_KUBE_BIN`); help remains binary-free.
   - `--create-secret` reuses stored nonempty credentials, generates missing values,
@@ -104,7 +104,7 @@ netcup-kube install <recipe> [recipe-options]
     The Secret holds the URL of `postgres` in the key `DATABASE_URL_POSTGRES` and the URL of `mysql` in the key `DATABASE_URL`. Each run passes the key of its driver to Helm. A run with `--create-secret` and `postgres` does not change `DATABASE_URL`.
     Without `--create-secret` and without `DATABASE_URL_POSTGRES`, `postgres` uses `DATABASE_URL`.
     A missing server, a server that is not ready, a missing URL, a URL of another driver, a given URL without `--create-secret` and a failed read refuse before the first change.
-    Guide: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#database).
+    Guide: [scripts/recipes/gway/README.md](../scripts/recipes/gway/README.md#database).
   - `--enable-redis` applies two Redis servers with the official image: `<release>-redis-events` with a volume and `<release>-redis-cache` without one.
     The run waits up to 5 minutes for each server and stops before it changes the gateway when one is not ready.
     It never changes a Redis release that an earlier version installed with the Bitnami chart. The new servers start empty.
@@ -112,7 +112,7 @@ netcup-kube install <recipe> [recipe-options]
     Each `LLM_PROXY_REDIS_*` value must be a number with an optional Kubernetes suffix, for example `0.5`, `250m` or `256Mi`. Any other value refuses before the first cluster call.
   - `--force-redis-upgrade` is accepted, prints one line and has no other effect.
   - `--uninstall` removes both servers and the old Redis and MySQL releases. The volumes of the events and of MySQL stay.
-  - Move, way back, patches and removal: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#move-the-dedicated-redis-from-the-bitnami-chart).
+  - Move, way back, patches and removal: [scripts/recipes/gway/README.md](../scripts/recipes/gway/README.md#move-the-dedicated-redis-from-the-bitnami-chart).
 - `kube-prometheus-stack` — Install or update Grafana + Prometheus + Alertmanager
   - The recipe stops before any change when the installed chart is newer than the pinned one, when a Helm operation is pending, and when it cannot read the release.
   - `--password <pass>` sets the Grafana password of a new installation. Without it, the chart generates one, and a rerun keeps the existing one. The option is refused when the Grafana Secret exists.
@@ -263,15 +263,15 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 - `install` never copies a kubeconfig and never starts a tunnel. Run `scp <user>@<host>:/etc/rancher/k3s/k3s.yaml <file>` and `netcup-kube ssh tunnel start --env-file <file>` yourself.
 - The recipe gets `KUBECONFIG=<private file>:<source kubeconfig>`. The private file (mode 0600) fixes the context, the namespace, the server and the CA for the whole run. It holds no user entry, and a `proxy-url` with userinfo refuses. It is removed after success, failure and `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGQUIT`; these signals are forwarded to the recipe. After a forwarded signal, `install` prints a message, waits without a time limit until every remaining process of the recipe has ended, and then removes the file.
 - The variables of "Ambient isolation" below are removed from the recipe environment, also when the env file sets them. This includes `EDGE_*` and `CADDY_*`, with and without `--env-file`. `KUBERC` is controlled as described under "Kubectl calls".
-- `--dry-run` or `DRY_RUN=true` shows a preview for `claude-pod`, `cloudroom`, `cluster-backup`, `g-way`, `gha-runners`, `market-signals`, `stalwart` and `watch`. The preview can read the cluster and write local files, for example the list of Helm repositories. It writes nothing to the cluster.
+- `--dry-run` or `DRY_RUN=true` shows a preview for `claude-pod`, `cloudroom`, `cluster-backup`, `gha-runners`, `gway`, `market-signals`, `stalwart` and `watch`. The preview can read the cluster and write local files, for example the list of Helm repositories. It writes nothing to the cluster.
 - Every other recipe has no preview. With `--dry-run` or `DRY_RUN=true`, it refuses an install and an uninstall with a nonzero exit code before the first call of `kubectl` or `helm`. This also applies to `remote install` and to a recipe script that is started directly. `--help` still works when it is the first option of the recipe. `remote install` and `remote run -- install` run the checkout of the server, and an older checkout does not refuse.
 - The exit code of the recipe is kept. A recipe that a signal ends gives 128 plus the signal number.
 - A recipe script that is started directly uses `KUBECONFIG`, else `/etc/rancher/k3s/k3s.yaml`, for `kubectl` and `helm`. It ignores `HELM_KUBE*` and `HELM_NAMESPACE`.
 - A recipe that prints `kubectl` commands reads the current context of the kubeconfig before its first cluster call. When it cannot read the context, it refuses an install or an uninstall without a change.
-- `install` and the recipe scripts never change Caddy, on a client and on the server. `--host`, `--admin-host` of `g-way` and a host from the recipe environment, for example `OPENCLAW_HOST`, only configure the workload. They are accepted with and without `--env-file`.
-- `--host` and `--admin-host` of `g-way` accept a comma-separated list of lowercase DNS names without a port. Each name gets one Ingress rule. Any other nonempty value refuses before the first cluster change. To change a name, pass the new and the old name until the clients have moved: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#change-a-name).
-- `g-way` installs the version `CHART_VERSION_LLM_PROXY` of `recipes.conf` for the chart and the image tag. `--chart-version` or `LLM_PROXY_CHART_VERSION` changes both, and `--image-tag` changes only the image. A version up to 0.2.0 also needs `--image-repo ghcr.io/mfittko/g-way`. With a local chart or a Git clone, `--chart-version` changes only the image tag. An empty version gives the pin. A version that is not of the form `X.Y.Z` refuses before the first cluster change. Update: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#update).
-- For each host, the recipe prints one command for the operator to run. `g-way` prints one command with all names of the run as `<host>`. `<bin>` is the running `netcup-kube`. For a script that is started directly, it is `NETCUP_KUBE_BIN`, else `bin/netcup-kube` of the checkout:
+- `install` and the recipe scripts never change Caddy, on a client and on the server. `--host`, `--admin-host` of `gway` and a host from the recipe environment, for example `OPENCLAW_HOST`, only configure the workload. They are accepted with and without `--env-file`.
+- `--host` and `--admin-host` of `gway` accept a comma-separated list of lowercase DNS names without a port. Each name gets one Ingress rule. Any other nonempty value refuses before the first cluster change. To change a name, pass the new and the old name until the clients have moved: [scripts/recipes/gway/README.md](../scripts/recipes/gway/README.md#change-a-name).
+- `gway` installs the version `CHART_VERSION_LLM_PROXY` of `recipes.conf` for the chart and the image tag. `--chart-version` or `LLM_PROXY_CHART_VERSION` changes both, and `--image-tag` changes only the image. A version up to 0.2.0 also needs `--image-repo ghcr.io/mfittko/g-way`. With a local chart or a Git clone, `--chart-version` changes only the image tag. An empty version gives the pin. A version that is not of the form `X.Y.Z` refuses before the first cluster change. Update: [scripts/recipes/gway/README.md](../scripts/recipes/gway/README.md#update).
+- For each host, the recipe prints one command for the operator to run. `gway` prints one command with all names of the run as `<host>`. `<bin>` is the running `netcup-kube`. For a script that is started directly, it is `NETCUP_KUBE_BIN`, else `bin/netcup-kube` of the checkout:
 
   | Case | Printed command |
   |---|---|
@@ -290,13 +290,13 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 - Earlier versions added the host to Caddy after a successful `install --host` or `install --admin-host`. Automation that relied on this step still exits with 0, but the host is not served until the explicit command above runs.
 - `remote install` runs the checkout of the server. A server with an older checkout keeps the automatic step until `netcup-kube remote --config <file> git --branch <name> --pull` and `netcup-kube remote --config <file> build` update it.
 
-**Migration: `g-way` uses PostgreSQL and installs no MySQL**
-- Earlier versions installed a dedicated MySQL server by default. Such an installation needs `--db-driver mysql` in each run until the [move to PostgreSQL](../scripts/recipes/llm-proxy/README.md#move-from-mysql-to-postgresql). Without the option, a run without `--create-secret` refuses before the first change, except when the Secret already has the key `DATABASE_URL_POSTGRES` from an earlier move. Then the run moves `g-way` to PostgreSQL. A run with `--create-secret` and without `LLM_PROXY_DATABASE_URL` moves `g-way` to the server of the recipe `postgres` when that server is ready. It copies no data, so the old projects and tokens stop working. When that server does not exist or is not ready, the run refuses before the first change.
-- The options `--mysql-storage`, `--force-mysql-upgrade` and `--use-platform-postgres` of `g-way` and `--password` of `postgres` are removed and refuse. The variables `LLM_PROXY_MYSQL_STORAGE`, `LLM_PROXY_FORCE_MYSQL_UPGRADE`, `LLM_PROXY_USE_PLATFORM_POSTGRES` and `LLM_PROXY_POSTGRES_SSLMODE` have no effect.
+**Migration: `gway` uses PostgreSQL and installs no MySQL**
+- Earlier versions installed a dedicated MySQL server by default. Such an installation needs `--db-driver mysql` in each run until the [move to PostgreSQL](../scripts/recipes/gway/README.md#move-from-mysql-to-postgresql). Without the option, a run without `--create-secret` refuses before the first change, except when the Secret already has the key `DATABASE_URL_POSTGRES` from an earlier move. Then the run moves `gway` to PostgreSQL. A run with `--create-secret` and without `LLM_PROXY_DATABASE_URL` moves `gway` to the server of the recipe `postgres` when that server is ready. It copies no data, so the old projects and tokens stop working. When that server does not exist or is not ready, the run refuses before the first change.
+- The options `--mysql-storage`, `--force-mysql-upgrade` and `--use-platform-postgres` of `gway` and `--password` of `postgres` are removed and refuse. The variables `LLM_PROXY_MYSQL_STORAGE`, `LLM_PROXY_FORCE_MYSQL_UPGRADE`, `LLM_PROXY_USE_PLATFORM_POSTGRES` and `LLM_PROXY_POSTGRES_SSLMODE` have no effect.
 
-**Migration: `g-way` publishes only `/v1` and `/health`**
+**Migration: `gway` publishes only `/v1` and `/health`**
 - Earlier versions published every path of each `--host` name. After the next run of the recipe, `/manage`, `/metrics`, `/ready` and `/live` answer 404 on these names. The `--admin-host` names keep the path `/`.
-- Use a port-forward for `/manage`: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#public-paths).
+- Use a port-forward for `/manage`: [scripts/recipes/gway/README.md](../scripts/recipes/gway/README.md#public-paths).
 
 ---
 
@@ -412,7 +412,7 @@ netcup-kube target verify  [selection flags] --fingerprint sha256:<64 lowercase 
 
 ### 5. `netcup-kube app`
 
-**Purpose:** Stop, start, inspect, check and enter an installed recipe, or copy one of its passwords. Supported recipes: `cloudroom`, `g-way` (alias: `llm-proxy`) and `market-signals`.
+**Purpose:** Stop, start, inspect, check and enter an installed recipe, or copy one of its passwords. Supported recipes: `cloudroom`, `gway` and `market-signals`.
 
 **Usage:**
 ```bash
@@ -432,7 +432,7 @@ netcup-kube app secret <recipe> <name> [flags]
 - `stop` saves the number of replicas of each declared workload in the annotation `netcup-kube/replicas` and scales the workload to 0, in one write per workload. It deletes nothing. A workload at 0 stays unchanged and keeps its saved number.
 - `start` scales each declared workload to the saved number, or to 1 without a saved number. A workload that runs stays unchanged.
 - `shell` opens an interactive login shell in the declared container: `bash`, or `sh` in an image without `bash`. It returns the exit code of the shell.
-- `secret` copies one declared password to the clipboard with `pbcopy` (macOS) and never prints it. Names: `token` for `cloudroom`, `management-token` for `g-way`, `login` for `market-signals` (form `<name>:<password>`). Without `pbcopy`, it refuses before it reads the Secret.
+- `secret` copies one declared password to the clipboard with `pbcopy` (macOS) and never prints it. Names: `token` for `cloudroom`, `management-token` for `gway`, `login` for `market-signals` (form `<name>:<password>`). Without `pbcopy`, it refuses before it reads the Secret.
 
 **Rules of `stop` and `start`:**
 - They read all declared workloads first. If one is missing, or if a saved number that `start` needs is not a positive whole number, they refuse before the first change.

@@ -93,14 +93,25 @@ printf 'helm %s\n' "$*" >> "${STUB_LOG}"
 STUB
 chmod +x "${fixture}/kubectl" "${fixture}/helm"
 
-for entry in g-way llm-proxy direct; do
+# The old names of the recipe refuse before any tool call.
+for old in g-way llm-proxy; do
+  : > "${STUB_LOG}"
+  if bin/netcup-kube install "${old}" --env-file "${fixture}/target.env" > "${fixture}/output" 2>&1; then
+    echo "The old recipe name ${old} was accepted" >&2
+    exit 1
+  fi
+  grep -q "unknown recipe: ${old}$" "${fixture}/output"
+  [[ ! -s "${STUB_LOG}" ]]
+done
+
+for entry in gway direct; do
   for form in true false 1 t T TRUE True ""; do
     : > "${STUB_LOG}"
     if [[ "${entry}" != direct ]]; then
       DRY_RUN="${form}" bin/netcup-kube install "${entry}" --env-file "${fixture}/target.env" \
         --namespace smoke-ns --secret-name smoke-app --db-driver sqlite --create-secret > "${fixture}/output" 2>&1
     else
-      DRY_RUN="${form}" bash scripts/recipes/llm-proxy/install.sh \
+      DRY_RUN="${form}" bash scripts/recipes/gway/install.sh \
         --namespace=smoke-ns --secret-name=smoke-app --db-driver=sqlite --create-secret=true > "${fixture}/output" 2>&1
     fi
     grep -q "^${fixture}/kubeconfig get secret smoke-app --namespace smoke-ns --ignore-not-found=true -o json$" "${STUB_LOG}"
@@ -124,7 +135,7 @@ done
 
 # A dry run with the server of the postgres recipe (the default driver), the dedicated Redis and the restart.
 : > "${STUB_LOG}"
-DRY_RUN=true STUB_POSTGRES=true bash scripts/recipes/llm-proxy/install.sh \
+DRY_RUN=true STUB_POSTGRES=true bash scripts/recipes/gway/install.sh \
   --namespace smoke-ns --secret-name smoke-app --create-secret --enable-redis --restart > "${fixture}/output" 2>&1
 for step in 'k apply -f -' \
   'k -n smoke-ns rollout status statefulset/llm-proxy-redis-events' \
@@ -148,7 +159,7 @@ db_run() { # [<option>...]: ${STUB_LOG}, ${STUB_APPLIED} and ${fixture}/output h
   : > "${fixture}/applied"
   rc=0
   DRY_RUN=false STUB_APPLIED="${fixture}/applied" LLM_PROXY_MANAGEMENT_TOKEN="" LLM_PROXY_ENCRYPTION_KEY="" \
-    bash scripts/recipes/llm-proxy/install.sh \
+    bash scripts/recipes/gway/install.sh \
     --namespace smoke-ns --secret-name smoke-app "$@" > "${fixture}/output" 2>&1 || rc=$?
   if grep -q 'smoke-pg-sentinel\|url-sentinel' "${STUB_LOG}" "${fixture}/output"; then db_fail "the run with $* leaked a password"; fi
   if grep -qiE 'mysql-auth|bitnami|^helm (repo|.* llm-proxy-mysql )' "${STUB_LOG}"; then db_fail "the run with $* installs MySQL"; fi
@@ -166,7 +177,7 @@ db_ok() { # <driver> <key of its URL> <URL that the run writes, or ""> [<option>
 db_refuses() { # <text> [<option>...]: refuses with the guide before the first write
   db_run "${@:2}"
   [[ "${rc}" == 1 ]] || db_fail "accepted ${*:2}"
-  for text in "$1" 'Nothing was changed.' 'scripts/recipes/llm-proxy/README.md, section "Database"'; do
+  for text in "$1" 'Nothing was changed.' 'scripts/recipes/gway/README.md, section "Database"'; do
     grep -qF -- "${text}" "${fixture}/output" || db_fail "the refusal lacks '${text}': $(cat "${fixture}/output")"
   done
   if grep -vE "^${fixture}/kubeconfig (get|config current-context)" "${STUB_LOG}"; then db_fail "a write before the refusal of ${*:2}"; fi
@@ -251,7 +262,7 @@ export STUB_APPLIED="${fixture}/applied"
 redis_run() { # [<option>...]: ${STUB_LOG}, ${STUB_APPLIED} and ${fixture}/output hold this run.
   : > "${STUB_LOG}"
   : > "${STUB_APPLIED}"
-  DRY_RUN=false LLM_PROXY_MANAGEMENT_TOKEN="" LLM_PROXY_ENCRYPTION_KEY="" bash scripts/recipes/llm-proxy/install.sh \
+  DRY_RUN=false LLM_PROXY_MANAGEMENT_TOKEN="" LLM_PROXY_ENCRYPTION_KEY="" bash scripts/recipes/gway/install.sh \
     --namespace smoke-ns --secret-name smoke-app --db-driver sqlite "$@" > "${fixture}/output" 2>&1
 }
 redis_ok() { # [<option>...]: a run that must pass
@@ -466,7 +477,7 @@ unset STUB_APPLIED
 for quote in "'" '"'; do
   printf 'KUBECONFIG=kubeconfig\nDRY_RUN=%strue%s\n' "${quote}" "${quote}" > "${fixture}/quoted.env"
   : > "${STUB_LOG}"
-  DRY_RUN=false bin/netcup-kube install llm-proxy --env-file "${fixture}/quoted.env" \
+  DRY_RUN=false bin/netcup-kube install gway --env-file "${fixture}/quoted.env" \
     --namespace smoke-ns --secret-name smoke-app --db-driver sqlite --create-secret > "${fixture}/output" 2>&1
   grep -q 'would reconcile application Secret' "${fixture}/output"
   if grep -Eq 'application-secret-write|apply|replace|helm' "${STUB_LOG}"; then
@@ -480,7 +491,7 @@ DRY_RUN=${quote}false${quote}
 LLM_PROXY_ENCRYPTION_KEY=${quote}${quote}
 EOF
   : > "${STUB_LOG}"
-  EXPECT_STORED_KEY=true DRY_RUN=true bin/netcup-kube install llm-proxy --env-file "${fixture}/quoted.env" \
+  EXPECT_STORED_KEY=true DRY_RUN=true bin/netcup-kube install gway --env-file "${fixture}/quoted.env" \
     --namespace smoke-ns --secret-name smoke-app --db-driver sqlite --create-secret > "${fixture}/output" 2>&1
   grep -q 'Application Secret reconciled' "${fixture}/output"
   [[ "$(grep -c '^application-secret-write$' "${STUB_LOG}")" == 1 ]]
@@ -494,7 +505,7 @@ STUB
 chmod +x "${fixture}/scp"
 hash -r
 : > "${STUB_LOG}"
-if DRY_RUN=false KUBECONFIG="${fixture}/missing.yaml" bash scripts/recipes/llm-proxy/install.sh \
+if DRY_RUN=false KUBECONFIG="${fixture}/missing.yaml" bash scripts/recipes/gway/install.sh \
   --namespace smoke-ns --secret-name smoke-app --db-driver sqlite --create-secret > "${fixture}/output" 2>&1; then
   echo 'Missing kubeconfig was accepted' >&2
   exit 1
@@ -505,7 +516,7 @@ grep -q "Kubeconfig ${fixture}/missing.yaml not found. Copy it from the server (
 for form in true 1 t T TRUE True false; do
   : > "${STUB_LOG}"
   DRY_RUN=false LLM_PROXY_MANAGEMENT_TOKEN="" LLM_PROXY_ENCRYPTION_KEY="" LLM_PROXY_CREATE_SECRET="${form}" \
-    bash scripts/recipes/llm-proxy/install.sh \
+    bash scripts/recipes/gway/install.sh \
     --namespace smoke-ns --secret-name smoke-app --db-driver sqlite > "${fixture}/output" 2>&1
   if [[ "${form}" == true ]]; then
     [[ "$(grep -c '^application-secret-write$' "${STUB_LOG}")" == 1 ]]
@@ -526,21 +537,21 @@ mkdir "${fixture}/helper-directory"
 ln -s "${fixture}/helper-directory" "${fixture}/helper-link"
 for helper in missing helper-directory helper-link; do
   : > "${STUB_LOG}"
-  NETCUP_KUBE_BIN="${fixture}/${helper}" bash scripts/recipes/llm-proxy/install.sh --help > /dev/null
-  if DRY_RUN=false NETCUP_KUBE_BIN="${fixture}/${helper}" bash scripts/recipes/llm-proxy/install.sh > "${fixture}/output" 2>&1; then
+  NETCUP_KUBE_BIN="${fixture}/${helper}" bash scripts/recipes/gway/install.sh --help > /dev/null
+  if DRY_RUN=false NETCUP_KUBE_BIN="${fixture}/${helper}" bash scripts/recipes/gway/install.sh > "${fixture}/output" 2>&1; then
     echo "Unavailable helper was accepted: ${helper}" >&2
     exit 1
   fi
   grep -q 'Build bin/netcup-kube' "${fixture}/output"
   [[ ! -s "${STUB_LOG}" ]]
 done
-if CONFIRM=false bash scripts/recipes/llm-proxy/install.sh --uninstall > "${fixture}/output" 2>&1; then
+if CONFIRM=false bash scripts/recipes/gway/install.sh --uninstall > "${fixture}/output" 2>&1; then
   echo 'Uninstall bypassed confirmation' >&2
   exit 1
 fi
 grep -q 'CONFIRM=true' "${fixture}/output"
 : > "${STUB_LOG}"
-DRY_RUN=true CONFIRM=true bash scripts/recipes/llm-proxy/install.sh --uninstall > "${fixture}/output" 2>&1
+DRY_RUN=true CONFIRM=true bash scripts/recipes/gway/install.sh --uninstall > "${fixture}/output" 2>&1
 grep -q '^\[DRY_RUN\] helm uninstall llm-proxy ' "${fixture}/output"
 if [[ "$(cat "${STUB_LOG}")" != "${fixture}/kubeconfig config current-context
 ${fixture}/kubeconfig get crd servicemonitors.monitoring.coreos.com -o name --ignore-not-found" ]]; then

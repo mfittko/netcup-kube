@@ -64,9 +64,9 @@ for script in ${printers}; do
 done
 
 # An invalid option refuses before the read of the context.
-install llm-proxy --db-driver foo
+install gway --db-driver foo
 [[ "${rc}" == 1 && "${out}" == *"Invalid --db-driver/LLM_PROXY_DB_DRIVER value: 'foo'"* && ! -s "${CALLS}" ]] ||
-  fail "llm-proxy: --db-driver is not refused first (exit ${rc}): ${out}"
+  fail "gway: --db-driver is not refused first (exit ${rc}): ${out}"
 
 STUB_CONTEXT="my context"
 kubectl="kubectl --kubeconfig ${KUBECONFIG} --context my\\ context"

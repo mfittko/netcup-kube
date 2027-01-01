@@ -1,6 +1,6 @@
 # One Redis server without a password. install.sh applies this file for the events and for the cache. It replaces the
 # placeholders in double underscores, and it removes the marked lines for the server without the append-only file.
-# The label "app" keeps the objects outside the selectors of the Bitnami chart and of the g-way chart.
+# The label "app" keeps the objects outside the selectors of the Bitnami chart and of the gway chart.
 apiVersion: v1
 kind: Service
 metadata:
@@ -141,5 +141,5 @@ spec:
     - port: metrics
       interval: 30s
       relabelings:
-        # The Redis dashboard of the g-way chart selects this job.
+        # The Redis dashboard of the gway chart selects this job.
         - {action: replace, targetLabel: job, replacement: __NAME__-metrics}

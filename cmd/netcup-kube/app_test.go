@@ -116,7 +116,7 @@ func TestAppStopAndStartRestoreReplicas(t *testing.T) {
 			"deployment llm-proxy: from 0 to 2 replicas\n"},
 		{"start", "", "deployment llm-proxy: 2 replicas, unchanged\n"},
 	} {
-		res, calls := f.app(t, []string{"CONFIRM=true"}, step.verb, "g-way", "--env-file", f.bEnv)
+		res, calls := f.app(t, []string{"CONFIRM=true"}, step.verb, "gway", "--env-file", f.bEnv)
 		if res.code != 0 || calls != getProxy+getAdmin+step.patches {
 			t.Fatalf("%s: exit %d stderr %s calls\n%s", step.verb, res.code, res.stderr, calls)
 		}
@@ -153,8 +153,8 @@ func TestAppScaleRefusesBeforeFirstChange(t *testing.T) {
 			setup: func(f appFixture) { f.deploy(t, "llm-proxy-admin", `"netcup-kube/replicas":"0"`, 0, 0) }},
 		{name: "unreadable answer", verb: "stop", env: []string{"CONFIRM=true"}, code: 1, want: "deployment llm-proxy-admin could not be read",
 			setup: func(f appFixture) { writeFile(t, filepath.Join(f.state, "llm-proxy-admin"), "{", 0600) }},
-		{name: "no confirmation", verb: "stop", code: 1, want: "requires CONFIRM=true; refusing: stop g-way"},
-		{name: "no confirmation", verb: "start", code: 1, want: "requires CONFIRM=true; refusing: start g-way"},
+		{name: "no confirmation", verb: "stop", code: 1, want: "requires CONFIRM=true; refusing: stop gway"},
+		{name: "no confirmation", verb: "start", code: 1, want: "requires CONFIRM=true; refusing: start gway"},
 		{name: "dry run", verb: "stop", env: []string{"CONFIRM=true"}, args: []string{"--dry-run"}},
 		{name: "dry run", verb: "start", env: []string{"CONFIRM=true"}, args: []string{"--dry-run"}},
 		{name: "DRY_RUN variable", verb: "stop", env: []string{"CONFIRM=true", "DRY_RUN=true"}},
@@ -167,7 +167,7 @@ func TestAppScaleRefusesBeforeFirstChange(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(f)
 			}
-			res, calls := f.app(t, tc.env, append([]string{tc.verb, "g-way", "--env-file", f.bEnv}, tc.args...)...)
+			res, calls := f.app(t, tc.env, append([]string{tc.verb, "gway", "--env-file", f.bEnv}, tc.args...)...)
 			if res.code != tc.code || !strings.Contains(res.stderr, tc.want) || calls != getProxy+getAdmin {
 				t.Fatalf("exit %d stderr %s calls\n%s", res.code, res.stderr, calls)
 			}
@@ -186,7 +186,7 @@ func TestAppStopEndsAfterConflictOrInterrupt(t *testing.T) {
 		{"CONFLICT=llm-proxy", "deployment llm-proxy was not scaled", 1},
 		{"INTERRUPT=1", "deployment llm-proxy could not be read: context canceled", 0}, // app checks that no private file stays
 	} {
-		res, calls := f.app(t, []string{"CONFIRM=true", tc.env}, "stop", "g-way", "--env-file", f.bEnv)
+		res, calls := f.app(t, []string{"CONFIRM=true", tc.env}, "stop", "gway", "--env-file", f.bEnv)
 		if res.code != 1 || !strings.Contains(res.stderr, tc.want) || strings.Count(calls, " patch ") != tc.patches {
 			t.Fatalf("%s: exit %d stderr %s calls\n%s", tc.env, res.code, res.stderr, calls)
 		}
@@ -206,7 +206,7 @@ func TestAppStopRerunFinishesAfterConflict(t *testing.T) {
 		{"CONFLICT=llm-proxy-admin", patchProxy + stoppedProxy + "\n" + patchAdmin + stoppedAdmin + "\n", "deployment llm-proxy-admin was not scaled", 1},
 		{"CONFLICT=", patchAdmin + stoppedAdmin + "\n", "", 0},
 	} {
-		res, calls := f.app(t, []string{"CONFIRM=true", step.env}, "stop", "g-way", "--env-file", f.bEnv)
+		res, calls := f.app(t, []string{"CONFIRM=true", step.env}, "stop", "gway", "--env-file", f.bEnv)
 		if res.code != step.code || !strings.Contains(res.stderr, step.stderr) || calls != getProxy+getAdmin+step.patches {
 			t.Fatalf("%s: exit %d stderr %s calls\n%s", step.env, res.code, res.stderr, calls)
 		}
@@ -260,8 +260,8 @@ func TestAskNeedsYes(t *testing.T) {
 	}
 	for reply, ok := range map[string]bool{"yes\n": true, "y\n": false, "\n": false, "": false} {
 		var prompt bytes.Buffer
-		err := ask(context.Background(), tty{strings.NewReader(reply), &prompt}, "stop g-way")
-		if (err == nil) != ok || prompt.String() != "stop g-way (type 'yes' to continue) [no]: " {
+		err := ask(context.Background(), tty{strings.NewReader(reply), &prompt}, "stop gway")
+		if (err == nil) != ok || prompt.String() != "stop gway (type 'yes' to continue) [no]: " {
 			t.Fatalf("%q: got %v after the prompt %q", reply, err, prompt.String())
 		}
 	}
@@ -270,7 +270,7 @@ func TestAskNeedsYes(t *testing.T) {
 	cancel()
 	silent, w := io.Pipe()
 	defer func() { _ = w.Close() }()
-	if err := ask(ctx, tty{silent, io.Discard}, "stop g-way"); !errors.Is(err, context.Canceled) {
+	if err := ask(ctx, tty{silent, io.Discard}, "stop gway"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -279,7 +279,7 @@ func TestAppStatusAndShell(t *testing.T) {
 	f := newAppFixture(t)
 	f.deploy(t, "llm-proxy", "", 2, 1)
 	f.deploy(t, "llm-proxy-admin", "", 0, 0)
-	res, calls := f.app(t, nil, "status", "llm-proxy", "--env-file", f.bEnv)
+	res, calls := f.app(t, nil, "status", "gway", "--env-file", f.bEnv)
 	if res.code != 0 || calls != getProxy+getAdmin ||
 		res.stdout != "namespace: platform\ndeployment llm-proxy: 1 ready, 2 wanted\ndeployment llm-proxy-admin: 0 ready, 0 wanted\n" {
 		t.Fatalf("exit %d stdout %s stderr %s calls\n%s", res.code, res.stdout, res.stderr, calls)
@@ -333,7 +333,7 @@ func TestAppSecretNeverPrintsTheValue(t *testing.T) {
 			}
 			writeFile(t, secret, tc.secret, 0600)
 			_ = os.Remove(clip)
-			res, calls := f.app(t, tc.env, "secret", "g-way", tc.key, "--env-file", f.bEnv)
+			res, calls := f.app(t, tc.env, "secret", "gway", tc.key, "--env-file", f.bEnv)
 			if res.code != tc.code || calls != tc.calls || !strings.Contains(res.stderr, tc.want) {
 				t.Fatalf("exit %d stderr %s calls\n%s", res.code, res.stderr, calls)
 			}
@@ -352,7 +352,7 @@ func TestAppSecretNeverPrintsTheValue(t *testing.T) {
 		if err := os.Remove(filepath.Join(bin, "pbcopy")); err != nil {
 			t.Fatal(err)
 		}
-		res, calls := f.app(t, []string{"PATH=" + bin}, "secret", "g-way", "management-token", "--env-file", f.bEnv)
+		res, calls := f.app(t, []string{"PATH=" + bin}, "secret", "gway", "management-token", "--env-file", f.bEnv)
 		if res.code != 1 || calls != "" || !strings.Contains(res.stderr, "needs pbcopy") {
 			t.Fatalf("exit %d stderr %s calls\n%s", res.code, res.stderr, calls)
 		}
@@ -365,6 +365,8 @@ func TestAppRefusesRecipeBeforeClusterCall(t *testing.T) {
 	conf := filepath.Join(f.cwd, "scripts", "recipes", "probe", "app.conf")
 	for _, tc := range []struct{ recipe, conf, want string }{
 		{"none", "", "unknown recipe: none"},
+		{"g-way", "", "unknown recipe: g-way"},
+		{"llm-proxy", "", "unknown recipe: llm-proxy"},
 		{"../recipes/cloudroom", "", "unknown recipe: ../recipes/cloudroom"},
 		{"probe", "", "recipe probe has no app.conf"},
 		{"probe", "NAMESPACE=n", "malformed"},
@@ -400,7 +402,7 @@ func TestAppRefusesRecipeBeforeClusterCall(t *testing.T) {
 
 func TestAppRefusesUnknownSubcommand(t *testing.T) {
 	f := newAppFixture(t)
-	res, calls := f.app(t, []string{"CONFIRM=true"}, "stpo", "g-way", "--env-file", f.bEnv)
+	res, calls := f.app(t, []string{"CONFIRM=true"}, "stpo", "gway", "--env-file", f.bEnv)
 	if res.code != 1 || calls != "" || !strings.Contains(res.stderr, `unknown command "stpo"`) {
 		t.Fatalf("exit %d stderr %s calls %s", res.code, res.stderr, calls)
 	}
@@ -442,7 +444,7 @@ func TestAppConfMatchesRecipe(t *testing.T) {
 	defaults := readFile(t, "scripts/recipes/recipes.conf")
 	for recipe, want := range map[string]struct{ namespace, password, version string }{
 		"cloudroom":      {"NAMESPACE_CLOUDROOM", "token", "IMAGE_CLOUDROOM"},
-		"llm-proxy":      {"NAMESPACE_PLATFORM", "management-token", "CHART_VERSION_LLM_PROXY"},
+		"gway":           {"NAMESPACE_PLATFORM", "management-token", "CHART_VERSION_LLM_PROXY"},
 		"market-signals": {"NAMESPACE_MARKET_SIGNALS", "login", "MARKET_SIGNALS_VERSION"},
 	} {
 		t.Run(recipe, func(t *testing.T) {
@@ -478,7 +480,7 @@ func TestAppConfMatchesRecipe(t *testing.T) {
 				// The example commands in the README and install.sh satisfy the check above, so read the manifest itself.
 				contains(readFile(t, filepath.Join(dir, "manifests.yaml")), "\n        - name: "+conf.Shell.Container+"\n          image: ")
 			}
-			if recipe == "llm-proxy" {
+			if recipe == "gway" {
 				// The Deployments come from the external chart, which names them after the release.
 				contains(install, "\nRELEASE=\""+conf.Workloads[0]+"\"\n")
 				contains(install, `--set "admin.enabled=true"`)

@@ -127,7 +127,7 @@ Limits
 - `netcup-claw` has no target selection.
 
 Serve a recipe host through Caddy
-- `install <recipe> --host <fqdn>` creates the Ingress and no longer changes Caddy. The same applies to `--admin-host` of `llm-proxy`. The recipe prints the command to run next, for example:
+- `install <recipe> --host <fqdn>` creates the Ingress and no longer changes Caddy. The same applies to `--admin-host` of `gway`. The recipe prints the command to run next, for example:
   ```bash
   ./bin/netcup-kube install argo-cd --env-file ~/.config/netcup-kube/b/b.env --host cd.example.com
   ./bin/netcup-kube remote --config ~/.config/netcup-kube/b/b.env run -- dns --type edge-http --add-domains cd.example.com

@@ -12,33 +12,33 @@ RECIPE_HAS_DRY_RUN=true source "${SCRIPTS_DIR}/recipes/lib.sh"
 usage() {
   cat << 'EOF'
 
-Install g-way (formerly llm-proxy) on the cluster using the official OCI Helm chart from ghcr.io.
+Install gway on the cluster using the official OCI Helm chart from ghcr.io.
 
 By default, uses the published OCI chart. For development/testing, you can use
 a local chart directory or clone from a specific Git ref.
 
 Usage:
-  netcup-kube install g-way [options]    (alias: llm-proxy)
+  netcup-kube install gway [options]
 
 Options:
   --namespace <name>         Namespace to install into (default: platform).
   --release <name>           Helm release name (default: llm-proxy).
   --secret-name <name>       Kubernetes Secret name to create/use (default: <release>-secrets).
   --create-secret            Create/Update the Kubernetes Secret from provided env/flags (default: false).
-  --restart                  Restart llm-proxy workloads after install/upgrade (rollout restart) (default: false).
+  --restart                  Restart gway workloads after install/upgrade (rollout restart) (default: false).
   --db-driver <name>         Database driver: sqlite|postgres|mysql (default: postgres).
                              With postgres and --create-secret, the recipe uses the server of 'netcup-kube install postgres'
                              in the namespace platform, or the server of --database-url. mysql is only for an
                              external server with --database-url. Without --create-secret, the stored URL is used.
                              The Secret holds the URL of postgres in DATABASE_URL_POSTGRES and the URL of mysql in DATABASE_URL.
                              Without DATABASE_URL_POSTGRES, postgres also reads DATABASE_URL.
-  --chart-version <X.Y.Z>    One g-way version for the OCI chart and the image tag
+  --chart-version <X.Y.Z>    One gway version for the OCI chart and the image tag
                              (default: CHART_VERSION_LLM_PROXY in scripts/recipes/recipes.conf).
                              With a local chart or a Git clone, it changes only the image tag.
                              A version up to 0.2.0 also needs --image-repo ghcr.io/mfittko/g-way.
   --use-oci                  Use OCI Helm chart from ghcr.io (default: true).
   --chart-dir <path>         Local path to the llm-proxy chart directory (disables OCI).
-  --git-url <url>            Git URL to clone llm-proxy from (default: https://github.com/mfittko/g-way.git).
+  --git-url <url>            Git URL to clone gway from (default: https://github.com/mfittko/gway.git).
   --git-ref <ref>            Git ref/branch to use when cloning (default: main).
   --image-repo <repo>        Override image.repository. A fork also needs --image-tag.
   --image-tag <tag>          Override only the image tag (default: the chart version).
@@ -51,13 +51,13 @@ Options:
   --force-redis-upgrade      Accepted without effect, because each run with --enable-redis applies the Redis servers.
   --enable-metrics           Add a ServiceMonitor when the Prometheus Operator is present (default: false).
                              The metrics page is always on, because values.yaml enables it.
-  --enable-dispatcher        Enable the llm-proxy dispatcher workload (file backend) (default: false).
+  --enable-dispatcher        Enable the gway dispatcher workload (file backend) (default: false).
   --enable-redis-dashboard   Enable the chart's Redis metrics Grafana dashboard ConfigMap (default: false).
-  --host <a,b,c>             Enable Ingress for llm-proxy and serve it at each of these names (lowercase, without a port).
+  --host <a,b,c>             Enable Ingress for gway and serve it at each of these names (lowercase, without a port).
                              Only the paths /v1 and /health are public. Use a port-forward for /manage. See the recipe README.
-  --admin-host <a,b,c>       Enable Ingress for llm-proxy admin UI and serve it at each of these names.
+  --admin-host <a,b,c>       Enable Ingress for gway admin UI and serve it at each of these names.
                              To change a name, first pass the new and the old name. See the recipe README.
-  --uninstall                Uninstall llm-proxy with its dedicated Redis servers and an old dedicated MySQL release.
+  --uninstall                Uninstall gway with its dedicated Redis servers and an old dedicated MySQL release.
                              Their volumes stay. The server of 'netcup-kube install postgres' is not changed.
   -h, --help                 Show this help.
 
@@ -86,10 +86,10 @@ Environment:
   LLM_PROXY_ENABLE_METRICS   true|false (default: false) - add a ServiceMonitor. false only omits it, the metrics page stays on.
   LLM_PROXY_ENABLE_DISPATCHER true|false (default: false) - enable dispatcher workload.
   LLM_PROXY_ENABLE_REDIS_DASHBOARD true|false (default: false) - enable Redis metrics Grafana dashboard (chart-provided).
-  LLM_PROXY_CPU_REQUEST      Optional CPU request override for llm-proxy workload (e.g. 50m).
-  LLM_PROXY_CPU_LIMIT        Optional CPU limit override for llm-proxy workload (e.g. 500m).
-  LLM_PROXY_MEMORY_REQUEST   Optional memory request override for llm-proxy workload (e.g. 128Mi).
-  LLM_PROXY_MEMORY_LIMIT     Optional memory limit override for llm-proxy workload (e.g. 512Mi).
+  LLM_PROXY_CPU_REQUEST      Optional CPU request override for gway workload (e.g. 50m).
+  LLM_PROXY_CPU_LIMIT        Optional CPU limit override for gway workload (e.g. 500m).
+  LLM_PROXY_MEMORY_REQUEST   Optional memory request override for gway workload (e.g. 128Mi).
+  LLM_PROXY_MEMORY_LIMIT     Optional memory limit override for gway workload (e.g. 512Mi).
   LLM_PROXY_HOST             Alternative to --host.
   LLM_PROXY_ADMIN_HOST       Alternative to --admin-host.
 
@@ -98,10 +98,10 @@ Notes:
   - The recipe refuses before the first change when the database URL is missing or belongs to another driver,
     when the server of 'netcup-kube install postgres' is needed and not ready, and when --database-url is given
     without --create-secret.
-    Guide: scripts/recipes/llm-proxy/README.md, section "Database".
+    Guide: scripts/recipes/gway/README.md, section "Database".
   - Temporary: this recipe currently forces image.pullPolicy=Always to ensure republished image tags are pulled.
     Once automated patch releases (immutable tags) are in place, we should revert to the chart default (IfNotPresent).
-  - Redis (platform): llm-proxy currently does not support Redis AUTH for the event bus; platform Redis will only be used
+  - Redis (platform): gway currently does not support Redis AUTH for the event bus; platform Redis will only be used
     when it does not require a password.
   - Redis (dedicated): installing dedicated Redis with AUTH disabled is insecure and must be explicitly enabled with
     --enable-redis (preferred) or --allow-insecure-redis-no-auth / LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH=true.
@@ -123,7 +123,7 @@ RESTART_AFTER_INSTALL="false"
 USE_OCI="${LLM_PROXY_USE_OCI:-true}"
 CHART_VERSION="${LLM_PROXY_CHART_VERSION:-}"
 CHART_DIR="${LLM_PROXY_CHART_DIR:-}"
-GIT_URL="${LLM_PROXY_GIT_URL:-https://github.com/mfittko/g-way.git}"
+GIT_URL="${LLM_PROXY_GIT_URL:-https://github.com/mfittko/gway.git}"
 GIT_REF="${LLM_PROXY_GIT_REF:-main}"
 
 IMAGE_REPO=""
@@ -364,10 +364,10 @@ fi
 kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
-  recipe_confirm_or_die "Uninstall llm-proxy (Helm release '${RELEASE}'), its dedicated Redis servers and an old dedicated MySQL release from namespace ${NAMESPACE}"
+  recipe_confirm_or_die "Uninstall gway (Helm release '${RELEASE}'), its dedicated Redis servers and an old dedicated MySQL release from namespace ${NAMESPACE}"
   # Without the Prometheus Operator, the cluster does not know the kind ServiceMonitor, and kubectl fails for it.
   monitor_crd="$(read_object get crd servicemonitors.monitoring.coreos.com -o name)"
-  log "Uninstalling llm-proxy from namespace: ${NAMESPACE}"
+  log "Uninstalling gway from namespace: ${NAMESPACE}"
   run helm uninstall "${RELEASE}" --namespace "${NAMESPACE}" || true
   # Older recipe versions installed a dedicated MySQL with the Bitnami chart. Its claim stays.
   run helm uninstall "${RELEASE}-mysql" --namespace "${NAMESPACE}" || true
@@ -386,7 +386,7 @@ PLATFORM_NS="${NAMESPACE_PLATFORM}"
 
 # The database. All reads and refusals come before the first change.
 refuse_database() {
-  die "$1 Nothing was changed. $2 Guide: scripts/recipes/llm-proxy/README.md, section \"Database\"."
+  die "$1 Nothing was changed. $2 Guide: scripts/recipes/gway/README.md, section \"Database\"."
 }
 # url_encode <text>: percent-encodes each byte that is not unreserved in a URL.
 url_encode() {
@@ -448,13 +448,13 @@ if [[ "${DB_DRIVER}" != "sqlite" ]]; then
   esac
 fi
 
-log "Installing llm-proxy into namespace: ${NAMESPACE}"
+log "Installing gway into namespace: ${NAMESPACE}"
 
 log "Temporary measure: forcing image.pullPolicy=Always (until automated patch releases exist)"
 recipe_ensure_namespace "${NAMESPACE}"
 
 # Redis (safe-by-default).
-# llm-proxy's event bus uses REDIS_ADDR without password support, so platform Redis can only be used when it has no AUTH.
+# gway's event bus uses REDIS_ADDR without password support, so platform Redis can only be used when it has no AUTH.
 # Dedicated Redis with AUTH disabled is insecure and must be explicitly enabled.
 redis_events_addr=""
 redis_cache_url=""
@@ -495,7 +495,7 @@ if [[ "${USE_PLATFORM_REDIS}" == "true" ]]; then
     # If the Bitnami Redis Secret exists, it implies AUTH is enabled (password required).
     if k get secret redis -n "${PLATFORM_NS}" > /dev/null 2>&1; then
       log "Detected platform Redis, but it appears to require AUTH (Secret 'redis' exists)."
-      log "llm-proxy does not support Redis AUTH for the event bus; using in-memory event bus."
+      log "gway does not support Redis AUTH for the event bus; using in-memory event bus."
       event_bus_backend="in-memory"
     else
       # No Secret -> assume no auth. Enable Redis Streams event bus and Redis-backed HTTP cache.
@@ -511,7 +511,7 @@ else
     log "No platform Redis selected; using in-memory event bus and no Redis HTTP cache by default."
     log "To install dedicated Redis with AUTH disabled (insecure), re-run with: --enable-redis"
   else
-    log "Installing dedicated Redis (no AUTH, insecure) for llm-proxy into namespace: ${NAMESPACE}"
+    log "Installing dedicated Redis (no AUTH, insecure) for gway into namespace: ${NAMESPACE}"
     apply_redis "${RELEASE}-redis-events" yes
     apply_redis "${RELEASE}-redis-cache" no
     # The gateway keeps its old address until both servers answer.
@@ -713,15 +713,15 @@ add_ingress_hosts() {
     done
   done
 }
-# g-way serves /metrics without a login and /manage on the same port, so its public names get no other path.
+# gway serves /metrics without a login and /manage on the same port, so its public names get no other path.
 add_ingress_hosts ingress "${HOSTNAME_MAIN}" /v1 /health
 add_ingress_hosts admin.ingress "${HOSTNAME_ADMIN}" /
 
-log "Installing/Upgrading llm-proxy via Helm"
+log "Installing/Upgrading gway via Helm"
 run helm "${HELM_ARGS[@]}"
 
 if [[ "${RESTART_AFTER_INSTALL}" == "true" ]]; then
-  log "Restarting llm-proxy workloads (rollout restart)"
+  log "Restarting gway workloads (rollout restart)"
   # Restart all Deployments/StatefulSets created by this Helm release.
   # Using labels avoids hard-coding chart-specific resource names.
   while IFS= read -r res; do
@@ -736,7 +736,7 @@ if [[ "${RESTART_AFTER_INSTALL}" == "true" ]]; then
 fi
 
 echo
-log "llm-proxy installed successfully."
+log "gway installed successfully."
 recipe_maybe_add_edge_http_domain "${HOSTNAME_MAIN}${HOSTNAME_MAIN:+${HOSTNAME_ADMIN:+,}}${HOSTNAME_ADMIN}"
 echo
 echo "Inspect resources:"
