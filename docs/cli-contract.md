@@ -100,7 +100,9 @@ netcup-kube install <recipe> [recipe-options]
   - Dry-run still reads the application Secret, with no credential generation or Secret writes.
   - `--db-driver` is `postgres` (default), `mysql` or `sqlite`. The recipe installs no database.
     With `postgres`, `--create-secret` and no `LLM_PROXY_DATABASE_URL`, it uses the server of the recipe `postgres` in the namespace `platform`.
-    `mysql` with `--create-secret` needs `LLM_PROXY_DATABASE_URL`. Without `--create-secret`, the stored `DATABASE_URL` is used.
+    `mysql` with `--create-secret` needs `LLM_PROXY_DATABASE_URL`. Without `--create-secret`, the stored URL is used.
+    The Secret holds the URL of `postgres` in the key `DATABASE_URL_POSTGRES` and the URL of `mysql` in the key `DATABASE_URL`. Each run passes the key of its driver to Helm. A run with `--create-secret` and `postgres` does not change `DATABASE_URL`.
+    Without `--create-secret` and without `DATABASE_URL_POSTGRES`, `postgres` uses `DATABASE_URL`.
     A missing server, a server that is not ready, a missing URL, a URL of another driver, a given URL without `--create-secret` and a failed read refuse before the first change.
     Guide: [scripts/recipes/llm-proxy/README.md](../scripts/recipes/llm-proxy/README.md#database).
   - `--enable-redis` applies two Redis servers with the official image: `<release>-redis-events` with a volume and `<release>-redis-cache` without one.
@@ -290,7 +292,7 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 - `remote install` runs the checkout of the server. A server with an older checkout keeps the automatic step until `netcup-kube remote --config <file> git --branch <name> --pull` and `netcup-kube remote --config <file> build` update it.
 
 **Migration: `g-way` uses PostgreSQL and installs no MySQL**
-- Earlier versions installed a dedicated MySQL server by default. Such an installation needs `--db-driver mysql` in each run until the [move to PostgreSQL](../scripts/recipes/llm-proxy/README.md#move-from-mysql-to-postgresql). Without the option, a run without `--create-secret` refuses before the first change. A run with `--create-secret` and without `LLM_PROXY_DATABASE_URL` moves `g-way` to the server of the recipe `postgres` when that server is ready. It copies no data, so the old projects and tokens stop working. When that server does not exist or is not ready, the run refuses before the first change.
+- Earlier versions installed a dedicated MySQL server by default. Such an installation needs `--db-driver mysql` in each run until the [move to PostgreSQL](../scripts/recipes/llm-proxy/README.md#move-from-mysql-to-postgresql). Without the option, a run without `--create-secret` refuses before the first change, except when the Secret already has the key `DATABASE_URL_POSTGRES` from an earlier move. Then the run moves `g-way` to PostgreSQL. A run with `--create-secret` and without `LLM_PROXY_DATABASE_URL` moves `g-way` to the server of the recipe `postgres` when that server is ready. It copies no data, so the old projects and tokens stop working. When that server does not exist or is not ready, the run refuses before the first change.
 - The options `--mysql-storage`, `--force-mysql-upgrade` and `--use-platform-postgres` of `g-way` and `--password` of `postgres` are removed and refuse. The variables `LLM_PROXY_MYSQL_STORAGE`, `LLM_PROXY_FORCE_MYSQL_UPGRADE`, `LLM_PROXY_USE_PLATFORM_POSTGRES` and `LLM_PROXY_POSTGRES_SSLMODE` have no effect.
 
 **Migration: `g-way` publishes only `/v1` and `/health`**

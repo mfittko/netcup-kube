@@ -225,26 +225,26 @@ func TestSecretRefusalsAndSanitization(t *testing.T) {
 
 func TestSecretDatabaseAndWriteFailures(t *testing.T) {
 	const sentinel = "SENSITIVE-SENTINEL"
-	for _, database := range []string{"", sentinel} {
+	for _, tc := range []struct{ database, key, want, wantPostgres string }{
+		{"", "DATABASE_URL", "stored", "stored-postgres"},
+		{sentinel, "DATABASE_URL", sentinel, "stored-postgres"},
+		{sentinel, "DATABASE_URL_POSTGRES", "stored", sentinel},
+	} {
 		calls := 0
-		err := ReconcileSecret(context.Background(), SecretOptions{Namespace: "test", Name: "app", Create: true, DatabaseURL: database}, func(_ context.Context, _ string, args []string, stdin []byte) ([]byte, []byte, error) {
+		err := ReconcileSecret(context.Background(), SecretOptions{Namespace: "test", Name: "app", Create: true, DatabaseURL: tc.database, DatabaseURLKey: tc.key}, func(_ context.Context, _ string, args []string, stdin []byte) ([]byte, []byte, error) {
 			calls++
 			if strings.Contains(strings.Join(args, " "), sentinel) {
 				t.Fatal("secret in argv")
 			}
 			if calls == 1 {
-				return []byte(`{"apiVersion":"v1","kind":"Secret","metadata":{"name":"app","namespace":"test","resourceVersion":"1"},"data":{"MANAGEMENT_TOKEN":"dA==","ENCRYPTION_KEY":"aw==","DATABASE_URL":"c3RvcmVk"}}`), nil, nil
+				return []byte(`{"apiVersion":"v1","kind":"Secret","metadata":{"name":"app","namespace":"test","resourceVersion":"1"},"data":{"MANAGEMENT_TOKEN":"dA==","ENCRYPTION_KEY":"aw==","DATABASE_URL":"c3RvcmVk","DATABASE_URL_POSTGRES":"c3RvcmVkLXBvc3RncmVz"}}`), nil, nil
 			}
 			var applied struct{ Data map[string][]byte }
 			if err := json.Unmarshal(stdin, &applied); err != nil {
 				t.Fatal(err)
 			}
-			want := database
-			if want == "" {
-				want = "stored"
-			}
-			if string(applied.Data["DATABASE_URL"]) != want {
-				t.Fatal("database precedence changed")
+			if string(applied.Data["DATABASE_URL"]) != tc.want || string(applied.Data["DATABASE_URL_POSTGRES"]) != tc.wantPostgres {
+				t.Fatal("database precedence or the other database URL changed")
 			}
 			return []byte(sentinel), []byte(sentinel), errors.New(sentinel)
 		}, bytes.NewReader(nil))

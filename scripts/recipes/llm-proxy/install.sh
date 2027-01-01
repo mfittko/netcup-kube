@@ -30,6 +30,8 @@ Options:
                              With postgres and --create-secret, the recipe uses the server of 'netcup-kube install postgres'
                              in the namespace platform, or the server of --database-url. mysql is only for an
                              external server with --database-url. Without --create-secret, the stored URL is used.
+                             The Secret holds the URL of postgres in DATABASE_URL_POSTGRES and the URL of mysql in DATABASE_URL.
+                             Without DATABASE_URL_POSTGRES, postgres also reads DATABASE_URL.
   --chart-version <X.Y.Z>    One g-way version for the OCI chart and the image tag
                              (default: CHART_VERSION_LLM_PROXY in scripts/recipes/recipes.conf).
                              With a local chart or a Git clone, it changes only the image tag.
@@ -41,7 +43,7 @@ Options:
   --image-repo <repo>        Override image.repository. A fork also needs --image-tag.
   --image-tag <tag>          Override only the image tag (default: the chart version).
   --management-token <tok>   MANAGEMENT_TOKEN value (WARNING: may leak via shell history).
-  --database-url <url>       DATABASE_URL value (WARNING: may leak via shell history).
+  --database-url <url>       Database URL (WARNING: may leak via shell history).
   --use-platform-redis       Use an existing Redis install in the platform namespace when safe (default: false).
   --enable-redis             Install two dedicated Redis servers for event bus + HTTP cache (AUTH disabled; insecure).
                              The first run after a Bitnami installation starts with empty servers. See the recipe README.
@@ -421,12 +423,19 @@ if [[ "${CREATE_SECRET}" == "true" && "${DB_DRIVER}" == "postgres" && -z "${DATA
   DATABASE_URL="postgres://app:$(url_encode "${pg_password}")@postgres.${PLATFORM_NS}.svc.cluster.local:5432/app?sslmode=disable"
   log "Using the PostgreSQL server postgres in the namespace ${PLATFORM_NS}"
 fi
+# PostgreSQL has its own key. When Helm fails during the move from MySQL, the old pods still find their URL in DATABASE_URL.
+database_keys=(DATABASE_URL)
+[[ "${DB_DRIVER}" != "postgres" ]] || database_keys=(DATABASE_URL_POSTGRES DATABASE_URL)
+database_key="${database_keys[0]}"
 if [[ "${DB_DRIVER}" != "sqlite" ]]; then
   gateway_url="${DATABASE_URL}"
   if [[ "${CREATE_SECRET}" != "true" ]]; then
-    gateway_url="$(k get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o 'jsonpath={.data.DATABASE_URL}' --ignore-not-found | base64 -d)" ||
-      refuse_database "Could not read DATABASE_URL in the Secret ${SECRET_NAME}." \
-        "Restore the cluster access, then rerun the recipe. To set a new URL, pass --create-secret."
+    for database_key in "${database_keys[@]}"; do
+      gateway_url="$(k get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o "jsonpath={.data.${database_key}}" --ignore-not-found | base64 -d)" ||
+        refuse_database "Could not read ${database_key} in the Secret ${SECRET_NAME}." \
+          "Restore the cluster access, then rerun the recipe. To set a new URL, pass --create-secret."
+      [[ -z "${gateway_url}" ]] || break
+    done
   fi
   case "${DB_DRIVER}:${gateway_url}" in
     postgres:postgres://* | postgres:postgresql://*) ;;
@@ -571,7 +580,7 @@ LLM_PROXY_MANAGEMENT_TOKEN="${MANAGEMENT_TOKEN}" \
   LLM_PROXY_ENCRYPTION_KEY="${ENCRYPTION_KEY}" \
   LLM_PROXY_DATABASE_URL="${DATABASE_URL}" \
   "${NETCUP_KUBE_BIN}" recipe-internal llm-proxy-secret \
-  --namespace "${NAMESPACE}" --secret-name "${SECRET_NAME}" \
+  --namespace "${NAMESPACE}" --secret-name "${SECRET_NAME}" --database-url-key "${database_key}" \
   --create-secret="${CREATE_SECRET}" --dry-run="${DRY_RUN}"
 
 if [[ "${CREATE_SECRET}" == "true" ]]; then
@@ -621,7 +630,7 @@ fi
 if [[ "${DB_DRIVER}" != "sqlite" ]]; then
   HELM_ARGS+=(
     --set "secrets.databaseUrl.existingSecret.name=${SECRET_NAME}"
-    --set "secrets.databaseUrl.existingSecret.key=DATABASE_URL"
+    --set "secrets.databaseUrl.existingSecret.key=${database_key}"
     --set-string "env.DB_DRIVER=${DB_DRIVER}"
   )
 fi

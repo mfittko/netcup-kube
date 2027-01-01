@@ -17,7 +17,9 @@ import (
 type SecretOptions struct {
 	Namespace, Name                             string
 	ManagementToken, EncryptionKey, DatabaseURL string
-	Create, DryRun                              bool
+	// DatabaseURLKey is the key of the Secret that receives DatabaseURL.
+	DatabaseURLKey string
+	Create, DryRun bool
 }
 
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
@@ -70,7 +72,7 @@ func ReconcileSecret(ctx context.Context, o SecretOptions, run recipes.Command, 
 		}
 		return nil
 	}
-	for key, value := range map[string]string{"MANAGEMENT_TOKEN": o.ManagementToken, "ENCRYPTION_KEY": o.EncryptionKey, "DATABASE_URL": o.DatabaseURL} {
+	for key, value := range map[string]string{"MANAGEMENT_TOKEN": o.ManagementToken, "ENCRYPTION_KEY": o.EncryptionKey, o.DatabaseURLKey: o.DatabaseURL} {
 		if value != "" {
 			data[key] = []byte(value)
 		}

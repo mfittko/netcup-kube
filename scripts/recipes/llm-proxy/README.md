@@ -10,7 +10,7 @@ Installs `g-way` (formerly `llm-proxy`) using the official OCI Helm chart from G
 By default, the recipe expects a Kubernetes Secret in the target namespace:
 
 - Name: `<release>-secrets` (default: `llm-proxy-secrets`)
-- Keys: `MANAGEMENT_TOKEN` and `ENCRYPTION_KEY` (required), and `DATABASE_URL` (required, except with `--db-driver sqlite`)
+- Keys: `MANAGEMENT_TOKEN` and `ENCRYPTION_KEY` (required), and the database URL (required, except with `--db-driver sqlite`). [Database](#database) names its key. For your own Secret, `DATABASE_URL` works with each driver.
 
 `MANAGEMENT_TOKEN` needs at least 16 characters. Otherwise g-way does not start.
 
@@ -114,7 +114,14 @@ The recipe installs no database. `--db-driver` selects the kind of the database:
 | `mysql` | only an external server with `LLM_PROXY_DATABASE_URL`, for example `user:pass@tcp(host:3306)/db?parseTime=true` |
 | `sqlite` | a file in the pod of g-way |
 
-With `--create-secret`, the recipe writes `DATABASE_URL` into the Secret of g-way. It uses `LLM_PROXY_DATABASE_URL` if you set it. Otherwise, it reads the Service and the Secret `postgres` in the namespace `platform` and builds the URL. For an external server, set the URL in every run with `--create-secret`:
+The Secret of g-way has one key for each of the two server drivers, and each run passes the key of its driver to Helm:
+
+| Driver | Key | Without this key |
+|---|---|---|
+| `postgres` | `DATABASE_URL_POSTGRES` | a run without `--create-secret` uses `DATABASE_URL` |
+| `mysql` | `DATABASE_URL` | the recipe refuses |
+
+With `--create-secret`, the recipe writes the URL into the key of the driver and does not change the other key. It uses `LLM_PROXY_DATABASE_URL` if you set it. Otherwise, it reads the Service and the Secret `postgres` in the namespace `platform` and builds the URL. For an external server, set the URL in every run with `--create-secret`:
 
 ```bash
 export LLM_PROXY_DATABASE_URL="postgres://user:pass@host:5432/db?sslmode=require"
@@ -164,6 +171,8 @@ If `redis.external.addr` in the output of step 1 of [Update](#update) contains `
 
    g-way creates its tables in the empty database. The management token and the encryption key stay the same.
 
+   If the Helm step fails, the old pods keep running with MySQL, also after a restart, because `DATABASE_URL` still holds their URL. Correct the cause and repeat this step to complete the move.
+
 4. Create the projects and the tokens again on the admin page, or with the management API through a [port-forward](#public-paths). Give the new tokens to the clients.
 
 5. Check the driver, a request with a new token, and the encryption. The driver must be `postgres`, the request must answer 200, and the status must report no plaintext.
@@ -186,25 +195,17 @@ If `redis.external.addr` in the output of step 1 of [Update](#update) contains `
    kubectl -n platform delete secret llm-proxy-mysql-auth
    ```
 
-   Delete the backup when you no longer need it.
+   Delete the backup when you no longer need it. The old URL stays in the key `DATABASE_URL` without use.
 
 ### Way back to MySQL
 
-This way works as long as the old MySQL server exists. Run the recipe from the last version of this repository that installs MySQL, with `--create-secret` and all other options of your installation:
+This way works as long as the old MySQL server exists, because `DATABASE_URL` still holds its URL. Run the recipe with `--db-driver mysql`, without `--create-secret`, and with all other options of your installation:
 
 ```bash
-git worktree add ../netcup-kube-mysql "$(git log --diff-filter=A --format=%H -- scripts/recipes/postgres/postgres.yaml)^"
-cd ../netcup-kube-mysql
-sed -i.bak 's|podAnnotations\..*/restartedAt|podAnnotations.netcup-kube/restartedAt|' scripts/recipes/llm-proxy/install.sh
-make build-go
-./bin/netcup-kube install g-way --env-file <deployment.env> --create-secret --enable-redis
+netcup-kube install g-way --db-driver mysql --host g-way.example.com --admin-host g-way-admin.example.com --enable-redis
 ```
 
-The `sed` command replaces the annotation key `kubectl.kubernetes.io/restartedAt` in that version. After a restart with `kubectl rollout restart` or `--restart`, `kubectl` owns this key. Without the `sed` command, the Helm step then fails after the recipe has changed the Secret, and the next pod that starts gets a URL of the wrong driver.
-
-That version reads the password from the Secret `llm-proxy-mysql-auth` and writes the old URL into the Secret of g-way. Without `--create-secret`, g-way gets the driver `mysql` with the URL of PostgreSQL and does not start. First compare the chart of `llm-proxy-mysql` in `helm -n platform list` with `CHART_VERSION_MYSQL` in the `scripts/recipes/recipes.conf` of that version. If they differ, set `CHART_VERSION_MYSQL` there to the installed version. Otherwise, the run also updates the old MySQL server, and its new image can be missing in the registry.
-
-The old projects and tokens work again. Those in PostgreSQL stay there, and the PostgreSQL server keeps running without use.
+The old projects and tokens work again. Those in PostgreSQL stay there, and the PostgreSQL server keeps running without use. Pass `--db-driver mysql` in every later run. A run without it moves g-way to PostgreSQL again, because the Secret still has the key `DATABASE_URL_POSTGRES`.
 
 ## Public paths
 
@@ -360,10 +361,11 @@ If `redis.external.addr` in the output of step 1 contains `-redis-events-master`
 
    If it reports plaintext, stop here and plan the encryption as its own step. `migrate encrypt` needs a stopped server.
 
-9. Replace the management token. Old admin cookies contain the old token. First write down the checksum of the database URL and the encryption key:
+9. Replace the management token. Old admin cookies contain the old token. First read which key of the Secret holds the database URL of g-way, and write down the checksum of this URL and the encryption key:
 
    ```bash
-   kubectl -n platform get secret llm-proxy-secrets -o jsonpath='{.data.DATABASE_URL} {.data.ENCRYPTION_KEY}' | cksum
+   GWAY_URL_KEY="$(kubectl -n platform get deployment llm-proxy -o jsonpath='{.spec.template.spec.containers[*].env[?(@.name=="DATABASE_URL")].valueFrom.secretKeyRef.key}')"
+   kubectl -n platform get secret llm-proxy-secrets -o jsonpath="{.data.${GWAY_URL_KEY:-DATABASE_URL}} {.data.ENCRYPTION_KEY}" | cksum
    ```
 
    Create a random token with at least 16 characters in your password manager. Run this line, then paste the token and press Enter:
@@ -372,10 +374,10 @@ If `redis.external.addr` in the output of step 1 contains `-redis-events-master`
    read -rs LLM_PROXY_MANAGEMENT_TOKEN
    ```
 
-   For an external database and for the old dedicated MySQL server, also pass the stored database URL again:
+   For an external database and for the old dedicated MySQL server, also pass the stored database URL again. These lines use `GWAY_URL_KEY` from above:
 
    ```bash
-   LLM_PROXY_DATABASE_URL="$(kubectl -n platform get secret llm-proxy-secrets -o jsonpath='{.data.DATABASE_URL}' | base64 -d)"
+   LLM_PROXY_DATABASE_URL="$(kubectl -n platform get secret llm-proxy-secrets -o jsonpath="{.data.${GWAY_URL_KEY:-DATABASE_URL}}" | base64 -d)"
    if [ -n "$LLM_PROXY_DATABASE_URL" ]; then
      export LLM_PROXY_DATABASE_URL
      echo "The database URL is set."
@@ -395,7 +397,7 @@ If `redis.external.addr` in the output of step 1 contains `-redis-events-master`
    unset LLM_PROXY_MANAGEMENT_TOKEN LLM_PROXY_DATABASE_URL
    ```
 
-   Run the checksum command again. The checksum must be the same as before.
+   Run both commands for the checksum again, because the key can change in this run. The checksum must be the same as before.
 
    Run the check of step 5 again too. The recipe keeps the old token when the pasted value is empty, and it accepts a token that is too short. If the check prints `0`, repeat this step with another token. If it prints `1`, all admins sign in again with the new token. If g-way refuses the new token, the old one is still active. Then repeat this step.
 
@@ -502,7 +504,7 @@ Until the old releases are removed, the Redis dashboard shows the old and the ne
 
 This way works as long as the old releases exist. If the dispatcher runs, pause the traffic and do the check of step 1 with the pod `llm-proxy-redis-events-0`.
 
-If g-way uses PostgreSQL, the old version of the recipe needs more settings, because it does not know the server of the recipe `postgres` and installs MySQL by default. Before its run, export `LLM_PROXY_DATABASE_URL` with the stored URL as in step 9 of [Update](#update), and continue only after the output that the URL is set. Add `--create-secret --db-driver postgres` to the run, and unset the variable after it.
+If g-way uses PostgreSQL, the old version of the recipe needs more settings, because it does not know the server of the recipe `postgres` and installs MySQL by default. Before its run, set `GWAY_URL_KEY` and export `LLM_PROXY_DATABASE_URL` with the stored URL as in step 9 of [Update](#update), and continue only after the output that the URL is set. Add `--create-secret --db-driver postgres` to the run, and unset the variable after it. That version writes the URL into `DATABASE_URL` and replaces the old URL of MySQL there, so the [way back to MySQL](#way-back-to-mysql) ends.
 
 Then run the recipe from the last version of this repository that uses the Bitnami chart, with `--enable-redis` and all other options of your installation:
 
@@ -515,7 +517,7 @@ make build-go
 ./bin/netcup-kube install g-way --env-file <deployment.env> --enable-redis
 ```
 
-[Way back to MySQL](#way-back-to-mysql) gives the reason for the `sed` command.
+The `sed` command replaces the annotation key `kubectl.kubernetes.io/restartedAt` in that version. After a restart with `kubectl rollout restart` or `--restart`, `kubectl` owns this key, and the Helm step fails without the `sed` command.
 
 That version finds the old releases and keeps them. It changes only the addresses of g-way. The new servers keep running without use.
 

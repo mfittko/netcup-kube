@@ -49,6 +49,7 @@ func newRecipeInternalCommand() *cobra.Command {
 	}
 	secret.Flags().StringVar(&o.Namespace, "namespace", "", "Secret namespace")
 	secret.Flags().StringVar(&o.Name, "secret-name", "", "Secret name")
+	secret.Flags().StringVar(&o.DatabaseURLKey, "database-url-key", "DATABASE_URL", "Secret key for the database URL")
 	secret.Flags().BoolVar(&o.Create, "create-secret", false, "Allow Secret mutation")
 	secret.Flags().BoolVar(&o.DryRun, "dry-run", false, "Read and report intent without mutation")
 	cmd.AddCommand(secret)
