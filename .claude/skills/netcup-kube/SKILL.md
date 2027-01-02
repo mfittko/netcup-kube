@@ -62,6 +62,7 @@ To find which workload talks to which target, query the metrics `watch_*` in Pro
 - `remote run` passes `--dry-run` to the server only after `--`. The other `remote` commands ignore it, except `remote install`.
 - Do not repeat a join token or a password in an answer, a file or a commit.
 - The recipe `cluster-backup` needs a key pair. The operator creates it and keeps the private key. Ask only for the file with the certificate, and never read or request the private key.
+- The option `--api-config` of the recipe `gway` replaces the allowed paths and models for all projects. Follow its [guide](../../../scripts/recipes/gway/README.md#change-the-allowed-paths-and-models).
 
 ## Use raw kubectl
 

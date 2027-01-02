@@ -109,6 +109,11 @@ netcup-kube install <recipe> [recipe-options]
     It never changes a Redis release that an earlier version installed with the Bitnami chart. The new servers start empty.
     With this option, the release name must be a lowercase DNS label of at most 39 characters that starts with a letter, and the namespace must be a lowercase DNS label.
     Each `LLM_PROXY_REDIS_*` value must be a number with an optional Kubernetes suffix, for example `0.5`, `250m` or `256Mi`. Any other value refuses before the first cluster call.
+  - `--api-config <file>` or `LLM_PROXY_API_CONFIG` names a complete provider file of gway, which replaces the built-in lists of the allowed paths and models for all projects.
+    The run writes the exact file into the ConfigMap `<release>-api-config` before the Helm step and mounts it. A changed file replaces the pods. An empty value or a run without the option returns to the built-in lists. `--uninstall` removes the ConfigMap.
+    A file that is not readable or has no line `apis:`, `allowed_endpoints:` or `param_whitelist:` refuses before the first cluster call. The recipe does not check the values and never prints the content.
+    A relative path starts at the working directory, also in an env file.
+    Guide: [scripts/recipes/gway/README.md](../scripts/recipes/gway/README.md#change-the-allowed-paths-and-models).
   - `--force-redis-upgrade` is accepted, prints one line and has no other effect.
   - `--uninstall` removes both servers and the old Redis and MySQL releases. The volumes of the events and of MySQL stay.
   - Move, way back, patches and removal: [scripts/recipes/gway/README.md](../scripts/recipes/gway/README.md#move-the-dedicated-redis-from-the-bitnami-chart).

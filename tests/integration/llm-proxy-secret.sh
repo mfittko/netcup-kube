@@ -17,7 +17,7 @@ export LLM_PROXY_ENABLE_METRICS=false
 export LLM_PROXY_MANAGEMENT_TOKEN=smoke-secret-sentinel
 export LLM_PROXY_ENCRYPTION_KEY=smoke-key-sentinel
 export NETCUP_KUBE_BIN="${PWD}/bin/netcup-kube"
-unset LLM_PROXY_DB_DRIVER LLM_PROXY_DATABASE_URL
+unset LLM_PROXY_DB_DRIVER LLM_PROXY_DATABASE_URL LLM_PROXY_API_CONFIG
 echo 'KUBECONFIG=kubeconfig' > "${fixture}/target.env"
 cat > "${fixture}/kubectl" << 'STUB'
 #!/usr/bin/env bash
@@ -61,6 +61,12 @@ case "$*" in
   'get deployment '*) echo deployment.apps/smoke ;;
   'get statefulset '*) echo statefulset.apps/smoke ;;
   'create namespace '*) echo 'kind: Namespace' ;;
+  # The provider file comes from stdin. STUB_CHANGE: this file changes just before the read.
+  'create configmap llm-proxy-api-config -n smoke-ns --from-file=api_providers.yaml=/dev/stdin --dry-run=client -o yaml')
+    [[ -z "${STUB_CHANGE:-}" ]] || echo '# changed' >> "${STUB_CHANGE}"
+    printf 'kind: ConfigMap\ncontent: %s\n' "$(base64 | tr -d '\n')"
+    ;;
+  'delete --ignore-not-found=true configmap llm-proxy-api-config -n smoke-ns') ;;
   'get crd servicemonitors.monitoring.coreos.com') [[ "${STUB_OPERATOR:-}" == true ]] ;;
   'get crd servicemonitors.monitoring.coreos.com -o name --ignore-not-found')
     [[ "${STUB_FAIL:-}" != read ]] || exit 1
@@ -69,7 +75,7 @@ case "$*" in
   'delete --ignore-not-found=true servicemonitor '*) [[ "${STUB_OPERATOR:-}" == true && "${STUB_FAIL:-}" != delete ]] ;;
   '-n smoke-ns rollout status statefulset/llm-proxy-redis-'*) [[ "$*" != *"${STUB_NOT_READY:-none}"* ]] ;;
   'delete --ignore-not-found=true statefulset,service '*) ;;
-  'apply -f -' | 'create -f -' | 'replace -f -')
+  'apply -f -' | 'apply --server-side --force-conflicts -f -' | 'create -f -' | 'replace -f -')
     payload="$(cat)"
     [[ -z "${STUB_APPLIED:-}" ]] || printf '%s\n---\n' "${payload}" >> "${STUB_APPLIED}"
     if [[ "${payload}" == *'"kind":"Secret"'* ]]; then
@@ -465,6 +471,60 @@ for run in 'true --enable-metrics' 'false --enable-metrics' 'true'; do
   fi
 done
 
+# The provider file of the gateway. The comma and the equals sign in its name would break an argument of kubectl.
+providers="${fixture}/providers,a=b.yaml"
+printf 'apis:\n  openai:\n    allowed_endpoints: [/v1/file-sentinel]\n    param_whitelist: {}\n\n\n' > "${providers}"
+helm_call() { grep '^helm upgrade --install llm-proxy ' "${STUB_LOG}"; }
+provider_args() {
+  printf ' --set-json volumes=[{"name":"tmp","emptyDir":{}},{"name":"data","emptyDir":{}},{"name":"logs","emptyDir":{}},{"name":"config","configMap":{"name":"llm-proxy-api-config"}},{"name":"certs","emptyDir":{}}]'
+  # The annotation is the checksum of the written ConfigMap.
+  printf ' --set-string podAnnotations.netcup-kube/api-config=%s' "$(grep -A1 '^kind: ConfigMap$' "${STUB_APPLIED}" | cksum)"
+}
+redis_ok
+plain="$(helm_call)"
+[[ "${plain}" != *volumes* && "${plain}" != *api-config* ]] || fail "a provider file without the option: ${plain}"
+if grep -q configmap "${STUB_LOG}"; then fail "a ConfigMap without the option"; fi
+with_file() { # [<option>...]: the exact file is in the ConfigMap before the Helm step, and Helm gets only the two values more
+  redis_ok "$@"
+  [[ "$(writes)" == 'apply -f -
+create configmap llm-proxy-api-config -n smoke-ns --from-file=api_providers.yaml=/dev/stdin --dry-run=client -o yaml
+apply --server-side --force-conflicts -f -
+helm upgrade --install llm-proxy' ]] || fail "unexpected calls with a provider file: $(writes)"
+  sed -n 's/^content: //p' "${STUB_APPLIED}" | base64 -d | cmp - "${providers}"
+  [[ "$(helm_call)" == "${plain}$(provider_args)" ]] || fail "unexpected Helm call with a provider file: $(helm_call)"
+  if grep -q file-sentinel "${STUB_LOG}" "${fixture}/output"; then fail "the run shows the provider file"; fi
+}
+LLM_PROXY_API_CONFIG="${fixture}/missing" with_file --api-config "${providers}"
+before="$(helm_call)"
+with_file "--api-config=${providers}"
+[[ "$(helm_call)" == "${before}" ]] || fail "an unchanged provider file changes the annotation: $(helm_call)"
+# When the file changes during a run, the annotation matches the written ConfigMap.
+STUB_CHANGE="${providers}" with_file --api-config "${providers}"
+changed="$(helm_call)"
+[[ "${changed}" != "${before}" ]] || fail "a changed provider file keeps the annotation"
+LLM_PROXY_API_CONFIG="${providers}" with_file
+[[ "$(helm_call)" == "${changed}" ]] || fail "the next run with the same file changes the annotation: $(helm_call)"
+
+: > "${STUB_LOG}"
+DRY_RUN=true bash scripts/recipes/gway/install.sh --namespace smoke-ns --secret-name smoke-app --db-driver sqlite \
+  --create-secret --api-config "${providers}" > "${fixture}/output" 2>&1
+grep -q '^\[DRY_RUN\] k apply --server-side --force-conflicts -f - $' "${fixture}/output" || fail "the dry run does not show the ConfigMap"
+if grep -qE ' (apply|replace) |^helm |secret-write' "${STUB_LOG}"; then fail "the dry run with a provider file writes"; fi
+
+refuses_file() { # <file> <message>: refuses before the first call and without the content
+  if redis_run --api-config "$1"; then fail "accepted the provider file $1"; fi
+  grep -qF -- "$2" "${fixture}/output" || fail "the refusal of $1 lacks '$2': $(cat "${fixture}/output")"
+  [[ ! -s "${STUB_LOG}" ]] || fail "a call before the refusal of $1: $(cat "${STUB_LOG}")"
+  if grep -q file-sentinel "${fixture}/output"; then fail "the refusal shows the provider file"; fi
+}
+for file in "${fixture}/missing" "${fixture}"; do refuses_file "${file}" "is not a readable file"; done
+for key in apis allowed_endpoints param_whitelist; do
+  sed "s/${key}:/# &/" "${providers}" > "${fixture}/incomplete"
+  refuses_file "${fixture}/incomplete" "has no line \"${key}:\""
+done
+# The uninstall does not need the file.
+LLM_PROXY_API_CONFIG="${fixture}/missing" CONFIRM=true redis_ok --uninstall
+
 monitors='delete --ignore-not-found=true servicemonitor llm-proxy-redis-events-metrics llm-proxy-redis-cache-metrics -n smoke-ns
 '
 for operator in true false; do
@@ -476,7 +536,8 @@ helm uninstall llm-proxy-mysql --namespace smoke-ns
 helm uninstall llm-proxy-redis --namespace smoke-ns
 helm uninstall llm-proxy-redis-events --namespace smoke-ns
 helm uninstall llm-proxy-redis-cache --namespace smoke-ns
-${monitors}delete --ignore-not-found=true statefulset,service llm-proxy-redis-events llm-proxy-redis-cache -n smoke-ns" ]] || fail "unexpected uninstall: $(writes)"
+${monitors}delete --ignore-not-found=true statefulset,service llm-proxy-redis-events llm-proxy-redis-cache -n smoke-ns
+delete --ignore-not-found=true configmap llm-proxy-api-config -n smoke-ns" ]] || fail "unexpected uninstall: $(writes)"
   if grep -qiE 'pvc|persistentvolume' "${STUB_LOG}"; then fail "the uninstall touches a volume"; fi
 done
 if STUB_OPERATOR=true STUB_FAIL=delete CONFIRM=true redis_run --uninstall; then fail "the uninstall hides a failed delete of the ServiceMonitors"; fi
@@ -562,6 +623,7 @@ if CONFIRM=false bash scripts/recipes/gway/install.sh --uninstall > "${fixture}/
   exit 1
 fi
 grep -q 'CONFIRM=true' "${fixture}/output"
+grep -q 'ConfigMap llm-proxy-api-config' "${fixture}/output"
 : > "${STUB_LOG}"
 DRY_RUN=true CONFIRM=true bash scripts/recipes/gway/install.sh --uninstall > "${fixture}/output" 2>&1
 grep -q '^\[DRY_RUN\] helm uninstall llm-proxy ' "${fixture}/output"

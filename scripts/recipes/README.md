@@ -40,7 +40,7 @@ netcup-kube install postgres --namespace prod-db --storage 50Gi
 - **kube-prometheus-stack**: Grafana + Prometheus + Alertmanager monitoring stack (update and way back: [kube-prometheus-stack/README.md](kube-prometheus-stack/README.md))
 - **postgres**: One PostgreSQL server with the official image and Prometheus metrics (see [postgres/README.md](postgres/README.md))
 - **argo-cd**: GitOps continuous delivery
-- **gway**: Install gway from its Helm chart (Secret-backed config; uses the server of the recipe `postgres` by default; `--enable-redis` adds two own Redis servers; see [gway/README.md](gway/README.md))
+- **gway**: Install gway from its Helm chart (Secret-backed config; uses the server of the recipe `postgres` by default; `--enable-redis` adds two own Redis servers; `--api-config` replaces the lists of the allowed paths and models; see [gway/README.md](gway/README.md))
 - **market-signals**: Market Signals with a database and daily backups (access through a separate Tailscale pod, no `--host`; see [market-signals/README.md](market-signals/README.md))
 - **gha-runners**: Self-hosted GitHub Actions runners for one repository (Actions Runner Controller in scale set mode, optional kubernetes container mode where the workflow picks the job image, image pre-pull, optional `--block-private-egress`, which blocks private networks, the nodes and the Kubernetes API for job containers, token from `--token-file` or `GITHUB_PAT`; fixed namespaces `arc-systems` and `arc-runners`, no `--namespace` or `--host`)
 - **cloudroom**: Self-hosted Cloudroom Core with Claude Code for one trusted user (access through a Tailscale sidecar, no `--host`; see [cloudroom/README.md](cloudroom/README.md))
