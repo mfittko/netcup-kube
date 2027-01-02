@@ -716,11 +716,11 @@ add_ingress_hosts admin.ingress "${HOSTNAME_ADMIN}" /
 
 if [[ -n "${API_CONFIG}" ]]; then
   log "Writing the provider file to the ConfigMap ${RELEASE}-api-config"
-  # gway reads the file only at its start, so a changed file must change the pods.
-  # Before the write: if the file changes in between, the next run sees a new checksum.
-  api_config_sum="$(cksum < "${API_CONFIG}")"
   # Stdin, because kubectl splits a path with a comma or an equals sign.
   manifest="$(k create configmap "${RELEASE}-api-config" -n "${NAMESPACE}" --from-file=api_providers.yaml=/dev/stdin --dry-run=client -o yaml < "${API_CONFIG}")"
+  # gway reads the file only at its start, so a changed file must change the pods.
+  # The checksum of the manifest matches the written ConfigMap, also when the file changes during the run.
+  api_config_sum="$(cksum <<< "${manifest}")"
   # A failed client-side apply can print the patch with the content of the file.
   run k apply --server-side --force-conflicts -f - <<< "${manifest}"
   HELM_ARGS+=(

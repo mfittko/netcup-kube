@@ -477,7 +477,8 @@ printf 'apis:\n  openai:\n    allowed_endpoints: [/v1/file-sentinel]\n    param_
 helm_call() { grep '^helm upgrade --install llm-proxy ' "${STUB_LOG}"; }
 provider_args() {
   printf ' --set-json volumes=[{"name":"tmp","emptyDir":{}},{"name":"data","emptyDir":{}},{"name":"logs","emptyDir":{}},{"name":"config","configMap":{"name":"llm-proxy-api-config"}},{"name":"certs","emptyDir":{}}]'
-  printf ' --set-string podAnnotations.netcup-kube/api-config=%s' "$(cksum < "${providers}")"
+  # The annotation is the checksum of the written ConfigMap.
+  printf ' --set-string podAnnotations.netcup-kube/api-config=%s' "$(grep -A1 '^kind: ConfigMap$' "${STUB_APPLIED}" | cksum)"
 }
 redis_ok
 plain="$(helm_call)"
@@ -494,13 +495,15 @@ helm upgrade --install llm-proxy' ]] || fail "unexpected calls with a provider f
   if grep -q file-sentinel "${STUB_LOG}" "${fixture}/output"; then fail "the run shows the provider file"; fi
 }
 LLM_PROXY_API_CONFIG="${fixture}/missing" with_file --api-config "${providers}"
-with_file "--api-config=${providers}"
-# A file that changes during a run keeps its old annotation, so the next run replaces the pods.
 before="$(helm_call)"
-STUB_CHANGE="${providers}" redis_ok --api-config "${providers}"
-[[ "$(helm_call)" == "${before}" ]] || fail "the annotation is newer than the ConfigMap can be: $(helm_call)"
+with_file "--api-config=${providers}"
+[[ "$(helm_call)" == "${before}" ]] || fail "an unchanged provider file changes the annotation: $(helm_call)"
+# When the file changes during a run, the annotation matches the written ConfigMap.
+STUB_CHANGE="${providers}" with_file --api-config "${providers}"
+changed="$(helm_call)"
+[[ "${changed}" != "${before}" ]] || fail "a changed provider file keeps the annotation"
 LLM_PROXY_API_CONFIG="${providers}" with_file
-[[ "$(helm_call)" != "${before}" ]] || fail "a changed provider file keeps the annotation"
+[[ "$(helm_call)" == "${changed}" ]] || fail "the next run with the same file changes the annotation: $(helm_call)"
 
 : > "${STUB_LOG}"
 DRY_RUN=true bash scripts/recipes/gway/install.sh --namespace smoke-ns --secret-name smoke-app --db-driver sqlite \
