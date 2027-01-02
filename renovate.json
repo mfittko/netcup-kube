@@ -69,7 +69,7 @@
       "dependencyDashboardApproval": true
     },
     {
-      "matchPackageNames": ["kube-prometheus-stack", "docker.io/bitnamicharts/**", "docker.io/library/postgres"],
+      "matchPackageNames": ["kube-prometheus-stack", "docker.io/library/postgres"],
       "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true
     }

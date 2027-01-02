@@ -22,7 +22,7 @@ var installCmd = &cobra.Command{
 	Short: "Install optional components and tools onto the k3s cluster",
 	Long: `Install optional components (recipes) onto the k3s cluster.
 
-This command installs recipes (add-ons) such as Argo CD, PostgreSQL, Redis,
+This command installs recipes (add-ons) such as Argo CD, PostgreSQL,
 Prometheus, and more. Each recipe is installed via its dedicated install script.
 
 --env-file <file> selects one deployment by its KUBECONFIG and NETCUP_KUBE_CONTEXT.
@@ -35,7 +35,6 @@ A recipe never changes Caddy. For a host, it prints the 'dns' command that you c
 Available recipes:
   argo-cd                  Install Argo CD (GitOps continuous delivery tool)
   postgres                 Install one PostgreSQL server (official image)
-  redis                    Install Redis (Bitnami Helm chart)
   kube-prometheus-stack    Install Grafana + Prometheus + Alertmanager
   gway                     Install gway (Helm chart; Secret-backed config)
   market-signals           Install or update a copy of Market Signals (Tailscale access)
@@ -51,7 +50,7 @@ Available recipes:
 Examples:
   netcup-kube install argo-cd --help
   netcup-kube install argo-cd --host cd.example.com
-  netcup-kube install redis --namespace platform --storage 20Gi`,
+  netcup-kube install postgres --namespace platform --storage 50Gi`,
 	DisableFlagParsing: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Global flags may come before or after the recipe name

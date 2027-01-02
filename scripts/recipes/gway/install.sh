@@ -44,7 +44,6 @@ Options:
   --image-tag <tag>          Override only the image tag (default: the chart version).
   --management-token <tok>   MANAGEMENT_TOKEN value (WARNING: may leak via shell history).
   --database-url <url>       Database URL (WARNING: may leak via shell history).
-  --use-platform-redis       Use an existing Redis install in the platform namespace when safe (default: false).
   --enable-redis             Install two dedicated Redis servers for event bus + HTTP cache (AUTH disabled; insecure).
                              The first run after a Bitnami installation starts with empty servers. See the recipe README.
   --allow-insecure-redis-no-auth  The same as --enable-redis.
@@ -78,7 +77,6 @@ Environment:
   LLM_PROXY_ENCRYPTION_KEY   Encryption key for secrets-at-rest (recommended: openssl rand -base64 32).
   LLM_PROXY_DB_DRIVER        Alternative to --db-driver.
   LLM_PROXY_CREATE_SECRET    true|false (default: false) - create/update the Secret (otherwise it must already exist).
-  LLM_PROXY_USE_PLATFORM_REDIS     true|false (default: false)
   LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH true|false (default: false)
   LLM_PROXY_FORCE_REDIS_UPGRADE  Accepted without effect, like --force-redis-upgrade.
   LLM_PROXY_REDIS_<value>    CPU_REQUEST, CPU_LIMIT, MEMORY_REQUEST or MEMORY_LIMIT of each dedicated Redis server.
@@ -101,8 +99,6 @@ Notes:
     Guide: scripts/recipes/gway/README.md, section "Database".
   - Temporary: this recipe currently forces image.pullPolicy=Always to ensure republished image tags are pulled.
     Once automated patch releases (immutable tags) are in place, we should revert to the chart default (IfNotPresent).
-  - Redis (platform): this recipe does not pass a Redis password to gway; platform Redis will only be used
-    when it does not require a password.
   - Redis (dedicated): installing dedicated Redis with AUTH disabled is insecure and must be explicitly enabled with
     --enable-redis (preferred) or --allow-insecure-redis-no-auth / LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH=true.
   - Prometheus: The metrics page and the service annotations are always on. --enable-metrics adds
@@ -135,7 +131,6 @@ DATABASE_URL="${LLM_PROXY_DATABASE_URL:-}"
 ENCRYPTION_KEY="${LLM_PROXY_ENCRYPTION_KEY:-}"
 DB_DRIVER="${LLM_PROXY_DB_DRIVER:-postgres}"
 
-USE_PLATFORM_REDIS="${LLM_PROXY_USE_PLATFORM_REDIS:-false}"
 ALLOW_INSECURE_REDIS_NO_AUTH="${LLM_PROXY_ALLOW_INSECURE_REDIS_NO_AUTH:-false}"
 FORCE_REDIS_UPGRADE="${LLM_PROXY_FORCE_REDIS_UPGRADE:-false}"
 ENABLE_METRICS="${LLM_PROXY_ENABLE_METRICS:-false}"
@@ -262,9 +257,6 @@ while [[ $# -gt 0 ]]; do
     --database-url=*)
       DATABASE_URL="${1#*=}"
       ;;
-    --use-platform-redis)
-      USE_PLATFORM_REDIS="true"
-      ;;
     --enable-redis)
       ALLOW_INSECURE_REDIS_NO_AUTH="true"
       ;;
@@ -349,7 +341,7 @@ if [[ "${UNINSTALL}" != "true" ]]; then
       die "Invalid --db-driver/LLM_PROXY_DB_DRIVER value: '${DB_DRIVER}' (expected sqlite|postgres|mysql)"
       ;;
   esac
-  if [[ "${ALLOW_INSECURE_REDIS_NO_AUTH}" == "true" && "${USE_PLATFORM_REDIS}" != "true" ]]; then
+  if [[ "${ALLOW_INSECURE_REDIS_NO_AUTH}" == "true" ]]; then
     # Kubernetes accepts at most 52 characters for the name of a StatefulSet with a pod.
     require_form --release "${RELEASE}" '^[a-z]([a-z0-9-]{0,37}[a-z0-9])?$' "a lowercase DNS label of at most 39 characters that starts with a letter, because --enable-redis adds a suffix"
     require_form --namespace "${NAMESPACE}" "^${DNS_LABEL_RE}\$" "a lowercase DNS label, for example platform"
@@ -455,7 +447,6 @@ log "Temporary measure: forcing image.pullPolicy=Always (until automated patch r
 recipe_ensure_namespace "${NAMESPACE}"
 
 # Redis (safe-by-default).
-# The recipe does not pass a Redis password to gway, so platform Redis can only be used when it has no AUTH.
 # Dedicated Redis with AUTH disabled is insecure and must be explicitly enabled.
 redis_events_addr=""
 redis_cache_url=""
@@ -490,47 +481,28 @@ apply_redis() {
   run k apply -f - <<< "${manifests}"
 }
 
-if [[ "${USE_PLATFORM_REDIS}" == "true" ]]; then
-  if k get svc redis-master -n "${PLATFORM_NS}" > /dev/null 2>&1; then
-    redis_events_addr="redis-master.${PLATFORM_NS}.svc.cluster.local:6379"
-    # If the Bitnami Redis Secret exists, it implies AUTH is enabled (password required).
-    if k get secret redis -n "${PLATFORM_NS}" > /dev/null 2>&1; then
-      log "Detected platform Redis, but it appears to require AUTH (Secret 'redis' exists)."
-      log "This recipe does not pass a Redis password to gway; using in-memory event bus."
-      event_bus_backend="in-memory"
-    else
-      # No Secret -> assume no auth. Enable Redis Streams event bus and Redis-backed HTTP cache.
-      event_bus_backend="redis-streams"
-      redis_cache_url="redis://${redis_events_addr}/0"
-      log "Detected platform Redis without AUTH; enabling Redis Streams event bus and Redis HTTP cache"
-    fi
-  else
-    event_bus_backend="in-memory"
-  fi
+if [[ "${ALLOW_INSECURE_REDIS_NO_AUTH}" != "true" ]]; then
+  log "Using in-memory event bus and no Redis HTTP cache by default."
+  log "To install dedicated Redis with AUTH disabled (insecure), re-run with: --enable-redis"
 else
-  if [[ "${ALLOW_INSECURE_REDIS_NO_AUTH}" != "true" ]]; then
-    log "No platform Redis selected; using in-memory event bus and no Redis HTTP cache by default."
-    log "To install dedicated Redis with AUTH disabled (insecure), re-run with: --enable-redis"
-  else
-    log "Installing dedicated Redis (no AUTH, insecure) for gway into namespace: ${NAMESPACE}"
-    apply_redis "${RELEASE}-redis-events" yes
-    apply_redis "${RELEASE}-redis-cache" no
-    # The gateway keeps its old address until both servers answer.
-    for name in "${RELEASE}-redis-events" "${RELEASE}-redis-cache"; do
-      run k -n "${NAMESPACE}" rollout status "statefulset/${name}" --timeout=300s ||
-        die "${name} is not ready, so the gateway was not changed. Check the pod, then rerun the install:
+  log "Installing dedicated Redis (no AUTH, insecure) for gway into namespace: ${NAMESPACE}"
+  apply_redis "${RELEASE}-redis-events" yes
+  apply_redis "${RELEASE}-redis-cache" no
+  # The gateway keeps its old address until both servers answer.
+  for name in "${RELEASE}-redis-events" "${RELEASE}-redis-cache"; do
+    run k -n "${NAMESPACE}" rollout status "statefulset/${name}" --timeout=300s ||
+      die "${name} is not ready, so the gateway was not changed. Check the pod, then rerun the install:
   ${kubectl} -n ${NAMESPACE} describe pod ${name}-0
   ${kubectl} -n ${NAMESPACE} logs ${name}-0 -c redis
 Kubernetes does not replace a pod that never became ready. After you fix the cause, delete it:
   ${kubectl} -n ${NAMESPACE} delete pod ${name}-0"
-    done
+  done
 
-    redis_events_addr="${RELEASE}-redis-events.${NAMESPACE}.svc.cluster.local:6379"
-    event_bus_backend="redis-streams"
-    redis_cache_url="redis://${RELEASE}-redis-cache.${NAMESPACE}.svc.cluster.local:6379/0"
-    log "Using dedicated Redis events (${RELEASE}-redis-events) for Redis Streams event bus"
-    log "Using dedicated Redis cache (${RELEASE}-redis-cache) for Redis HTTP cache"
-  fi
+  redis_events_addr="${RELEASE}-redis-events.${NAMESPACE}.svc.cluster.local:6379"
+  event_bus_backend="redis-streams"
+  redis_cache_url="redis://${RELEASE}-redis-cache.${NAMESPACE}.svc.cluster.local:6379/0"
+  log "Using dedicated Redis events (${RELEASE}-redis-events) for Redis Streams event bus"
+  log "Using dedicated Redis cache (${RELEASE}-redis-cache) for Redis HTTP cache"
 fi
 
 tmp_dir=""
@@ -636,7 +608,7 @@ if [[ "${DB_DRIVER}" != "sqlite" ]]; then
   )
 fi
 
-if [[ -n "${redis_events_addr}" && "${event_bus_backend}" == "redis-streams" ]]; then
+if [[ -n "${redis_events_addr}" ]]; then
   HELM_ARGS+=(
     --set-string "redis.external.addr=${redis_events_addr}"
     --set "redis.external.db=0"
