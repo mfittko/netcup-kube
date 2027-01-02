@@ -56,6 +56,9 @@ Options:
                              Only the paths /v1 and /health are public. Use a port-forward for /manage. See the recipe README.
   --admin-host <a,b,c>       Enable Ingress for gway admin UI and serve it at each of these names.
                              To change a name, first pass the new and the old name. See the recipe README.
+  --api-config <file>        Complete provider file of gway. It replaces the built-in lists of the allowed paths and models for
+                             all projects. Without it, the built-in lists apply. Guide: scripts/recipes/gway/README.md,
+                             section "Change the allowed paths and models".
   --uninstall                Uninstall gway with its dedicated Redis servers and an old dedicated MySQL release.
                              Their volumes stay. The server of 'netcup-kube install postgres' is not changed.
   -h, --help                 Show this help.
@@ -90,6 +93,7 @@ Environment:
   LLM_PROXY_MEMORY_LIMIT     Optional memory limit override for gway workload (e.g. 512Mi).
   LLM_PROXY_HOST             Alternative to --host.
   LLM_PROXY_ADMIN_HOST       Alternative to --admin-host.
+  LLM_PROXY_API_CONFIG       Alternative to --api-config. Use an absolute path in an env file.
 
 Notes:
   - Recommended: provide secrets via env vars or interactive prompts (not CLI flags).
@@ -154,6 +158,7 @@ DEFAULT_REDIS_EXPORTER_MEMORY_LIMIT="${LLM_PROXY_REDIS_EXPORTER_MEMORY_LIMIT:-19
 
 HOSTNAME_MAIN="${LLM_PROXY_HOST:-}"
 HOSTNAME_ADMIN="${LLM_PROXY_ADMIN_HOST:-}"
+API_CONFIG="${LLM_PROXY_API_CONFIG:-}"
 
 UNINSTALL="false"
 
@@ -289,6 +294,13 @@ while [[ $# -gt 0 ]]; do
     --admin-host=*)
       HOSTNAME_ADMIN="${1#*=}"
       ;;
+    --api-config)
+      shift
+      API_CONFIG="${1:-}"
+      ;;
+    --api-config=*)
+      API_CONFIG="${1#*=}"
+      ;;
     --uninstall)
       UNINSTALL="true"
       ;;
@@ -351,6 +363,14 @@ if [[ "${UNINSTALL}" != "true" ]]; then
       require_form "LLM_PROXY_REDIS_${name}" "${!value}" '^[0-9]+(\.[0-9]+)?(m|[kMGTPE]|[KMGTPE]i)?$' "a number with an optional Kubernetes suffix, for example 0.5, 250m or 256Mi"
     done
   fi
+  if [[ -n "${API_CONFIG}" ]]; then
+    [[ -f "${API_CONFIG}" && -r "${API_CONFIG}" ]] || die "--api-config: ${API_CONFIG} is not a readable file. Nothing was changed."
+    # gway ignores an unknown key. Without param_whitelist, it allows every model.
+    for name in apis allowed_endpoints param_whitelist; do
+      grep -qE "^[[:space:]]*${name}:" < "${API_CONFIG}" ||
+        die "--api-config: ${API_CONFIG} has no line \"${name}:\". Nothing was changed. Pass a complete provider file of gway."
+    done
+  fi
   [[ "${FORCE_REDIS_UPGRADE}" != "true" ]] ||
     log "--force-redis-upgrade has no effect any more, because each run with --enable-redis applies the Redis servers."
 fi
@@ -372,6 +392,7 @@ if [[ "${UNINSTALL}" == "true" ]]; then
   [[ -z "${monitor_crd}" ]] || run recipe_kdelete servicemonitor "${RELEASE}-redis-events-metrics" "${RELEASE}-redis-cache-metrics" -n "${NAMESPACE}"
   # The claim of the events server stays.
   run recipe_kdelete statefulset,service "${RELEASE}-redis-events" "${RELEASE}-redis-cache" -n "${NAMESPACE}"
+  run recipe_kdelete configmap "${RELEASE}-api-config" -n "${NAMESPACE}"
   exit 0
 fi
 
@@ -691,6 +712,20 @@ add_ingress_hosts() {
 # gway serves /metrics without a login and /manage on the same port, so its public names get no other path.
 add_ingress_hosts ingress "${HOSTNAME_MAIN}" /v1 /health
 add_ingress_hosts admin.ingress "${HOSTNAME_ADMIN}" /
+
+if [[ -n "${API_CONFIG}" ]]; then
+  log "Writing the provider file to the ConfigMap ${RELEASE}-api-config"
+  # Stdin, because kubectl splits a path with a comma or an equals sign.
+  manifest="$(k create configmap "${RELEASE}-api-config" -n "${NAMESPACE}" --from-file=api_providers.yaml=/dev/stdin --dry-run=client -o yaml < "${API_CONFIG}")"
+  run k apply -f - <<< "${manifest}"
+  # gway reads the file only at its start, so a changed file must change the pods.
+  api_config_sum="$(cksum < "${API_CONFIG}")"
+  HELM_ARGS+=(
+    # Helm replaces lists, so these are all default volumes of the chart. Only "config" differs.
+    --set-json "volumes=[{\"name\":\"tmp\",\"emptyDir\":{}},{\"name\":\"data\",\"emptyDir\":{}},{\"name\":\"logs\",\"emptyDir\":{}},{\"name\":\"config\",\"configMap\":{\"name\":\"${RELEASE}-api-config\"}},{\"name\":\"certs\",\"emptyDir\":{}}]"
+    --set-string "podAnnotations.netcup-kube/api-config=${api_config_sum}"
+  )
+fi
 
 log "Installing/Upgrading gway via Helm"
 run helm "${HELM_ARGS[@]}"

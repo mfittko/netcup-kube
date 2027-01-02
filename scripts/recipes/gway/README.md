@@ -279,6 +279,63 @@ Then send the requests to `http://localhost:8080/manage/...` with the management
 
 Grafana shows the metrics after a login when `kube-prometheus-stack` was installed before the recipe runs with `--enable-metrics`.
 
+## Change the allowed paths and models
+
+gway has built-in lists of the allowed paths and models, see [Allowed paths, models and body size](#allowed-paths-models-and-body-size). A provider file replaces these lists completely. Pass it with `--api-config <file>` or `LLM_PROXY_API_CONFIG`.
+
+The file applies to all projects of the gateway. `/v1/responses` also lets each client use hosted tools of OpenAI, which can cost extra. gway does not check tools, and it accepts a request without `model`. Projects with the same OpenAI key can share stored answers. Give each client its own OpenAI project with a budget. The request limit of a token does not limit the cost.
+
+1. Get the provider file of the pinned version. `CHART_VERSION_LLM_PROXY` in [recipes.conf](../recipes.conf) names the version for the address.
+
+   ```bash
+   curl -fsS -o "$HOME/gway-providers.yaml" https://raw.githubusercontent.com/mfittko/gway/v0.6.0/config/api_providers.yaml
+   ```
+
+2. Edit the file:
+
+   - Remove `allowed_origins` with its list, because it contains addresses of another project.
+   - Remove the provider `anthropic` if you do not use it.
+   - Add the paths to `allowed_endpoints` and the models to `param_whitelist`, for example `- /v1/responses` and `- gpt-6.2-sol`.
+   - Write no API key into the file. The recipe stores it in a ConfigMap.
+
+3. Set the absolute path in the env file of the deployment, so that each later run uses the file again:
+
+   ```bash
+   LLM_PROXY_API_CONFIG=/home/me/gway-providers.yaml
+   ```
+
+4. Run the recipe with all options of your installation. Step 1 of [Update](#update) shows how to read them. Then do the three checks below.
+
+The recipe writes the file into the ConfigMap `<release>-api-config` and mounts it. gway reads the file only at its start, so a run with a changed file replaces the pods. A run without the option returns to the built-in lists. `--uninstall` removes the ConfigMap.
+
+The recipe refuses before the first cluster call if it cannot read the file, or if the file has no line `apis:`, `allowed_endpoints:` or `param_whitelist:`. It does not check the values. gway ignores an unknown key without a warning. If the file is invalid YAML or has no provider, gway uses its built-in lists. Check these three points after each run with a new file:
+
+1. The log has no failed load. This command must print nothing:
+
+   ```bash
+   kubectl -n platform logs -l app.kubernetes.io/name=llm-proxy,app.kubernetes.io/instance=llm-proxy -c llm-proxy --tail=-1 | grep 'Failed to load API config'
+   ```
+
+2. An allowed model gets an answer. After `read`, paste a token of gway and press Enter. The input is not shown. The output must end with `200`.
+
+   ```bash
+   read -rs GWAY_TOKEN
+   gway_try() {
+     printf 'header = "Authorization: Bearer %s"\n' "$GWAY_TOKEN" |
+       curl -sS -w '\n%{http_code}\n' -K - -H 'Content-Type: application/json' -d "{\"model\":\"$1\",\"input\":\"Say OK.\"}" https://gway.example.com/v1/responses
+   }
+   gway_try gpt-6.2-sol
+   ```
+
+3. A model outside the file is refused. The output must contain the code `param_not_allowed` and end with `400`. Another error comes from the provider. Then the list of the models has no effect.
+
+   ```bash
+   gway_try not-in-the-file
+   unset GWAY_TOKEN
+   ```
+
+Before each update of gway, compare your file with `config/api_providers.yaml` of the new version, and add the changes that you need.
+
 ## Change a name
 
 The old name keeps working while the clients move. Each run sets the complete list of names. Pass the other options of your installation in both runs too.
@@ -328,6 +385,7 @@ If `redis.external.addr` in the output of step 1 contains `-redis-events-master`
    | `dispatcher.enabled: true` | `--enable-dispatcher` |
    | `secrets.managementToken.existingSecret.name`, if it is not `<release>-secrets` | `--secret-name` |
    | `image.repository`, if it is not `ghcr.io/mfittko/gway` | `--image-repo` with this value, and `--image-tag` with your tag of the new version |
+   | `volumes` with the ConfigMap `<release>-api-config` | `--api-config` with your provider file. First [compare it with the new version](#change-the-allowed-paths-and-models). This command prints the active file: `kubectl -n platform get configmap llm-proxy-api-config -o jsonpath='{.data.api_providers\.yaml}'` |
    | `resources`, if they differ from [values.yaml](values.yaml) | the variables in [Resource sizing](#resource-sizing-persistent--configurable) |
    | the `resources` of the containers `redis` and `metrics` in `kubectl -n platform get statefulset llm-proxy-redis-events-master -o yaml` (after the move of the dedicated Redis: `llm-proxy-redis-events`), if they differ from the defaults in [Resource sizing](#resource-sizing-persistent--configurable) | the `LLM_PROXY_REDIS_*` variables in [Resource sizing](#resource-sizing-persistent--configurable) |
 
@@ -413,7 +471,7 @@ The audit page can show the address of a node or a proxy in place of the client.
 
 ### Allowed paths, models and body size
 
-These limits are the defaults of gway 0.3.0 and 0.6.0. The recipe has no option to change them. gway checks the token before all of them except the declared body size.
+These limits are the defaults of gway 0.3.0 and 0.6.0. To change the paths and the models, see [Change the allowed paths and models](#change-the-allowed-paths-and-models). The recipe has no option for the other limits. gway checks the token before all of them except the declared body size.
 
 - A request body above 10 MB gets 413.
 - A request of an inactive project gets 403. If gway cannot read the project state, the answer is 503 with the code `service_unavailable`.
@@ -434,7 +492,7 @@ The recipe always turns on the metrics by project and model, because [values.yam
 | State | Recovery |
 |---|---|
 | The new pods do not start | The old pods keep running. Read the log of a new pod. Correct the cause, or use the [way back](#way-back). |
-| The recipe stops before the Helm step of gway | gway still runs the old version with the old Redis address. The Secret or the Redis servers can already be changed. After a refusal with "Nothing was changed", see [Database](#database). Correct the cause and run the recipe again. If a new Redis pod never became ready, delete it first. The recipe prints the command. |
+| The recipe stops before the Helm step of gway | gway still runs the old version with the old Redis address. The Secret, the Redis servers or the ConfigMap of the provider file can already be changed. After a refusal with "Nothing was changed", see [Database](#database). Correct the cause and run the recipe again. If a new Redis pod never became ready, delete it first. The recipe prints the command. |
 | Helm was interrupted, and the release is in `pending-upgrade` | Find the last revision with the status `deployed` in `helm -n platform history llm-proxy`. Run `helm -n platform rollback llm-proxy <revision>`, then run the recipe again. |
 | An app gets 400, 401, 403, 404, 405, 413 or 503 after the update | Compare the request with [Changes for clients](#changes-for-clients) and [Allowed paths, models and body size](#allowed-paths-models-and-body-size). |
 
