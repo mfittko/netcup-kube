@@ -334,7 +334,13 @@ The recipe refuses before the first cluster call if it cannot read the file, or 
    unset GWAY_TOKEN
    ```
 
-Before each update of gway, compare your file with `config/api_providers.yaml` of the new version, and add the changes that you need.
+Before each update of gway, compare your file with `config/api_providers.yaml` of the new version, and add the changes that you need. Replace `<new-version>`, for example with `0.6.0`. The command does not change your file:
+
+```bash
+curl -fsS "https://raw.githubusercontent.com/mfittko/gway/v<new-version>/config/api_providers.yaml" | diff "$HOME/gway-providers.yaml" -
+```
+
+Lines with `<` are only in your file, and lines with `>` are only in the new version. Your own changes also appear in the output.
 
 ## Change a name
 
@@ -555,7 +561,9 @@ This way works as long as the old releases exist. If the dispatcher runs, pause 
 
 If gway uses PostgreSQL, the old version of the recipe needs more settings, because it does not know the server of the recipe `postgres` and installs MySQL by default. Before its run, export `LLM_PROXY_DATABASE_URL` as in [Read the stored database URL](#read-the-stored-database-url), and continue only after the output that the URL is set. Add `--create-secret --db-driver postgres` to the run, and unset the variable after it. That version writes the URL into `DATABASE_URL` and replaces the old URL of MySQL there, so the [way back to MySQL](#way-back-to-mysql) ends.
 
-Then run the recipe from the last version of this repository that uses the Bitnami chart, with `--enable-redis` and all other options of your installation. It pins gway 0.3.0, so `--chart-version 0.6.0` keeps the current version:
+Then run the recipe from the last version of this repository that uses the Bitnami chart, with `--enable-redis` and all other options of your installation except `--api-config`. It pins gway 0.3.0, so `--chart-version 0.6.0` keeps the current version.
+
+That version does not know `--api-config` and ignores `LLM_PROXY_API_CONFIG`. Leave the option out. gway then uses its built-in lists. It refuses the paths and models that you added until the next run of the current recipe with your file.
 
 ```bash
 git worktree add ../netcup-kube-old "$(git log --diff-filter=A --format=%H -- scripts/recipes/llm-proxy/redis.yaml)^"
