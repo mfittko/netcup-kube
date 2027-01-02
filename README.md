@@ -21,14 +21,6 @@ Building
 - This creates `bin/netcup-kube` binary (not committed to repository)
 - The CLI delegates to shell scripts in `scripts/` for all operations
 
-Container image (`netcup-claw`)
-- Canonical image reference: `ghcr.io/mfittko/netcup-claw`
-- Published by GitHub Actions workflow: `.github/workflows/publish-netcup-claw.yml`
-- Tags:
-  - `latest` on `main`
-  - Semver tags on `v*` pushes (for example `v1.2.3`, `v1.2`)
-  - Immutable short-SHA tags (`sha-<shortsha>`)
-
 Container image (`cluster-watch`)
 - Canonical image reference: `ghcr.io/mfittko/cluster-watch` (amd64 and arm64)
 - Published by GitHub Actions workflow: `.github/workflows/publish-cluster-watch.yml`
@@ -124,7 +116,6 @@ Manage a second cluster
 Limits
 - Two deployments need different local tunnel ports and different CAs. `install` refuses `KUBE_TRANSPORT=ssh`.
 - The selection protects against mistakes. Recipe code that sets its own kubeconfig can bypass it.
-- `netcup-claw` has no target selection.
 
 Serve a recipe host through Caddy
 - `install <recipe> --host <fqdn>` creates the Ingress and no longer changes Caddy. The same applies to `--admin-host` of `gway`. The recipe prints the command to run next, for example:
