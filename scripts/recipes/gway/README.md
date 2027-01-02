@@ -310,7 +310,7 @@ The recipe writes the file into the ConfigMap `<release>-api-config` and mounts 
 
 The recipe refuses before the first cluster call if it cannot read the file, or if the file has no line `apis:`, `allowed_endpoints:` or `param_whitelist:`. It does not check the values. gway ignores an unknown key without a warning. If the file is invalid YAML or has no provider, gway uses its built-in lists. Check these three points after each run with a new file:
 
-1. The log has no failed load. This command must print nothing:
+1. The log has no failed load. Wait one minute after the run, because old pods that still terminate can show the line. Then this command must print nothing:
 
    ```bash
    kubectl -n platform logs -l app.kubernetes.io/name=llm-proxy,app.kubernetes.io/instance=llm-proxy -c llm-proxy --tail=-1 | grep 'Failed to load API config'

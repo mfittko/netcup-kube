@@ -59,8 +59,9 @@ Options:
   --api-config <file>        Complete provider file of gway. It replaces the built-in lists of the allowed paths and models for
                              all projects. Without it, the built-in lists apply. Guide: scripts/recipes/gway/README.md,
                              section "Change the allowed paths and models".
-  --uninstall                Uninstall gway with its dedicated Redis servers and an old dedicated MySQL release.
-                             Their volumes stay. The server of 'netcup-kube install postgres' is not changed.
+  --uninstall                Uninstall gway with its dedicated Redis servers, an old dedicated MySQL release
+                             and the ConfigMap <release>-api-config. The volumes stay.
+                             The server of 'netcup-kube install postgres' is not changed.
   -h, --help                 Show this help.
 
 Environment:
@@ -715,11 +716,13 @@ add_ingress_hosts admin.ingress "${HOSTNAME_ADMIN}" /
 
 if [[ -n "${API_CONFIG}" ]]; then
   log "Writing the provider file to the ConfigMap ${RELEASE}-api-config"
+  # gway reads the file only at its start, so a changed file must change the pods.
+  # Before the write: if the file changes in between, the next run sees a new checksum.
+  api_config_sum="$(cksum < "${API_CONFIG}")"
   # Stdin, because kubectl splits a path with a comma or an equals sign.
   manifest="$(k create configmap "${RELEASE}-api-config" -n "${NAMESPACE}" --from-file=api_providers.yaml=/dev/stdin --dry-run=client -o yaml < "${API_CONFIG}")"
-  run k apply -f - <<< "${manifest}"
-  # gway reads the file only at its start, so a changed file must change the pods.
-  api_config_sum="$(cksum < "${API_CONFIG}")"
+  # A failed client-side apply can print the patch with the content of the file.
+  run k apply --server-side --force-conflicts -f - <<< "${manifest}"
   HELM_ARGS+=(
     # Helm replaces lists, so these are all default volumes of the chart. Only "config" differs.
     --set-json "volumes=[{\"name\":\"tmp\",\"emptyDir\":{}},{\"name\":\"data\",\"emptyDir\":{}},{\"name\":\"logs\",\"emptyDir\":{}},{\"name\":\"config\",\"configMap\":{\"name\":\"${RELEASE}-api-config\"}},{\"name\":\"certs\",\"emptyDir\":{}}]"

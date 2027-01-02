@@ -61,8 +61,9 @@ case "$*" in
   'get deployment '*) echo deployment.apps/smoke ;;
   'get statefulset '*) echo statefulset.apps/smoke ;;
   'create namespace '*) echo 'kind: Namespace' ;;
-  # The provider file comes from stdin.
+  # The provider file comes from stdin. STUB_CHANGE: this file changes just before the read.
   'create configmap llm-proxy-api-config -n smoke-ns --from-file=api_providers.yaml=/dev/stdin --dry-run=client -o yaml')
+    [[ -z "${STUB_CHANGE:-}" ]] || echo '# changed' >> "${STUB_CHANGE}"
     printf 'kind: ConfigMap\ncontent: %s\n' "$(base64 | tr -d '\n')"
     ;;
   'delete --ignore-not-found=true configmap llm-proxy-api-config -n smoke-ns') ;;
@@ -74,7 +75,7 @@ case "$*" in
   'delete --ignore-not-found=true servicemonitor '*) [[ "${STUB_OPERATOR:-}" == true && "${STUB_FAIL:-}" != delete ]] ;;
   '-n smoke-ns rollout status statefulset/llm-proxy-redis-'*) [[ "$*" != *"${STUB_NOT_READY:-none}"* ]] ;;
   'delete --ignore-not-found=true statefulset,service '*) ;;
-  'apply -f -' | 'create -f -' | 'replace -f -')
+  'apply -f -' | 'apply --server-side --force-conflicts -f -' | 'create -f -' | 'replace -f -')
     payload="$(cat)"
     [[ -z "${STUB_APPLIED:-}" ]] || printf '%s\n---\n' "${payload}" >> "${STUB_APPLIED}"
     if [[ "${payload}" == *'"kind":"Secret"'* ]]; then
@@ -486,7 +487,7 @@ with_file() { # [<option>...]: the exact file is in the ConfigMap before the Hel
   redis_ok "$@"
   [[ "$(writes)" == 'apply -f -
 create configmap llm-proxy-api-config -n smoke-ns --from-file=api_providers.yaml=/dev/stdin --dry-run=client -o yaml
-apply -f -
+apply --server-side --force-conflicts -f -
 helm upgrade --install llm-proxy' ]] || fail "unexpected calls with a provider file: $(writes)"
   sed -n 's/^content: //p' "${STUB_APPLIED}" | base64 -d | cmp - "${providers}"
   [[ "$(helm_call)" == "${plain}$(provider_args)" ]] || fail "unexpected Helm call with a provider file: $(helm_call)"
@@ -494,16 +495,17 @@ helm upgrade --install llm-proxy' ]] || fail "unexpected calls with a provider f
 }
 LLM_PROXY_API_CONFIG="${fixture}/missing" with_file --api-config "${providers}"
 with_file "--api-config=${providers}"
-# A changed file changes the annotation of the pods.
+# A file that changes during a run keeps its old annotation, so the next run replaces the pods.
 before="$(helm_call)"
-echo '# changed' >> "${providers}"
+STUB_CHANGE="${providers}" redis_ok --api-config "${providers}"
+[[ "$(helm_call)" == "${before}" ]] || fail "the annotation is newer than the ConfigMap can be: $(helm_call)"
 LLM_PROXY_API_CONFIG="${providers}" with_file
 [[ "$(helm_call)" != "${before}" ]] || fail "a changed provider file keeps the annotation"
 
 : > "${STUB_LOG}"
 DRY_RUN=true bash scripts/recipes/gway/install.sh --namespace smoke-ns --secret-name smoke-app --db-driver sqlite \
   --create-secret --api-config "${providers}" > "${fixture}/output" 2>&1
-[[ "$(grep -c '^\[DRY_RUN\] k apply -f - $' "${fixture}/output")" == 2 ]] || fail "the dry run does not show the ConfigMap"
+grep -q '^\[DRY_RUN\] k apply --server-side --force-conflicts -f - $' "${fixture}/output" || fail "the dry run does not show the ConfigMap"
 if grep -qE ' (apply|replace) |^helm |secret-write' "${STUB_LOG}"; then fail "the dry run with a provider file writes"; fi
 
 refuses_file() { # <file> <message>: refuses before the first call and without the content
