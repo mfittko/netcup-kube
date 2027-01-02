@@ -56,7 +56,6 @@ jobs:
       - name: Build CLI
         run: |
           go build -v ./cmd/netcup-kube
-          go build -v ./cmd/netcup-claw
       - name: Run Go tests
         run: |
           go test -v -race -coverprofile=coverage.out ./internal/...
@@ -105,15 +104,6 @@ jobs:
         run: |
           chmod +x tests/integration/run.sh tests/integration/smoke.sh
           make test
-
-  publish-netcup-claw:
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-    needs: integration
-    permissions:
-      contents: read
-      packages: write
-    uses: ./.github/workflows/publish-netcup-claw.yml
-    secrets: inherit
 
   cluster-watch-image:
     if: github.event_name == 'pull_request'

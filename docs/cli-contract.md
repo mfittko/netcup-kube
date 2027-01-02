@@ -120,8 +120,6 @@ netcup-kube install <recipe> [recipe-options]
   - After a run with these settings, the output has one command that adds a test alert. The recipe itself sends no email.
   - Alert email, update and way back: [scripts/recipes/kube-prometheus-stack/README.md](../scripts/recipes/kube-prometheus-stack/README.md).
 - `market-signals` — Install or update a copy of Market Signals (access through a separate Tailscale pod, options below)
-- `metoro` — Install Metoro eBPF monitoring + in-cluster OTLP collector (`METORO_BEARER_TOKEN`; `--client-service` for trace attribution)
-- `openclaw` — Install OpenClaw with mandatory kernel-level network monitoring
 - `gha-runners` — Install self-hosted GitHub Actions runners for one repo (Actions Runner Controller, runner scale set; fixed namespaces, options below)
 - `cloudroom` — Install a self-hosted Cloudroom Core with Claude Code (access through a Tailscale sidecar, options below)
 - `claude-pod` — Install one pod with Claude Code Remote Control servers for one Claude login (options below)
@@ -132,14 +130,6 @@ netcup-kube install <recipe> [recipe-options]
   - The PodMonitor is installed only if the cluster has its CRD. Dry-run performs the live reads and no writes.
   - Metrics, limits, rights and removal: [scripts/recipes/watch/README.md](../scripts/recipes/watch/README.md).
 - `cluster-backup` — Copy the K3s snapshots, the server token and the settings of K3s and Caddy to a second node, encrypted (options below)
-
-`openclaw` recipe config management:
-- `--config-file <path>` — Supply an OpenClaw JSON/JSON5 template from repo or local path.
-- `--config-mode <merge|overwrite>` — Control how the chart `init-config` container reconciles persisted `/home/node/.openclaw/openclaw.json`.
-- `--agent-workspace-dir <path>` — Supply agent workspace overrides/backup path (`agents/<agentId>/*.md`, `backup/`).
-- `--workspace-bootstrap-mode <overwrite|off>` — Control backup + override apply behavior for detected agent workspaces (default: `off`).
-- `--upgrade` — Force rollout restart of deployment `openclaw` after Helm succeeds.
-- `OPENCLAW_HOST` — Env default alternative to `--host`.
 
 `market-signals` recipe options:
 - `--version <commit>` — One full commit, 40 lowercase hexadecimal characters, for the base files and the image (default: `MARKET_SIGNALS_VERSION` in `recipes.conf`). Required when the PVC `market-signals-db` exists without the deployment, for example after `--uninstall`. Such a run checks no order of versions and makes no backup.
@@ -267,7 +257,7 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 - The exit code of the recipe is kept. A recipe that a signal ends gives 128 plus the signal number.
 - A recipe script that is started directly uses `KUBECONFIG`, else `/etc/rancher/k3s/k3s.yaml`, for `kubectl` and `helm`. It ignores `HELM_KUBE*` and `HELM_NAMESPACE`.
 - A recipe that prints `kubectl` commands reads the current context of the kubeconfig before its first cluster call. When it cannot read the context, it refuses an install or an uninstall without a change.
-- `install` and the recipe scripts never change Caddy, on a client and on the server. `--host`, `--admin-host` of `gway` and a host from the recipe environment, for example `OPENCLAW_HOST`, only configure the workload. They are accepted with and without `--env-file`.
+- `install` and the recipe scripts never change Caddy, on a client and on the server. `--host`, `--admin-host` of `gway` and a host from the recipe environment, for example `STALWART_HOST`, only configure the workload. They are accepted with and without `--env-file`.
 - `--host` and `--admin-host` of `gway` accept a comma-separated list of lowercase DNS names without a port. Each name gets one Ingress rule. Any other nonempty value refuses before the first cluster change. To change a name, pass the new and the old name until the clients have moved: [scripts/recipes/gway/README.md](../scripts/recipes/gway/README.md#change-a-name).
 - `gway` installs the version `CHART_VERSION_LLM_PROXY` of `recipes.conf` for the chart and the image tag. `--chart-version` or `LLM_PROXY_CHART_VERSION` changes both, and `--image-tag` changes only the image. A version up to 0.2.0 also needs `--image-repo ghcr.io/mfittko/g-way`. With a local chart or a Git clone, `--chart-version` changes only the image tag. An empty version gives the pin. A version that is not of the form `X.Y.Z` refuses before the first cluster change. Update: [scripts/recipes/gway/README.md](../scripts/recipes/gway/README.md#update).
 - For each host, the recipe prints one command for the operator to run. `gway` prints one command with all names of the run as `<host>`. `<bin>` is the running `netcup-kube`. For a script that is started directly, it is `NETCUP_KUBE_BIN`, else `bin/netcup-kube` of the checkout:
@@ -294,6 +284,8 @@ netcup-kube install gha-runners --repo <owner/name> --block-private-egress
 - The options `--mysql-storage`, `--force-mysql-upgrade` and `--use-platform-postgres` of `gway` and `--password` of `postgres` are removed and refuse. The variables `LLM_PROXY_MYSQL_STORAGE`, `LLM_PROXY_FORCE_MYSQL_UPGRADE`, `LLM_PROXY_USE_PLATFORM_POSTGRES` and `LLM_PROXY_POSTGRES_SSLMODE` have no effect.
 
 **Migration: the recipe `redis` and `--use-platform-redis` are removed.** The option refuses. `LLM_PROXY_USE_PLATFORM_REDIS` has no effect: without `--enable-redis`, the next run moves `gway` to the in-memory event bus without a Redis cache. Pass `--enable-redis` to get two own servers, which start empty. An installed release `redis` keeps running. Remove it with `helm -n <namespace> uninstall redis`, which keeps its volume.
+
+**Migration:** The recipes `openclaw` and `metoro` and the tool `netcup-claw` are removed. An installed release keeps running without updates. To uninstall one, check out commit `dc6bf1c` and run `netcup-kube install <recipe> --uninstall --env-file <file>`. For `openclaw`, this deletes its volume and data. The image `ghcr.io/mfittko/netcup-claw` gets no more updates.
 
 **Migration: `gway` publishes only `/v1` and `/health`**
 - Earlier versions published every path of each `--host` name. After the next run of the recipe, `/manage`, `/metrics`, `/ready` and `/live` answer 404 on these names. The `--admin-host` names keep the path `/`.

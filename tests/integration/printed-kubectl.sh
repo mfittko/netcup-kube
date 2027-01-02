@@ -70,7 +70,7 @@ install gway --db-driver foo
 
 STUB_CONTEXT="my context"
 kubectl="kubectl --kubeconfig ${KUBECONFIG} --context my\\ context"
-uninstall openclaw --namespace claw-2
-[[ "${rc}" == 0 && "${out}" == *"To remove namespace: ${kubectl} delete namespace claw-2"* ]] ||
-  fail "openclaw: wrong command that deletes the namespace: ${out}"
+uninstall watch --namespace watch-2
+[[ "${rc}" == 0 && "${out}" == *"Delete the namespace too, if nothing else uses it:"$'\n'"  ${kubectl} delete namespace watch-2"* ]] ||
+  fail "watch: wrong command that deletes the namespace: ${out}"
 echo "  ✓ printed kubectl commands name the cluster of the run"

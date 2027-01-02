@@ -148,12 +148,11 @@ func TestInstallSendsEveryCallToB(t *testing.T) {
 		tools []string
 	}{
 		{"kubectl recipe", []string{"argo-cd"}, []string{"kubectl"}},
-		{"helm recipe", []string{"metoro"}, []string{"kubectl", "helm"}},
 		{"typed operation", []string{"gha-runners", "--repo", "owner/repo"}, []string{"kubectl", "helm"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newInstallFixture(t)
-			res := runCLI(t, f.cwd, append(f.env, "GITHUB_PAT=fixture", "METORO_BEARER_TOKEN=fixture"), append(append([]string{"install"}, tc.args...), "--env-file", f.bEnv)...)
+			res := runCLI(t, f.cwd, append(f.env, "GITHUB_PAT=fixture"), append(append([]string{"install"}, tc.args...), "--env-file", f.bEnv)...)
 			if res.code != 0 {
 				t.Fatalf("exit %d stdout %s stderr %s", res.code, res.stdout, res.stderr)
 			}

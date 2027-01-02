@@ -11,11 +11,10 @@ Use this skill for day-0 execution in Cursor Cloud: get oriented fast, run safe 
    - `docker --version`
    - `shfmt --version`
    - `shellcheck --version`
-3. Build both CLIs:
+3. Build the CLI:
    - `make build`
 4. Smoke check command wiring:
    - `./bin/netcup-kube help`
-   - `./bin/netcup-claw --help`
 
 If `make build` fails, fix that first before deeper testing.
 
