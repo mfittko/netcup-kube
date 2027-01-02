@@ -378,7 +378,7 @@ fi
 kubectl="$(recipe_kubectl_command)"
 
 if [[ "${UNINSTALL}" == "true" ]]; then
-  recipe_confirm_or_die "Uninstall gway (Helm release '${RELEASE}'), its dedicated Redis servers and an old dedicated MySQL release from namespace ${NAMESPACE}"
+  recipe_confirm_or_die "Uninstall gway (Helm release '${RELEASE}'), its dedicated Redis servers, the ConfigMap ${RELEASE}-api-config and an old dedicated MySQL release from namespace ${NAMESPACE}"
   # Without the Prometheus Operator, the cluster does not know the kind ServiceMonitor, and kubectl fails for it.
   monitor_crd="$(read_object get crd servicemonitors.monitoring.coreos.com -o name)"
   log "Uninstalling gway from namespace: ${NAMESPACE}"

@@ -17,7 +17,7 @@ export LLM_PROXY_ENABLE_METRICS=false
 export LLM_PROXY_MANAGEMENT_TOKEN=smoke-secret-sentinel
 export LLM_PROXY_ENCRYPTION_KEY=smoke-key-sentinel
 export NETCUP_KUBE_BIN="${PWD}/bin/netcup-kube"
-unset LLM_PROXY_DB_DRIVER LLM_PROXY_DATABASE_URL
+unset LLM_PROXY_DB_DRIVER LLM_PROXY_DATABASE_URL LLM_PROXY_API_CONFIG
 echo 'KUBECONFIG=kubeconfig' > "${fixture}/target.env"
 cat > "${fixture}/kubectl" << 'STUB'
 #!/usr/bin/env bash
@@ -620,6 +620,7 @@ if CONFIRM=false bash scripts/recipes/gway/install.sh --uninstall > "${fixture}/
   exit 1
 fi
 grep -q 'CONFIRM=true' "${fixture}/output"
+grep -q 'ConfigMap llm-proxy-api-config' "${fixture}/output"
 : > "${STUB_LOG}"
 DRY_RUN=true CONFIRM=true bash scripts/recipes/gway/install.sh --uninstall > "${fixture}/output" 2>&1
 grep -q '^\[DRY_RUN\] helm uninstall llm-proxy ' "${fixture}/output"
